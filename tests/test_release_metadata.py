@@ -41,3 +41,22 @@ class ReleaseMetadataTests(unittest.TestCase):
         with patch.object(subprocess, "check_output", return_value=releases):
             with self.assertRaisesRegex(ValueError, "not a published release"):
                 COLLECTOR.release_baseline(Path("."), REPO, SHA, "v0.2.0", "v0.3.0")
+
+    def test_integration_branch_merge_is_included(self):
+        outer = "b" * 40
+        inner = "c" * 40
+        response = json.dumps({
+            "number": 12, "merged_at": "2026-12-05",
+            "merge_commit_sha": inner,
+            "body": "Requires: k2-unlocked-platform-services/k2-network -> k2-unlocked-platform#55",
+        })
+        with patch.object(subprocess, "check_output", side_effect=[
+            f"{outer}\n{inner}\n", "", response,
+        ]) as command:
+            self.assertEqual(
+                COLLECTOR.collect(Path("."), REPO, outer),
+                [{"consumer": "k2-unlocked-platform-services/k2-network",
+                  "provider": "k2-unlocked-platform", "pull_request": 55}],
+            )
+        self.assertEqual(command.call_args_list[0].args[0],
+                         ["git", "-C", ".", "rev-list", outer])

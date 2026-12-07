@@ -50,7 +50,7 @@ def collect(checkout, repository, commit, previous=None, start_commit=None):
         )
         revision = f"{base}..{commit}"
     commits = subprocess.check_output(
-        ["git", "-C", str(checkout), "rev-list", "--first-parent", revision],
+        ["git", "-C", str(checkout), "rev-list", revision],
         text=True,
     ).splitlines()
     for sha in commits:
