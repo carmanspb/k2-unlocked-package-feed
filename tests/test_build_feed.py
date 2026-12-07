@@ -41,6 +41,38 @@ class FeedTests(unittest.TestCase):
             env["STARTED"] = "yes"
             self.assertEqual(subprocess.check_output(["/bin/sh", hook], env=env), b"restarted\n")
 
+    def test_config_component_version_and_activation_order(self):
+        import tomllib
+
+        config = tomllib.loads((SCRIPT.parents[1] / "config/package-layouts.toml").read_text())
+        layout = config["packages"]["k2-unlocked-config"]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            payload = root / "payload"
+            payload.mkdir()
+            FEED.write_component_version(payload, layout, "1.2.3_alpha1")
+            marker = payload / "etc/k2-unlocked/defaults/config-version"
+            self.assertEqual(marker.read_text(), "1.2.3_alpha1\n")
+            FEED.restart_hook(root, "k2-unlocked-config", "1.2.3_alpha1-r2", payload,
+                              layout["restart_services"], fail_fast=layout["restart_fail_fast"])
+            self.assertEqual(marker.read_text(), "1.2.3_alpha1\n")
+            tools = root / "bin"
+            tools.mkdir()
+            mock = tools / "rc-service"
+            mock.write_text('#!/bin/sh\n'
+                            'echo "$2"\n'
+                            '[ "$2" != k2-application-settings ] || [ "$APPLY" = yes ]\n')
+            mock.chmod(0o755)
+            hook = root / "restart-hooks/k2-unlocked-config"
+            env = dict(os.environ, PATH=str(tools), APPLY="no")
+            result = subprocess.run(["/bin/sh", hook], env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stdout.splitlines(), ["k2-application-settings"])
+            env["APPLY"] = "yes"
+            result = subprocess.run(["/bin/sh", hook], env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(result.stdout.splitlines(), layout["restart_services"])
+
     @unittest.skipUnless(os.environ.get("K2_TEST_APK_TRANSACTION"), "requires Docker")
     def test_restart_hook_runs_after_actual_apk_upgrade(self):
         with tempfile.TemporaryDirectory() as temp:

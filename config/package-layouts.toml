@@ -111,7 +111,9 @@ restart_services = ["k2-creality-bridge"]
 "runtime" = "/usr/lib/k2-unlocked/creality-bridge"
 
 [packages.k2-unlocked-config]
-reboot_required = true
+version_file = "/etc/k2-unlocked/defaults/config-version"
+restart_services = ["k2-application-settings", "k2-klipper", "k2-moonraker", "k2-camera", "k2-touchscreen-backend", "k2-touchscreen", "k2-creality-bridge"]
+restart_fail_fast = true
 
 [packages.k2-unlocked-config.files]
 "LICENSE" = "/usr/share/licenses/k2-unlocked-config/LICENSE"
