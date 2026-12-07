@@ -1,0 +1,172 @@
+name: Prepare reusable component candidate
+
+on:
+  workflow_call:
+    inputs:
+      channel:
+        description: alpha, beta, or stable
+        required: true
+        type: string
+      package:
+        description: Package name from the centralized projects map
+        required: true
+        type: string
+      architecture:
+        description: Target package architecture
+        required: true
+        type: string
+      force_rebuild:
+        description: Rebuild payloads while preserving already verified version checksums
+        default: false
+        type: boolean
+      initial_version:
+        description: Owner-selected initial version for one-time migration
+        default: ''
+        type: string
+      request_id:
+        description: Optional orchestration trace identifier
+        default: ''
+        type: string
+    outputs:
+      source-sha:
+        value: ${{ jobs.prepare.outputs.source-sha }}
+        description: Effective payload source
+      tag:
+        value: ${{ jobs.prepare.outputs.tag }}
+        description: Selected version tag
+      release-required:
+        value: ${{ jobs.prepare.outputs.release-required }}
+        description: Whether payload changes require a new release
+      artifact-id:
+        value: ${{ jobs.prepare.outputs.artifact-id }}
+        description: Candidate Actions artifact ID
+      artifact-sha256:
+        value: ${{ jobs.prepare.outputs.artifact-sha256 }}
+        description: Candidate ZIP SHA-256
+
+permissions:
+  # Draft prerelease number discovery requires push-authorized release visibility.
+  contents: write
+  pull-requests: read
+  actions: read
+
+jobs:
+  prepare:
+    name: Prepare component payload
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      source-sha: ${{ steps.source.outputs.source-sha }}
+      tag: ${{ steps.selected.outputs.tag }}
+      release-required: ${{ steps.selected.outputs.release-required }}
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      artifact-sha256: ${{ steps.upload.outputs.artifact-digest }}
+    steps:
+      - name: Check out workflow source history
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify release branch and effective source
+        id: source
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-source@5a3809ff88acac84a0ba55b0755414ef0ac08841
+        with:
+          channel: ${{ inputs.channel }}
+      - name: Select effective source checkout
+        env:
+          SOURCE_SHA: ${{ steps.source.outputs.source-sha }}
+        run: git checkout --detach "$SOURCE_SHA"
+      - name: Calculate component version
+        id: version
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@8d2f84221d3a9d55f486ace013b6420ebbb31e4c
+        with:
+          source-sha: ${{ steps.source.outputs.source-sha }}
+          change-path: '. :(exclude)docs/** :(exclude).agents/** :(top,exclude)README.md :(top,exclude)AGENTS.md :(top,exclude)CONTRIBUTING.md :(top,exclude)CHANGELOG.md :(top,exclude)CODE_OF_CONDUCT.md'
+      - name: Detect unchanged same-channel release inputs
+        id: baseline
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@2065c37aa29bae9dc1b5405ec126400ac373a160
+        with:
+          mode: baseline
+          source-sha: ${{ steps.source.outputs.source-sha }}
+          channel: ${{ inputs.channel }}
+          package: ${{ inputs.package }}
+          architecture: ${{ inputs.architecture }}
+      - name: Allocate a version only for changed payloads
+        id: channel
+        if: steps.baseline.outputs.unchanged-tag == '' && (steps.version.outputs.changed == 'true' || steps.version.outputs.previous-version == '')
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-channel@81d1114636d34815ac4df31d9a704f96a06ed2d1
+        with:
+          channel: ${{ inputs.channel }}
+          base-version: ${{ steps.version.outputs.version }}
+          previous-version: ${{ steps.version.outputs.previous-version }}
+          initial-version: ${{ inputs.initial_version || vars.K2_INITIAL_VERSION }}
+      - name: Retain unchanged version identity
+        id: selected
+        env:
+          SELECTED_TAG: ${{ steps.channel.outputs.tag }}
+          UNCHANGED_TAG: ${{ steps.baseline.outputs.unchanged-tag }}
+          SELECTED_EXISTS: ${{ steps.channel.outputs.exists }}
+          PREVIOUS_VERSION: ${{ steps.version.outputs.previous-version }}
+        run: |
+          if [ -n "$UNCHANGED_TAG" ]; then
+            echo "tag=$UNCHANGED_TAG" >> "$GITHUB_OUTPUT"
+            echo 'release-required=false' >> "$GITHUB_OUTPUT"
+          elif [ -n "$SELECTED_TAG" ]; then
+            echo "tag=$SELECTED_TAG" >> "$GITHUB_OUTPUT"
+            if [ "$SELECTED_EXISTS" = true ]; then
+              echo 'release-required=false' >> "$GITHUB_OUTPUT"
+            else
+              echo 'release-required=true' >> "$GITHUB_OUTPUT"
+            fi
+          else
+            test -n "$PREVIOUS_VERSION"
+            echo "tag=v$PREVIOUS_VERSION" >> "$GITHUB_OUTPUT"
+            echo 'release-required=false' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Reuse verified identical payload bytes
+        id: reuse
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@2065c37aa29bae9dc1b5405ec126400ac373a160
+        with:
+          mode: restore
+          source-sha: ${{ steps.source.outputs.source-sha }}
+          version: ${{ steps.selected.outputs.tag }}
+          package: ${{ inputs.package }}
+          architecture: ${{ inputs.architecture }}
+          changed: ${{ steps.selected.outputs.release-required }}
+          force-rebuild: ${{ inputs.force_rebuild }}
+      - name: Build component payload on a verified reuse miss
+        if: steps.reuse.outputs.reused != 'true'
+        uses: ./.github/actions/prepare-candidate-payload
+        with:
+          version: ${{ steps.selected.outputs.tag }}
+      - name: Record candidate identity, dependencies, and release notes
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@2065c37aa29bae9dc1b5405ec126400ac373a160
+        with:
+          mode: finalize
+          source-sha: ${{ steps.source.outputs.source-sha }}
+          version: ${{ steps.selected.outputs.tag }}
+          package: ${{ inputs.package }}
+          architecture: ${{ inputs.architecture }}
+          changed: ${{ steps.selected.outputs.release-required }}
+      - name: Upload complete verified component candidate
+        id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: component-candidate
+          path: release-assets
+          if-no-files-found: error
+          retention-days: 30
+      - name: Summarize release preparation
+        env:
+          RELEASE_TAG: ${{ steps.selected.outputs.tag }}
+          RELEASE_REQUIRED: ${{ steps.selected.outputs.release-required }}
+          REUSED: ${{ steps.reuse.outputs.reused }}
+          REQUEST_ID: ${{ inputs.request_id }}
+        run: |
+          python3 - <<'PY'
+          import os
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as report:
+              for label, key in [('Version', 'RELEASE_TAG'), ('New release required', 'RELEASE_REQUIRED'),
+                                 ('Reused payload', 'REUSED'), ('Request', 'REQUEST_ID')]:
+                  report.write(f'{label}: `{os.environ[key]}`\n\n')
+          PY
