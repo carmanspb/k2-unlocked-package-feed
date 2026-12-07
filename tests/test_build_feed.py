@@ -25,6 +25,9 @@ class FeedTests(unittest.TestCase):
         stable = release("v0.0.1", False)
         self.assertEqual(FEED.compatible_platforms([old, selected, stable], "0.1.0-alpha.2", selected),
                          {"0.0.1": stable, "0.1.0-alpha.2": selected})
+        self.assertEqual(FEED.compatible_platforms([old, selected, stable], "0.1.0-alpha.2", selected,
+                                                   {"0.1.0-alpha.1": "validated-checksum"}),
+                         {"0.0.1": stable, "0.1.0-alpha.1": old, "0.1.0-alpha.2": selected})
 
     def test_published_alpha_platform_can_start_production_build(self):
         alpha = {"tag_name": "v0.1.0-alpha.1", "draft": False, "prerelease": True,
