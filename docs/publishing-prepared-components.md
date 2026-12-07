@@ -58,7 +58,8 @@ This permits documentation-only changes without rebuilding firmware.
 For each selected prepared component, the publisher verifies the complete
 flat asset inventory and retains the existing bytes and generated notes.
 It skips published baseline selections and `release_required=false`.
-Changed Services create the aggregate tag and only the changed service tags;
+Changed Services create the aggregate tag and, for stable releases, only
+the changed service tags;
 unchanged service payloads and their original sources remain in the complete
 Services release. Canonical tags point to the verified artifact source,
 while provenance retains the workflow commit separately.

@@ -218,6 +218,7 @@ class PreparedPublicationTests(unittest.TestCase):
                 payload = Path(service['assets']) / 'k2-network-linux-armv7.tar.gz'
                 self.assertEqual(payload.read_bytes(), b'original network')
                 self.assertNotIn(('carmanspb/' + SERVICES, 'v0.4.0-k2-network'), self.tags)
+                self.assertNotIn(('carmanspb/' + SERVICES, 'v' + self.version() + '-k2-system'), self.tags)
                 shutil.rmtree(self.root / 'verified')
 
     def test_stable_uses_canonical_tags_and_publishes_after_verified_uploads(self):

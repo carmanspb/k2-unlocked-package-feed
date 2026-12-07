@@ -53,7 +53,7 @@ def service_tags(source, manifest, build, plan, metadata):
         entry = services[row['service']]
         if type(row['changed']) is not bool or row['version'] != entry['version']:
             raise ValueError('Services version plan differs from the prepared payload')
-        if row['changed'] and build['release_required']:
+        if row['changed'] and build['release_required'] and source['branch'] == 'main':
             if row['source_commit'] != source['source_commit'] or entry['source_commit'] != source['source_commit']:
                 raise ValueError('Changed service tags must identify the canonical payload source')
             if row['tag'] != f"v{row['version']}-{row['service']}":
