@@ -28,10 +28,13 @@ and `exists`. The release coordinator uses `draft=true` for alpha/beta and
 release. Use the returned tag and source provenance consistently in build
 artifacts, notes, APK preparation, and release publication.
 
-The default token uses the caller job's permissions and must be authorized to
-list draft releases. Verify draft visibility for the chosen token before
-allocating candidate numbers. Pass `repository` and a token authorized for
-that repository when calculating against another repository. The local
+The default token uses the caller job's permissions. Run channel allocation
+in a separate job with `contents: write` so GitHub includes draft releases.
+A read-only workflow token returned an empty release listing and HTTP 403 for
+a known draft during the
+[draft visibility check](https://github.com/carmanspb/k2-unlocked/actions/runs/47931893709).
+Keep artifact build jobs at read permissions. Pass `repository` and a token
+with equivalent access when calculating against another repository. The local
 checkout must contain that repository's tags. Pin this shared action to a
 reviewed commit. See
 [GitHub's release listing permissions](https://docs.github.com/en/rest/releases/releases#list-releases).
