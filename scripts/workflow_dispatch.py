@@ -47,9 +47,10 @@ def dispatch(repository, workflow, ref, inputs, allowed_repositories, previous=N
             'url': f'https://github.com/{repository}/actions/runs/{run_id}'}
 
 
-def observe(receipt):
+def observe(receipt, *, run=None):
     repository, workflow, ref, run_id = (receipt[key] for key in ('repository', 'workflow', 'ref', 'run_id'))
-    run = api(repository, f'actions/runs/{run_id}')
+    if run is None:
+        run = api(repository, f'actions/runs/{run_id}')
     if (run['event'] != 'workflow_dispatch' or run['head_branch'] != ref
             or run['head_repository']['full_name'] != repository
             or run['path'] != f'.github/workflows/{workflow}'
