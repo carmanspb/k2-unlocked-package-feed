@@ -1,0 +1,30 @@
+name: Package Feed CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test release metadata
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Test release metadata and configuration
+        run: |
+          python3 -B -m unittest discover -s tests
+          python3 - <<'PY'
+          import tomllib
+          from pathlib import Path
+
+          for path in Path("config").rglob("*.toml"):
+              tomllib.loads(path.read_text())
+          PY

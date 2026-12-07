@@ -1,0 +1,56 @@
+name: Collect component release metadata
+
+on:
+  workflow_call:
+    inputs:
+      repository:
+        required: true
+        type: string
+      source-sha:
+        required: true
+        type: string
+      release-tag:
+        required: true
+        type: string
+      starting-tag:
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: carmanspb/k2-unlocked-package-feed
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.source-sha }}
+          path: component
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Read merged PR requirements
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMPONENT_REPOSITORY: ${{ inputs.repository }}
+          SOURCE_SHA: ${{ inputs.source-sha }}
+          RELEASE_TAG: ${{ inputs.release-tag }}
+          STARTING_TAG: ${{ inputs.starting-tag }}
+        run: |
+          python3 scripts/collect_release_requirements.py \
+            --repository "$COMPONENT_REPOSITORY" --commit "$SOURCE_SHA" \
+            --release-tag "$RELEASE_TAG" --starting-tag "$STARTING_TAG" \
+            --checkout component --output release-metadata.json
+      - uses: actions/upload-artifact@v6
+        with:
+          name: release-metadata
+          path: release-metadata.json
+          if-no-files-found: error
