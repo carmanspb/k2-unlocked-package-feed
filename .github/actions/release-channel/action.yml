@@ -5,7 +5,7 @@ inputs:
     description: Repository whose existing releases reserve candidate numbers
     default: ${{ github.repository }}
   token:
-    description: Read token authorized to list repository draft releases
+    description: Token with push access needed to list repository draft releases
     default: ${{ github.token }}
   base-version:
     description: Calculated major.minor.patch version without v prefix
