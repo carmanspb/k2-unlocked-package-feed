@@ -74,6 +74,38 @@ class FeedTests(unittest.TestCase):
             self.assertEqual(result.stdout.splitlines(), layout["restart_services"])
 
     @unittest.skipUnless(os.environ.get("K2_TEST_APK_TRANSACTION"), "requires Docker")
+    def test_config_apk_upgrade_exposes_new_marker_before_restarting(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            image = "alpine:3.24.4"
+            architecture = FEED.docker(root, image, "apk", "--print-arch")
+            layout = {"version_file": "/etc/k2-unlocked/defaults/config-version"}
+            with patch.object(FEED, "ARCH", architecture):
+                for version in ("1.0.0", "1.1.0"):
+                    payload = root / version
+                    payload.mkdir()
+                    FEED.write_component_version(payload, layout, version)
+                    FEED.build_package(root, image, "k2-unlocked-config", version + "-r0",
+                                       payload, [], root / f"config-{version}.apk",
+                                       ["k2-application-settings", "k2-klipper"], fail_fast=True)
+            FEED.docker(root, image, "sh", "-ec", """
+                cat >/sbin/rc-service <<'EOF'
+#!/bin/sh
+[ ! -e /tmp/running ] && exit 0
+[ "$1" = "--ifstarted" ] && [ "$3" = restart ] || exit 1
+printf '%s ' "$2" >>/tmp/restarts
+cat /etc/k2-unlocked/defaults/config-version >>/tmp/restarts
+EOF
+                chmod +x /sbin/rc-service
+                apk --repositories-file /dev/null --allow-untrusted --no-network add /work/config-1.0.0.apk
+                test ! -e /tmp/restarts
+                touch /tmp/running
+                apk --repositories-file /dev/null --allow-untrusted --no-network add /work/config-1.1.0.apk
+                printf 'k2-application-settings 1.1.0\nk2-klipper 1.1.0\n' >/tmp/expected
+                diff /tmp/expected /tmp/restarts
+            """)
+
+    @unittest.skipUnless(os.environ.get("K2_TEST_APK_TRANSACTION"), "requires Docker")
     def test_restart_hook_runs_after_actual_apk_upgrade(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
