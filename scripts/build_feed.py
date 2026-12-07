@@ -176,6 +176,19 @@ def install_payload(archive, destination, layout):
             raise ValueError(f"Unmapped payload files: {', '.join(map(str, sorted(unmapped)))}")
 
 
+def write_component_version(payload, layout, version):
+    """Record the component release version, not the packaging revision."""
+    if "version_file" not in layout:
+        return
+    path = Path(layout["version_file"])
+    if not path.is_absolute() or ".." in path.parts or path == Path("/"):
+        raise ValueError(f"Invalid version file path: {path}")
+    output = payload / path.relative_to("/")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with output.open("x") as marker:
+        marker.write(version + "\n")
+
+
 def platform_database(archive, destination, version):
     """Copy only APK state and read the actual Platform build identity."""
     destination.mkdir()
@@ -214,7 +227,7 @@ def docker(work, image, *args):
                "-v", f"{work}:/work", image, *args)
 
 
-def restart_hook(work, name, version, payload, services):
+def restart_hook(work, name, version, payload, services, *, fail_fast=False):
     """Watch a package-private directory so its restart runs after the transaction."""
     if not services:
         return []
@@ -232,7 +245,8 @@ def restart_hook(work, name, version, payload, services):
         "#!/bin/sh\n"
         "command -v rc-service >/dev/null 2>&1 || exit 0\n"
         "status=0\n"
-        + "".join(f'rc-service --ifstarted {service} restart || status=1\n'
+        + "".join(f'rc-service --ifstarted {service} restart || '
+                  + ('exit 1\n' if fail_fast else 'status=1\n')
                   for service in services)
         + "exit $status\n"
     )
@@ -241,7 +255,7 @@ def restart_hook(work, name, version, payload, services):
 
 
 def build_package(work, image, name, version, payload, dependencies, output, services=(),
-                  *, architecture=None, license="GPL-3.0-only", origin=SERVICES):
+                  *, architecture=None, license="GPL-3.0-only", origin=SERVICES, fail_fast=False):
     args = ["apk", "mkpkg", "--compat", "3.0.0",
             "--info", f"name:{name}", "--info", f"version:{version}",
             "--info", f"arch:{architecture or ARCH}", "--info", f"license:{license}",
@@ -250,7 +264,7 @@ def build_package(work, image, name, version, payload, dependencies, output, ser
             "--output", f"/work/{output.relative_to(work)}"]
     if dependencies:
         args += ["--info", f"depends:{' '.join(dependencies)}"]
-    args += restart_hook(work, name, version, payload, services)
+    args += restart_hook(work, name, version, payload, services, fail_fast=fail_fast)
     docker(work, image, *args)
 
 
@@ -546,10 +560,12 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
             payload = work / "payload" / name
             payload.parent.mkdir(exist_ok=True)
             install_payload(archive, payload, layouts[name])
+            write_component_version(payload, layouts[name], version)
             build_package(work, image, name, package_version, payload, dependencies[name], folder / asset,
                           layouts[name].get("restart_services", []),
                           architecture=service["architecture"], license=service["license"],
-                          origin=repo.split("/")[-1])
+                          origin=repo.split("/")[-1],
+                          fail_fast=layouts[name].get("restart_fail_fast", False))
             packages[name] = {"version": package_version, "asset": asset,
                               "sha256": digest(folder / asset), "inputs": inputs,
                               "source_repository": repo, "source_release": service["release_tag"],

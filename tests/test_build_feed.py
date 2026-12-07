@@ -41,6 +41,70 @@ class FeedTests(unittest.TestCase):
             env["STARTED"] = "yes"
             self.assertEqual(subprocess.check_output(["/bin/sh", hook], env=env), b"restarted\n")
 
+    def test_config_component_version_and_activation_order(self):
+        import tomllib
+
+        config = tomllib.loads((SCRIPT.parents[1] / "config/package-layouts.toml").read_text())
+        layout = config["packages"]["k2-unlocked-config"]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            payload = root / "payload"
+            payload.mkdir()
+            FEED.write_component_version(payload, layout, "1.2.3_alpha1")
+            marker = payload / "etc/k2-unlocked/defaults/config-version"
+            self.assertEqual(marker.read_text(), "1.2.3_alpha1\n")
+            FEED.restart_hook(root, "k2-unlocked-config", "1.2.3_alpha1-r2", payload,
+                              layout["restart_services"], fail_fast=layout["restart_fail_fast"])
+            self.assertEqual(marker.read_text(), "1.2.3_alpha1\n")
+            tools = root / "bin"
+            tools.mkdir()
+            mock = tools / "rc-service"
+            mock.write_text('#!/bin/sh\n'
+                            'echo "$2"\n'
+                            '[ "$2" != k2-application-settings ] || [ "$APPLY" = yes ]\n')
+            mock.chmod(0o755)
+            hook = root / "restart-hooks/k2-unlocked-config"
+            env = dict(os.environ, PATH=str(tools), APPLY="no")
+            result = subprocess.run(["/bin/sh", hook], env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stdout.splitlines(), ["k2-application-settings"])
+            env["APPLY"] = "yes"
+            result = subprocess.run(["/bin/sh", hook], env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(result.stdout.splitlines(), layout["restart_services"])
+
+    @unittest.skipUnless(os.environ.get("K2_TEST_APK_TRANSACTION"), "requires Docker")
+    def test_config_apk_upgrade_exposes_new_marker_before_restarting(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            image = "alpine:3.24.4"
+            architecture = FEED.docker(root, image, "apk", "--print-arch")
+            layout = {"version_file": "/etc/k2-unlocked/defaults/config-version"}
+            with patch.object(FEED, "ARCH", architecture):
+                for version in ("1.0.0", "1.1.0"):
+                    payload = root / version
+                    payload.mkdir()
+                    FEED.write_component_version(payload, layout, version)
+                    FEED.build_package(root, image, "k2-unlocked-config", version + "-r0",
+                                       payload, [], root / f"config-{version}.apk",
+                                       ["k2-application-settings", "k2-klipper"], fail_fast=True)
+            FEED.docker(root, image, "sh", "-ec", """
+                cat >/sbin/rc-service <<'EOF'
+#!/bin/sh
+[ ! -e /tmp/running ] && exit 0
+[ "$1" = "--ifstarted" ] && [ "$3" = restart ] || exit 1
+printf '%s ' "$2" >>/tmp/restarts
+cat /etc/k2-unlocked/defaults/config-version >>/tmp/restarts
+EOF
+                chmod +x /sbin/rc-service
+                apk --repositories-file /dev/null --allow-untrusted --no-network add /work/config-1.0.0.apk
+                test ! -e /tmp/restarts
+                touch /tmp/running
+                apk --repositories-file /dev/null --allow-untrusted --no-network add /work/config-1.1.0.apk
+                printf 'k2-application-settings 1.1.0\nk2-klipper 1.1.0\n' >/tmp/expected
+                diff /tmp/expected /tmp/restarts
+            """)
+
     @unittest.skipUnless(os.environ.get("K2_TEST_APK_TRANSACTION"), "requires Docker")
     def test_restart_hook_runs_after_actual_apk_upgrade(self):
         with tempfile.TemporaryDirectory() as temp:
