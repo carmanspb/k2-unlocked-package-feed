@@ -139,6 +139,9 @@ def unpack_component(artifact, source, project, destination):
         manifest_name = 'services-manifest.json' if 'services' in project else 'component-manifest.json'
         manifest = read_json(archive, files, manifest_name)
         metadata = read_json(archive, files, 'release-metadata.json')
+        requires = metadata.get('requires')
+        if not isinstance(requires, list) or any(not isinstance(item, dict) for item in requires):
+            raise ValueError('Candidate dependency metadata is missing or invalid')
         packages = validate_manifest(source, project, manifest, metadata)
         staging = Path(work) / 'payloads'
         staging.mkdir()
@@ -152,7 +155,7 @@ def unpack_component(artifact, source, project, destination):
             if digest(target) != entry['sha256']:
                 raise ValueError('Candidate payload checksum mismatch')
         staging.rename(destination)
-    return packages, metadata['requires']
+    return packages, requires
 
 
 def load_component(source, project, destination):

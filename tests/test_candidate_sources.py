@@ -23,12 +23,14 @@ ENTRY = {'version': '1.0.0-alpha.1', 'release_tag': 'v1.0.0-alpha.1', 'source_co
          'sha256': hashlib.sha256(PAYLOAD).hexdigest(), 'asset': 'component.tar.gz', 'architecture': 'noarch'}
 
 
-def artifact(path, *, payload=PAYLOAD, entry=None, extra=None, services=False):
+def artifact(path, *, payload=PAYLOAD, entry=None, extra=None, services=False, include_requires=True):
     entry = entry or ENTRY
     manifest = {'schema_version': 1, 'source_commit': 'a' * 40, 'release_tag': 'v1.0.0-alpha.1',
                 ('services' if services else 'packages'): {'component': entry}}
     metadata = {'schema_version': 1, 'commit': 'a' * 40, 'repository': 'owner/component',
                 'release_tag': 'v1.0.0-alpha.1', 'requires': []}
+    if not include_requires:
+        metadata.pop('requires')
     with zipfile.ZipFile(path, 'w') as archive:
         archive.writestr('services-manifest.json' if services else 'component-manifest.json', json.dumps(manifest))
         archive.writestr('release-metadata.json', json.dumps(metadata))
@@ -55,6 +57,14 @@ class CandidateTests(unittest.TestCase):
             root = Path(temp)
             source = artifact(root / 'input.zip', payload=b'corrupt')
             with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
+                MODULE.unpack_component(root / 'input.zip', source, PROJECT, root / 'out')
+            self.assertFalse((root / 'out').exists())
+
+    def test_missing_dependency_metadata_leaves_destination_clean(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = artifact(root / 'input.zip', include_requires=False)
+            with self.assertRaisesRegex(ValueError, 'dependency metadata'):
                 MODULE.unpack_component(root / 'input.zip', source, PROJECT, root / 'out')
             self.assertFalse((root / 'out').exists())
 
