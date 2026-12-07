@@ -366,7 +366,8 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
             with tarfile.open(previous_bundle) as stream:
                 stream.extractall(work / "prior", filter="data")
             prior_manifest = json.loads((work / "prior/manifest.json").read_text())
-            if (prior_manifest["platform_version"] != platform_version
+            if (not prior_manifest.get("signed") or prior_manifest.get("test_only")
+                    or prior_manifest["platform_version"] != platform_version
                     or prior_manifest["platform_rootfs_sha256"] != digest(work / "platform/rootfs.tar")):
                 raise ValueError("Previous feed belongs to another Platform build")
             prior_packages = prior_manifest["packages"]

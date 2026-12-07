@@ -31,8 +31,6 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v5
         with:
@@ -73,7 +71,17 @@ jobs:
           else
             args+=(--platform-version "$PLATFORM_VERSION")
           fi
-          python3 scripts/build_feed.py "${args[@]}" --output apk-feed.tar.gz
+          python3 scripts/build_feed.py "${args[@]}" --output unsigned-apk-feed.tar.gz
+      - name: Sign and verify test repository
+        if: inputs.test-only
+        run: |
+          key="$RUNNER_TEMP/test-signing.pem"
+          trap 'rm -f "$key"' EXIT
+          umask 077
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$key"
+          umask 022
+          python3 scripts/sign_feed.py --bundle unsigned-apk-feed.tar.gz \
+            --private-key "$key" --output apk-feed.tar.gz
           sha256sum apk-feed.tar.gz > apk-feed.tar.gz.sha256
       - name: Upload test-only APK repository
         if: inputs.test-only
@@ -84,8 +92,47 @@ jobs:
             apk-feed.tar.gz
             apk-feed.tar.gz.sha256
           if-no-files-found: error
-      - name: Publish candidate release
+      - name: Upload unsigned production candidate
         if: "!inputs.test-only"
+        uses: actions/upload-artifact@v6
+        with:
+          name: unsigned-apk-feed
+          path: unsigned-apk-feed.tar.gz
+          if-no-files-found: error
+
+  sign-and-release:
+    if: github.ref == 'refs/heads/main' && !inputs.test-only
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: package-signing
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: unsigned-apk-feed
+      - name: Sign and verify production candidate
+        env:
+          APK_SIGNING_PRIVATE_KEY: ${{ secrets.APK_SIGNING_PRIVATE_KEY }}
+        run: |
+          key="$RUNNER_TEMP/k2-apk-signing.pem"
+          trap 'rm -f "$key"' EXIT
+          umask 077
+          if [[ -z "$APK_SIGNING_PRIVATE_KEY" ]]; then
+            echo "::error::Configure APK_SIGNING_PRIVATE_KEY in Package Feed."
+            exit 1
+          fi
+          printf '%s\n' "$APK_SIGNING_PRIVATE_KEY" > "$key"
+          unset APK_SIGNING_PRIVATE_KEY
+          umask 022
+          python3 scripts/sign_feed.py --bundle unsigned-apk-feed.tar.gz \
+            --private-key "$key" --output apk-feed.tar.gz
+          sha256sum apk-feed.tar.gz > apk-feed.tar.gz.sha256
+      - name: Publish signed candidate release
         env:
           GH_TOKEN: ${{ github.token }}
           PLATFORM_VERSION: ${{ inputs.platform-version }}
@@ -93,5 +140,5 @@ jobs:
         run: |
           tag="platform-$PLATFORM_VERSION-feed-$FEED_VERSION"
           gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" \
-            --prerelease --notes "Unsigned APK feed candidate for Platform $PLATFORM_VERSION." \
+            --prerelease --notes "Signed APK feed candidate for Platform $PLATFORM_VERSION." \
             apk-feed.tar.gz apk-feed.tar.gz.sha256
