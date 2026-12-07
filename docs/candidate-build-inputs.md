@@ -30,6 +30,12 @@ payload manifests must identify the effective source. The artifact SHA-256 is th
 artifact API's `digest` without its `sha256:` prefix. The caller token needs
 read access to the repository's Actions artifacts and source history.
 
+For a `main` build, the shared release-source resolver must identify the selected
+source as the develop parent of a verified same-repository promotion merge.
+It verifies the merged PR, complete tree identity, and both branch histories.
+This preserves a single canonical stable source without creating additional
+development tags.
+
 The loader accepts successful `push` or `workflow_dispatch` runs from the
 configured repository's `main` or `develop` branch. It verifies the expected
 workflow path, source commit, artifact run association, expiration, and digest

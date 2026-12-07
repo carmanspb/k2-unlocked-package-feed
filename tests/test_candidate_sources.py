@@ -107,6 +107,22 @@ class CandidateTests(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, 'selected build'):
             MODULE.validate_source(SOURCE, PROJECT)
 
+    def test_main_candidate_requires_the_normalized_promotion_source(self):
+        source = dict(SOURCE, branch='main', workflow_commit='c' * 40)
+        run = {'status': 'completed', 'conclusion': 'success', 'event': 'workflow_dispatch',
+               'head_repository': {'full_name': source['repository']}, 'head_sha': 'c' * 40,
+               'head_branch': 'main', 'path': source['workflow']}
+        record = {'expired': False, 'workflow_run': {'id': 123, 'head_sha': 'c' * 40},
+                  'digest': 'sha256:' + source['sha256']}
+        with patch.object(MODULE, 'github_json', side_effect=[run, {'status': 'ahead'}, record]), \
+                patch.object(MODULE, 'stable_source', return_value='a' * 40) as normalize:
+            MODULE.validate_source(source, PROJECT)
+            normalize.assert_called_once_with(source['repository'], 'c' * 40)
+        with patch.object(MODULE, 'github_json', return_value=run), \
+                patch.object(MODULE, 'stable_source', return_value='d' * 40), \
+                self.assertRaisesRegex(ValueError, 'verified promotion source'):
+            MODULE.validate_source(source, PROJECT)
+
     def test_effective_source_override_requires_workflow_ancestry(self):
         source = dict(SOURCE, workflow_commit='c' * 40)
         run = {'status': 'completed', 'conclusion': 'success', 'event': 'workflow_dispatch',
