@@ -87,7 +87,7 @@ jobs:
           change-path: '. :(exclude)docs/** :(exclude).agents/** :(top,exclude)README.md :(top,exclude)AGENTS.md :(top,exclude)CONTRIBUTING.md :(top,exclude)CHANGELOG.md :(top,exclude)CODE_OF_CONDUCT.md'
       - name: Detect unchanged same-channel release inputs
         id: baseline
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@ab8092db18d6af27d57f14a89062b2c6e136acdb
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@b2719e5f704ea3646e78ed7006d51995f99af8a5
         with:
           mode: baseline
           source-sha: ${{ steps.source.outputs.source-sha }}
@@ -128,7 +128,7 @@ jobs:
           fi
       - name: Reuse verified identical payload bytes
         id: reuse
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@ab8092db18d6af27d57f14a89062b2c6e136acdb
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@b2719e5f704ea3646e78ed7006d51995f99af8a5
         with:
           mode: restore
           source-sha: ${{ steps.source.outputs.source-sha }}
@@ -189,11 +189,21 @@ jobs:
           name: candidate-payload-inputs
           path: candidate-inputs
       - name: Restore verified bytes and checksum expectations
+        env:
+          SELECTED_SOURCE: ${{ needs.resolve.outputs.source-sha }}
         run: |
           python3 - <<'PY'
           import os
           from pathlib import Path
           import shutil
+          import json
+          import subprocess
+          provenance = json.loads(Path('candidate-inputs/provenance.json').read_text())
+          build_source = provenance['build_source_commit'] if provenance.get('rebuilt') else os.environ['SELECTED_SOURCE']
+          subprocess.run(['git', 'checkout', '--detach', build_source], check=True)
+          timestamp = subprocess.check_output(['git', 'show', '-s', '--format=%ct', build_source], text=True).strip()
+          with open(os.environ['GITHUB_ENV'], 'a') as environment:
+              environment.write(f'SOURCE_DATE_EPOCH={timestamp}\n')
           shutil.copy2('candidate-inputs/provenance.json',
                        Path(os.environ['RUNNER_TEMP']) / 'component-candidate-provenance.json')
           destination = Path('release-assets')
@@ -208,7 +218,7 @@ jobs:
         with:
           version: ${{ needs.resolve.outputs.tag }}
       - name: Record candidate identity, dependencies, and release notes
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@ab8092db18d6af27d57f14a89062b2c6e136acdb
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@b2719e5f704ea3646e78ed7006d51995f99af8a5
         with:
           mode: finalize
           source-sha: ${{ needs.resolve.outputs.source-sha }}
