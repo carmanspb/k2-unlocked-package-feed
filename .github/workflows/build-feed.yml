@@ -3,17 +3,21 @@ name: Build Platform APK feed
 on:
   workflow_dispatch:
     inputs:
+      test-only:
+        description: Build and test APKs without a published Platform release
+        type: boolean
+        default: false
       platform-version:
-        description: Published Platform version (without v)
-        required: true
+        description: Published Platform version (required for a production candidate)
+        required: false
         type: string
       service-tag:
         description: Platform Services release tag (blank selects latest stable)
         required: false
         type: string
       feed-version:
-        description: New feed snapshot number for this Platform
-        required: true
+        description: New feed snapshot number (required for a production candidate)
+        required: false
         type: string
 
 permissions:
@@ -37,9 +41,17 @@ jobs:
         env:
           PLATFORM_VERSION: ${{ inputs.platform-version }}
           FEED_VERSION: ${{ inputs.feed-version }}
+          TEST_ONLY: ${{ inputs.test-only }}
           GH_TOKEN: ${{ github.token }}
         run: |
           [[ "$GITHUB_REF" == refs/heads/main ]]
+          if [[ "$TEST_ONLY" == true ]]; then
+            if [[ -n "$PLATFORM_VERSION" || -n "$FEED_VERSION" ]]; then
+              echo "::error::Leave Platform and feed version blank for a test-only build."
+              exit 1
+            fi
+            exit 0
+          fi
           [[ "$PLATFORM_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-z]+\.?[0-9]*)?$ ]]
           [[ "$FEED_VERSION" =~ ^[1-9][0-9]*$ ]]
           tag="platform-$PLATFORM_VERSION-feed-$FEED_VERSION"
@@ -52,13 +64,28 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PLATFORM_VERSION: ${{ inputs.platform-version }}
           SERVICE_TAG: ${{ inputs.service-tag }}
+          TEST_ONLY: ${{ inputs.test-only }}
         run: |
           args=()
           if [[ -n "$SERVICE_TAG" ]]; then args+=(--service-tag "$SERVICE_TAG"); fi
-          python3 scripts/build_feed.py --platform-version "$PLATFORM_VERSION" \
-            "${args[@]}" --output apk-feed.tar.gz
+          if [[ "$TEST_ONLY" == true ]]; then
+            args+=(--test-alpine 3.24.4)
+          else
+            args+=(--platform-version "$PLATFORM_VERSION")
+          fi
+          python3 scripts/build_feed.py "${args[@]}" --output apk-feed.tar.gz
           sha256sum apk-feed.tar.gz > apk-feed.tar.gz.sha256
+      - name: Upload test-only APK repository
+        if: inputs.test-only
+        uses: actions/upload-artifact@v6
+        with:
+          name: test-apk-feed
+          path: |
+            apk-feed.tar.gz
+            apk-feed.tar.gz.sha256
+          if-no-files-found: error
       - name: Publish candidate release
+        if: "!inputs.test-only"
         env:
           GH_TOKEN: ${{ github.token }}
           PLATFORM_VERSION: ${{ inputs.platform-version }}

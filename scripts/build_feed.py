@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -239,7 +240,7 @@ def index_and_validate(work, image, folder, packages, prior_folder=None):
     """, "validate", index, previous, *sorted(packages))
 
 
-def resolve_dependencies(config, services, requirements, platform_commit, provider_versions, compare):
+def resolve_dependencies(config, services, requirements, platform_commit, provider_versions, compare, *, unresolved_platform=None):
     result = {name: {provider: "" for provider in config.get(name, [])} for name in services}
     for requirement in requirements:
         consumer_repo, _, consumer = requirement["consumer"].partition("/")
@@ -251,6 +252,9 @@ def resolve_dependencies(config, services, requirements, platform_commit, provid
         repo = f"{OWNER}/{provider_repo}"
         commit = merged_commit(repo, requirement["pull_request"])
         if provider_repo == PLATFORM and not provider:
+            if unresolved_platform is not None:
+                unresolved_platform.append(requirement)
+                continue
             if not contains(repo, commit, platform_commit):
                 raise ValueError(f"{consumer} requires Platform PR #{requirement['pull_request']}")
             continue
@@ -273,8 +277,12 @@ def resolve_dependencies(config, services, requirements, platform_commit, provid
     }
 
 
-def build_feed(platform_version, service_tag, output, previous_bundle=None):
-    if not VERSION.fullmatch(platform_version) or platform_version.startswith("v"):
+def build_feed(platform_version, service_tag, output, previous_bundle=None, *, test_alpine=None):
+    test_only = test_alpine is not None
+    if test_only:
+        if platform_version or previous_bundle or not re.fullmatch(r"3\.\d+\.\d+", test_alpine):
+            raise ValueError("Test-only mode needs an Alpine version and no Platform or prior feed")
+    elif not platform_version or not VERSION.fullmatch(platform_version) or platform_version.startswith("v"):
         raise ValueError("Platform version must match K2_PLATFORM_VERSION")
     root = Path(__file__).resolve().parents[1]
     project = tomllib.loads((root / "config/projects.toml").read_text())["projects"][SERVICES]
@@ -282,19 +290,30 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None):
     layouts = tomllib.loads((root / "config/package-layouts.toml").read_text())["packages"]
     repo = project["repository"]
     platform_repo = f"{OWNER}/{PLATFORM}"
-    platform = published(platform_repo, f"v{platform_version}")
+    platform = None if test_only else published(platform_repo, f"v{platform_version}")
     component = published(repo, service_tag)
     output = output.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
-        archive = download(platform_repo, platform, "rootfs.tar", work / "platform")
-        alpine = platform_database(archive, work / "platform-db", platform_version)
+        if test_only:
+            alpine = test_alpine
+        else:
+            archive = download(platform_repo, platform, "rootfs.tar", work / "platform")
+            alpine = platform_database(archive, work / "platform-db", platform_version)
         image = f"alpine:{alpine}"
         run("docker", "pull", image)
         image = run("docker", "image", "inspect", "--format", "{{index .RepoDigests 0}}", image)
         if not re.fullmatch(r"(?:docker.io/library/)?alpine@sha256:[0-9a-f]{64}", image):
             raise ValueError("Unable to pin Alpine builder image")
+        if test_only:
+            (work / "platform-db").mkdir()
+            docker(work, image, "sh", "-ec", """
+                mkdir /tmp/root
+                apk --root /tmp/root --arch armv7 --initdb --repositories-file /dev/null add --no-scripts
+                cp -a /tmp/root/lib /tmp/root/etc /work/platform-db/
+                chown -R "$1:$2" /work/platform-db
+            """, "test-root", str(os.getuid()), str(os.getgid()))
         services, requirements = read_services(repo, component, work / "component")
         if set(services) != set(project["services"]):
             raise ValueError("Release service inventory differs from configured production packages")
@@ -325,14 +344,17 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None):
                     minimum = version
             return minimum
 
+        unresolved_platform = [] if test_only else None
+        platform_commit = None if test_only else release_commit(platform_repo, platform["tag_name"])
         dependencies = resolve_dependencies(defaults, services, requirements,
-                                            release_commit(platform_repo, platform["tag_name"]), provider_versions, compare)
+                                            platform_commit, provider_versions, compare,
+                                            unresolved_platform=unresolved_platform)
         folder = work / "bundle" / ARCH
         folder.mkdir(parents=True)
         packages = {}
         prior_packages = {}
         prior_folder = None
-        if previous_bundle is None:
+        if not test_only and previous_bundle is None:
             feed_repo = f"{OWNER}/k2-unlocked-package-feed"
             prefix = f"platform-{platform_version}-feed-"
             prior_releases = [item for item in releases(feed_repo)
@@ -395,10 +417,29 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None):
         if prior_folder:
             index_and_validate(work, image, folder, packages, prior_folder)
         manifest = {"schema_version": 1, "platform_version": platform_version, "architecture": ARCH,
-                    "alpine_version": alpine, "builder_image": image, "platform_release": platform["tag_name"],
-                    "platform_rootfs_sha256": digest(work / "platform/rootfs.tar"),
+                    "alpine_version": alpine, "builder_image": image,
                     "component_release": component["tag_name"], "packages": packages,
                     "index_sha256": digest(folder / "Packages.adb")}
+        if test_only:
+            for name, entry in sorted(packages.items()):
+                required = [dependency.split(">=")[0] for dependency in entry["inputs"]["dependencies"]]
+                if not required:
+                    continue
+                docker(work, image, "sh", "-ec", """
+                    mkdir /tmp/root
+                    apk --root /tmp/root --arch armv7 --initdb --repositories-file /dev/null \
+                        --repository /work/bundle/armv7/Packages.adb --allow-untrusted \
+                        --no-network add --no-scripts "$1"
+                    shift
+                    for dependency in "$@"; do
+                        apk --root /tmp/root --arch armv7 --repositories-file /dev/null info --exists "$dependency"
+                    done
+                """, "dependency-check", name, *required)
+            manifest.update(test_only=True, unresolved_platform_requirements=unresolved_platform)
+            print(f"Test-only feed: {len(packages)} APKs installed; Platform compatibility not evaluated.", flush=True)
+        else:
+            manifest.update(platform_release=platform["tag_name"],
+                            platform_rootfs_sha256=digest(work / "platform/rootfs.tar"))
         (work / "bundle/manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
         with tarfile.open(output, "w:gz") as stream:
             stream.add(work / "bundle/manifest.json", arcname="manifest.json")
@@ -407,9 +448,11 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--platform-version", required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--platform-version")
+    mode.add_argument("--test-alpine", help="Build a test-only bundle using an isolated empty APK database")
     parser.add_argument("--service-tag")
     parser.add_argument("--previous-bundle", type=Path)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    build_feed(args.platform_version, args.service_tag, args.output, args.previous_bundle)
+    build_feed(args.platform_version, args.service_tag, args.output, args.previous_bundle, test_alpine=args.test_alpine)

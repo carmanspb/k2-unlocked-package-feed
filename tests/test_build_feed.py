@@ -92,3 +92,13 @@ class FeedTests(unittest.TestCase):
                 FEED.install_payload(archive, root / "output", {
                     "files": {"service": "/usr/sbin/service"},
                 })
+
+    def test_test_only_records_unvalidated_platform_requirement(self):
+        requirement = {"consumer": f"{FEED.SERVICES}/k2-system",
+                       "provider": FEED.PLATFORM, "pull_request": 1}
+        pending = []
+        with patch.object(FEED, "merged_commit", return_value="a" * 40):
+            result = FEED.resolve_dependencies({}, {"k2-system": {}}, [requirement], None,
+                                               None, None, unresolved_platform=pending)
+        self.assertEqual(result, {"k2-system": []})
+        self.assertEqual(pending, [requirement])

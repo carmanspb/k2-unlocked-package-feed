@@ -28,3 +28,26 @@ jobs:
           for path in Path("config").rglob("*.toml"):
               tomllib.loads(path.read_text())
           PY
+
+  test-service-feed:
+    name: Test service APK feed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Build and install published service test APKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/build_feed.py --test-alpine 3.24.4 \
+            --service-tag v0.1.0-alpha.3 --output apk-feed.tar.gz
+          sha256sum apk-feed.tar.gz > apk-feed.tar.gz.sha256
+      - uses: actions/upload-artifact@v6
+        with:
+          name: test-apk-feed
+          path: |
+            apk-feed.tar.gz
+            apk-feed.tar.gz.sha256
+          if-no-files-found: error
