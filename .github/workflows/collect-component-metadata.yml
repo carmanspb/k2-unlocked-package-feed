@@ -1,0 +1,81 @@
+name: Collect selected component dependencies
+on:
+  workflow_call:
+    inputs:
+      component-sources:
+        description: JSON map of selected project names to build commit, proposed tag, and optional starting_tag
+        required: true
+        type: string
+    outputs:
+      artifact-name:
+        description: Artifact with the collected dependency declarations and source identities
+        value: component-metadata
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  select:
+    name: Validate selected component builds
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.sources.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: carmanspb/k2-unlocked-package-feed
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+      - name: Validate source identities and package inventory
+        id: sources
+        env:
+          COMPONENT_SOURCES: ${{ inputs.component-sources }}
+        run: |
+          printf '%s\n' "$COMPONENT_SOURCES" > component-sources.json
+          matrix=$(python3 -B scripts/component_sources.py --sources component-sources.json)
+          printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
+  collect:
+    name: Collect dependencies for ${{ matrix.component }}
+    needs: select
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.select.outputs.matrix) }}
+    uses: ./.github/workflows/release-metadata.yml
+    with:
+      repository: ${{ matrix.repository }}
+      source-sha: ${{ matrix.source }}
+      release-tag: ${{ matrix.tag }}
+      starting-tag: ${{ matrix.starting_tag }}
+      artifact-name: component-metadata-${{ matrix.component }}
+  combine:
+    name: Combine component dependency declarations
+    needs: collect
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: carmanspb/k2-unlocked-package-feed
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: component-metadata-*
+          path: collected
+      - name: Verify and combine source-bound metadata
+        env:
+          COMPONENT_SOURCES: ${{ inputs.component-sources }}
+        run: |
+          printf '%s\n' "$COMPONENT_SOURCES" > component-sources.json
+          python3 -B scripts/component_sources.py --sources component-sources.json \
+            --collected collected > component-metadata.json
+          {
+            echo '## Collected component dependency declarations'
+            echo 'Resolve these requirements against the complete package set before dependency approval and APK generation.'
+            echo '```json'
+            python3 -m json.tool component-metadata.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: component-metadata
+          path: component-metadata.json
+          if-no-files-found: error
