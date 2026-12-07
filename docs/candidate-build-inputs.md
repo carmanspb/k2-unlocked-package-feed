@@ -22,7 +22,11 @@ run, artifact, and source identity.
 ```
 
 Replace the example IDs and digests with the selected run's actual values.
-The source commit is the run's `head_sha`. The artifact SHA-256 is the GitHub
+By default, the source commit is the run's `head_sha`. If a preparation
+workflow explicitly checks out an earlier source commit, also record
+`workflow_commit` with the run's actual `head_sha`. The effective
+`source_commit` must be an ancestor of that trusted workflow commit, and the
+payload manifests must identify the effective source. The artifact SHA-256 is the GitHub
 artifact API's `digest` without its `sha256:` prefix. The caller token needs
 read access to the repository's Actions artifacts and source history.
 

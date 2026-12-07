@@ -97,6 +97,30 @@ class CandidateTests(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, 'selected build'):
             MODULE.validate_source(SOURCE, PROJECT)
 
+    def test_effective_source_override_requires_workflow_ancestry(self):
+        source = dict(SOURCE, workflow_commit='c' * 40)
+        run = {'status': 'completed', 'conclusion': 'success', 'event': 'workflow_dispatch',
+               'head_repository': {'full_name': SOURCE['repository']},
+               'head_sha': 'c' * 40, 'head_branch': 'develop', 'path': SOURCE['workflow']}
+        artifact_record = {'expired': False, 'workflow_run': {'id': 123, 'head_sha': 'c' * 40},
+                           'digest': 'sha256:' + SOURCE['sha256']}
+        with patch.object(MODULE, 'github_json', side_effect=[run, {'status': 'ahead'}, artifact_record]):
+            MODULE.validate_source(source, PROJECT)
+        with patch.object(MODULE, 'github_json', side_effect=[run, {'status': 'diverged'}]), \
+                self.assertRaisesRegex(ValueError, 'trusted workflow history'):
+            MODULE.validate_source(source, PROJECT)
+        with patch.object(MODULE, 'github_json', return_value=run), \
+                self.assertRaisesRegex(ValueError, 'trusted source build'):
+            MODULE.validate_source(SOURCE, PROJECT)
+
+    def test_outer_archive_digest_is_checked_before_unpacking(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            artifact(root / 'input.zip')
+            with self.assertRaisesRegex(ValueError, 'archive checksum mismatch'):
+                MODULE.unpack_component(root / 'input.zip', SOURCE, PROJECT, root / 'out')
+            self.assertFalse((root / 'out').exists())
+
     def test_previous_service_sources_need_ancestry_evidence(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

@@ -38,16 +38,21 @@ def validate_source(source, project):
     for key in ('run_id', 'artifact_id'):
         if type(source[key]) is not int or source[key] < 1:
             raise ValueError(f'Invalid candidate {key}')
+    workflow_commit = source.get('workflow_commit', source['source_commit'])
+    if not SHA.fullmatch(workflow_commit):
+        raise ValueError('Expected an exact workflow source commit')
     run = github_json(repository, f"actions/runs/{source['run_id']}")
     if (run['status'] != 'completed' or run['conclusion'] != 'success'
             or run['event'] not in {'push', 'workflow_dispatch'}
             or run['head_repository']['full_name'] != repository
-            or run['head_sha'] != source['source_commit'] or run['head_branch'] != source['branch']
+            or run['head_sha'] != workflow_commit or run['head_branch'] != source['branch']
             or run['path'] != source['workflow']):
         raise ValueError('Candidate is not a successful trusted source build')
+    if not source_contains(repository, source['source_commit'], workflow_commit):
+        raise ValueError('Effective source is not on the trusted workflow history')
     artifact = github_json(repository, f"actions/artifacts/{source['artifact_id']}")
     if (artifact['expired'] or artifact['workflow_run']['id'] != source['run_id']
-            or artifact['workflow_run']['head_sha'] != source['source_commit']
+            or artifact['workflow_run']['head_sha'] != workflow_commit
             or artifact['digest'] != f"sha256:{source['sha256']}"):
         raise ValueError('Candidate artifact does not match the selected build')
 
