@@ -100,10 +100,20 @@ def source_contains(repository, base, head):
     return base == head or github_json(repository, f'compare/{base}...{head}')['status'] in {'ahead', 'identical'}
 
 
+def metadata_matches_source(repository, commit, source):
+    if not isinstance(commit, str) or not SHA.fullmatch(commit):
+        return False
+    if commit == source:
+        return True
+    comparison = github_json(repository, f'compare/{commit}...{source}')
+    return (comparison['status'] in {'ahead', 'identical'}
+            and all(file['filename'] == 'release-metadata.json' for file in comparison['files']))
+
+
 def validate_manifest(source, project, manifest, metadata):
     if (manifest['schema_version'] != 1 or metadata['schema_version'] != 1
             or manifest['source_commit'] != source['source_commit']
-            or metadata['commit'] != source['source_commit']
+            or not metadata_matches_source(source['repository'], metadata['commit'], source['source_commit'])
             or metadata['repository'] != source['repository']
             or manifest['release_tag'] != metadata['release_tag']):
         raise ValueError('Candidate manifests differ from the selected source')

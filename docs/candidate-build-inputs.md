@@ -45,8 +45,9 @@ and `candidate_source` provenance.
 
 The CI artifact must contain `component-manifest.json` or
 `services-manifest.json`, `release-metadata.json`, and every declared individual
-payload archive. Both manifests identify the selected build source and
-release version. Services can retain earlier payload source commits when
+payload archive. The payload manifest identifies the selected build source and release version.
+Dependency metadata may precede a legacy metadata-only merge when GitHub
+ancestry and file comparison prove that only `release-metadata.json` changed. Services can retain earlier payload source commits when
 GitHub ancestry proves those commits belong to the selected source history.
 The service versions and original payload identities remain intact.
 

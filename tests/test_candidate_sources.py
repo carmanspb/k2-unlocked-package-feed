@@ -23,11 +23,11 @@ ENTRY = {'version': '1.0.0-alpha.1', 'release_tag': 'v1.0.0-alpha.1', 'source_co
          'sha256': hashlib.sha256(PAYLOAD).hexdigest(), 'asset': 'component.tar.gz', 'architecture': 'noarch'}
 
 
-def artifact(path, *, payload=PAYLOAD, entry=None, extra=None, services=False, include_requires=True):
+def artifact(path, *, payload=PAYLOAD, entry=None, extra=None, services=False, include_requires=True, metadata_commit='a' * 40):
     entry = entry or ENTRY
     manifest = {'schema_version': 1, 'source_commit': 'a' * 40, 'release_tag': 'v1.0.0-alpha.1',
                 ('services' if services else 'packages'): {'component': entry}}
-    metadata = {'schema_version': 1, 'commit': 'a' * 40, 'repository': 'owner/component',
+    metadata = {'schema_version': 1, 'commit': metadata_commit, 'repository': 'owner/component',
                 'release_tag': 'v1.0.0-alpha.1', 'requires': []}
     if not include_requires:
         metadata.pop('requires')
@@ -130,6 +130,19 @@ class CandidateTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'archive checksum mismatch'):
                 MODULE.unpack_component(root / 'input.zip', SOURCE, PROJECT, root / 'out')
             self.assertFalse((root / 'out').exists())
+
+    def test_legacy_metadata_can_precede_its_metadata_only_merge(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = artifact(root / 'input.zip', metadata_commit='c' * 40)
+            comparison = {'status': 'ahead', 'files': [{'filename': 'release-metadata.json'}]}
+            with patch.object(MODULE, 'github_json', return_value=comparison):
+                MODULE.unpack_component(root / 'input.zip', source, PROJECT, root / 'out')
+            changed = {'status': 'ahead', 'files': [{'filename': 'services/component/main.go'}]}
+            with patch.object(MODULE, 'github_json', return_value=changed), \
+                    self.assertRaisesRegex(ValueError, 'manifests differ'):
+                MODULE.unpack_component(root / 'input.zip', source, PROJECT, root / 'other')
+            self.assertFalse((root / 'other').exists())
 
     def test_previous_service_sources_need_ancestry_evidence(self):
         with tempfile.TemporaryDirectory() as temp:
