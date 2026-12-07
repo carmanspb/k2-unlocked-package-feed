@@ -1,0 +1,171 @@
+"""Exercise candidate identity, trusted transport, and payload byte reuse."""
+
+import importlib.util
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location('candidate', ROOT / '.github/actions/component-candidate/candidate.py')
+candidate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(candidate)
+
+
+class CandidateTests(unittest.TestCase):
+    def setUp(self):
+        self.work = tempfile.TemporaryDirectory()
+        self.addCleanup(self.work.cleanup)
+        self.root = Path(self.work.name)
+        self.previous = Path.cwd()
+        import os
+        os.chdir(self.root)
+        self.addCleanup(os.chdir, self.previous)
+        self.git('init', '-q')
+        self.git('config', 'user.name', 'Test')
+        self.git('config', 'user.email', 'test@example.com')
+        self.write('.gitignore', 'artifact.zip\nrestored/\n')
+        self.write('src/app.py', 'runtime')
+        self.write('.github/workflows/prepare-release.yml', 'recipe')
+        self.write('README.md', 'guide')
+        self.commit()
+        self.source = self.git('rev-parse', 'HEAD').strip()
+        self.identity = candidate.fingerprint(self.source, 'v1.0.0', 'example', 'noarch')
+
+    def git(self, *args):
+        return subprocess.check_output(['git', *args], text=True, stderr=subprocess.DEVNULL)
+
+    def write(self, path, content):
+        target = self.root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content)
+
+    def commit(self):
+        self.git('add', '.')
+        self.git('commit', '-qm', 'change')
+        return self.git('rev-parse', 'HEAD').strip()
+
+    def artifact(self, identity=None, payload=b'original payload', recorded_digest=None):
+        entry = {'asset': 'component.tar.gz', 'sha256': recorded_digest or hashlib.sha256(payload).hexdigest(),
+                 'architecture': 'noarch', 'build_source_commit': self.source}
+        manifest = {'schema_version': 1, 'input_sha256': identity or self.identity,
+                    'source_commit': self.source, 'release_tag': 'v1.0.0', 'packages': {'example': entry}}
+        archive = self.root / 'artifact.zip'
+        with zipfile.ZipFile(archive, 'w') as bundle:
+            bundle.writestr('component-manifest.json', json.dumps(manifest))
+            bundle.writestr('component.tar.gz', payload)
+        checksum = candidate.digest(archive)
+        run = {'id': 123, 'head_sha': self.source}
+        artifact = {'id': 456, 'digest': 'sha256:' + checksum,
+                    'workflow_run': {'id': 123, 'head_sha': self.source}}
+        return archive, run, artifact
+
+    def restore(self, archive, run, artifact, source=None, identity=None):
+        real_run = subprocess.run
+        def transport(args, **kwargs):
+            if args[0] == 'gh':
+                kwargs['stdout'].write(archive.read_bytes())
+                return subprocess.CompletedProcess(args, 0)
+            return real_run(args, **kwargs)
+        with patch.object(candidate.subprocess, 'run', side_effect=transport):
+            return candidate.restore_artifact('owner/repo', source or self.source, run, artifact,
+                'example', identity or self.identity, self.root / 'restored',
+                lambda *args: {'status': 'identical'})
+
+    def test_docs_do_not_change_inputs_but_nested_runtime_markdown_does(self):
+        self.write('README.md', 'updated guide')
+        self.write('docs/help.md', 'help')
+        docs = self.commit()
+        self.assertEqual(candidate.fingerprint(docs, 'v1.0.0', 'example', 'noarch'), self.identity)
+        self.write('src/runtime.md', 'runtime instructions')
+        runtime = self.commit()
+        self.assertNotEqual(candidate.fingerprint(runtime, 'v1.0.0', 'example', 'noarch'), self.identity)
+
+    def test_packaged_root_markdown_changes_inputs(self):
+        self.write('THIRD_PARTY_NOTICES.md', 'required payload notices')
+        source = self.commit()
+        self.assertNotEqual(candidate.fingerprint(source, 'v1.0.0', 'example', 'noarch'), self.identity)
+
+    def test_recipe_version_architecture_and_modes_change_inputs(self):
+        self.assertNotEqual(candidate.fingerprint(self.source, 'v1.0.1', 'example', 'noarch'), self.identity)
+        self.assertNotEqual(candidate.fingerprint(self.source, 'v1.0.0', 'example', 'armv7'), self.identity)
+        self.write('.github/workflows/prepare-release.yml', 'changed recipe')
+        recipe = self.commit()
+        self.assertNotEqual(candidate.fingerprint(recipe, 'v1.0.0', 'example', 'noarch'), self.identity)
+        (self.root / 'src/app.py').chmod(0o755)
+        executable = self.commit()
+        self.assertNotEqual(candidate.fingerprint(executable, 'v1.0.0', 'example', 'noarch'),
+                            candidate.fingerprint(recipe, 'v1.0.0', 'example', 'noarch'))
+
+    def test_verified_doc_only_payload_is_reused_with_original_provenance(self):
+        archive, run, artifact = self.artifact()
+        self.write('README.md', 'new guide')
+        source = self.commit()
+        self.assertEqual(candidate.fingerprint(source, 'v1.0.0', 'example', 'noarch'), self.identity)
+        provenance = self.restore(archive, run, artifact, source)
+        self.assertEqual((self.root / 'restored/component.tar.gz').read_bytes(), b'original payload')
+        self.assertEqual(provenance['build_source_commit'], self.source)
+        self.assertEqual(provenance['reused_from']['artifact_id'], 456)
+        candidate.finalize(self.root / 'restored', 'owner/repo', source, 'v1.0.0', 'example', 'noarch', self.identity, provenance)
+        manifest = json.loads((self.root / 'restored/component-manifest.json').read_text())
+        self.assertEqual(manifest['source_commit'], source)
+        self.assertEqual(manifest['packages']['example']['source_commit'], source)
+        self.assertEqual(manifest['packages']['example']['build_source_commit'], self.source)
+
+    def test_transport_corruption_is_rejected(self):
+        archive, run, artifact = self.artifact()
+        artifact['digest'] = 'sha256:' + '0' * 64
+        with self.assertRaisesRegex(ValueError, 'transport checksum'):
+            self.restore(archive, run, artifact)
+
+    def test_payload_corruption_is_rejected(self):
+        archive, run, artifact = self.artifact(recorded_digest='0' * 64)
+        with self.assertRaisesRegex(ValueError, 'payload checksum'):
+            self.restore(archive, run, artifact)
+
+    def test_artifact_from_another_run_is_rejected(self):
+        archive, run, artifact = self.artifact()
+        artifact['workflow_run']['head_sha'] = 'b' * 40
+        with self.assertRaisesRegex(ValueError, 'association'):
+            self.restore(archive, run, artifact)
+
+    def test_mismatched_input_artifact_is_not_reused(self):
+        archive, run, artifact = self.artifact(identity='0' * 64)
+        self.assertIsNone(self.restore(archive, run, artifact))
+        self.assertFalse((self.root / 'restored').exists())
+
+    def test_claimed_fingerprint_must_match_actual_old_source_tree(self):
+        self.write('src/app.py', 'different runtime')
+        source = self.commit()
+        identity = candidate.fingerprint(source, 'v1.0.0', 'example', 'noarch')
+        archive, run, artifact = self.artifact(identity=identity)
+        with self.assertRaisesRegex(ValueError, 'actual source tree'):
+            self.restore(archive, run, artifact, source, identity)
+
+    def test_unsafe_archive_members_are_rejected(self):
+        archive, run, artifact = self.artifact()
+        with zipfile.ZipFile(archive, 'a') as bundle:
+            bundle.writestr('../escape', 'bad')
+        with self.assertRaisesRegex(ValueError, 'Unsafe'):
+            candidate.read_payload(archive, 'example', self.identity)
+
+    def test_untrusted_runs_are_never_downloaded(self):
+        runs = [{'status': 'completed', 'conclusion': 'success', 'event': 'pull_request',
+                 'head_branch': 'develop', 'head_repository': {'full_name': 'owner/repo'},
+                 'path': '.github/workflows/prepare-release.yml'}]
+        calls = []
+        def request(repo, endpoint):
+            calls.append(endpoint)
+            return {'workflow_runs': runs}
+        self.assertIsNone(candidate.restore('owner/repo', self.source, 'example', self.identity,
+                                            self.root / 'restored', request))
+        self.assertEqual(len(calls), 1)
+
+
+if __name__ == '__main__':
+    unittest.main()
+

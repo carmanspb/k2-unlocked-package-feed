@@ -1,0 +1,160 @@
+"""Reuse verified component payloads with identical source and recipe inputs."""
+
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import subprocess
+import tempfile
+import zipfile
+
+SHA = re.compile(r'[0-9a-f]{40}')
+DIGEST = re.compile(r'[0-9a-f]{64}')
+
+
+def api(repository, endpoint):
+    return json.loads(subprocess.check_output(
+        ['gh', 'api', f'repos/{repository}/{endpoint}'], text=True))
+
+
+def digest(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def fingerprint(source, version, package, architecture):
+    entries = subprocess.check_output(['git', 'ls-tree', '-rz', '--full-tree', source])
+    relevant = []
+    for entry in entries.split(b'\0'):
+        if not entry:
+            continue
+        path = entry.split(b'\t', 1)[1].decode('utf-8', errors='surrogateescape')
+        if path.startswith(('docs/', '.agents/')) or path in {
+                'README.md', 'AGENTS.md', 'CONTRIBUTING.md', 'CHANGELOG.md', 'CODE_OF_CONDUCT.md'}:
+            continue
+        relevant.append(entry)
+    identity = json.dumps([version, package, architecture], separators=(',', ':')).encode()
+    return hashlib.sha256(identity + b'\0' + b'\0'.join(relevant)).hexdigest()
+
+
+def read_payload(archive, package, expected):
+    with zipfile.ZipFile(archive) as bundle:
+        members = {}
+        for info in bundle.infolist():
+            path = PurePosixPath(info.filename)
+            if (path.is_absolute() or '..' in path.parts or '\\' in info.filename
+                    or info.file_size > 1024 ** 3 or info.filename in members):
+                raise ValueError('Unsafe candidate archive member')
+            members[info.filename] = info
+        manifest = json.loads(bundle.read('component-manifest.json'))
+        if (manifest.get('schema_version') != 1 or manifest.get('input_sha256') != expected
+                or set(manifest.get('packages', {})) != {package}):
+            raise ValueError('Candidate input identity differs')
+        entry = manifest['packages'][package]
+        asset = entry['asset']
+        if (not isinstance(asset, str) or PurePosixPath(asset).name != asset
+                or asset in {'.', '..', 'component-manifest.json', 'release-metadata.json'}):
+            raise ValueError('Invalid component payload asset')
+        payload = bundle.read(asset)
+        if hashlib.sha256(payload).hexdigest() != entry['sha256']:
+            raise ValueError('Candidate payload checksum mismatch')
+        return manifest, entry, payload
+
+
+def restore(repository, source, package, identity, destination, request=api):
+    runs = request(repository, 'actions/workflows/prepare-release.yml/runs?status=success&per_page=100')
+    for run in runs['workflow_runs']:
+        if (run['status'] != 'completed' or run['conclusion'] != 'success'
+                or run['event'] != 'workflow_dispatch' or run['head_branch'] not in {'main', 'develop'}
+                or run['path'] != '.github/workflows/prepare-release.yml'
+                or run['head_repository']['full_name'] != repository):
+            continue
+        artifacts = request(repository, f"actions/runs/{run['id']}/artifacts?per_page=100")
+        for artifact in artifacts['artifacts']:
+            if artifact['expired'] or artifact['name'] != 'component-candidate':
+                continue
+            restored = restore_artifact(repository, source, run, artifact, package, identity, destination, request)
+            if restored:
+                return restored
+    return None
+
+
+def restore_artifact(repository, selected_source, run, artifact, package, identity, destination, request):
+    checksum = artifact.get('digest', '').removeprefix('sha256:')
+    if (not DIGEST.fullmatch(checksum) or artifact['workflow_run']['id'] != run['id']
+            or artifact['workflow_run']['head_sha'] != run['head_sha']):
+        raise ValueError('Candidate artifact has no verified workflow association or digest')
+    with tempfile.TemporaryDirectory() as work:
+        archive = Path(work) / 'candidate.zip'
+        with archive.open('xb') as stream:
+            subprocess.run(['gh', 'api', f"repos/{repository}/actions/artifacts/{artifact['id']}/zip"],
+                           stdout=stream, check=True)
+        if digest(archive) != checksum:
+            raise ValueError('Candidate artifact transport checksum mismatch')
+        try:
+            manifest, entry, payload = read_payload(archive, package, identity)
+        except ValueError as error:
+            if str(error) == 'Candidate input identity differs':
+                return None
+            raise
+        source = manifest['source_commit']
+        if not SHA.fullmatch(source):
+            raise ValueError('Invalid candidate source')
+        comparison = request(repository, f"compare/{source}...{run['head_sha']}")
+        if comparison['status'] not in {'ahead', 'identical'}:
+            raise ValueError('Candidate source is not on its trusted workflow history')
+        if subprocess.run(['git', 'merge-base', '--is-ancestor', source, selected_source],
+                          capture_output=True).returncode:
+            return None
+        if fingerprint(source, manifest['release_tag'], package, entry['architecture']) != identity:
+            raise ValueError('Recorded inputs differ from the actual source tree')
+        destination.mkdir(parents=True, exist_ok=True)
+        (destination / entry['asset']).write_bytes(payload)
+    return {'build_source_commit': entry.get('build_source_commit', source),
+            'reused_from': {'repository': repository, 'run_id': run['id'],
+                            'artifact_id': artifact['id'], 'sha256': checksum,
+                            'source_commit': source}}
+
+
+def finalize(destination, repository, source, version, package, architecture, identity, provenance):
+    assets = [p for p in destination.iterdir() if p.is_file() and p.name.endswith('.tar.gz')]
+    if len(assets) != 1:
+        raise ValueError('Expected exactly one component payload tar.gz')
+    asset = assets[0]
+    entry = {'asset': asset.name, 'sha256': digest(asset), 'version': version.removeprefix('v'),
+             'release_tag': version, 'source_commit': source, 'architecture': architecture,
+             'build_source_commit': source, **provenance}
+    manifest = {'schema_version': 1, 'repository': repository, 'source_commit': source,
+                'release_tag': version, 'input_sha256': identity, 'packages': {package: entry}}
+    (destination / 'component-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+
+
+def main():
+    repository, source, version, package, architecture = [os.environ['CANDIDATE_' + key]
+        for key in ('REPOSITORY', 'SOURCE', 'VERSION', 'PACKAGE', 'ARCHITECTURE')]
+    if not SHA.fullmatch(source) or not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta)\.[0-9]+)?', version):
+        raise ValueError('Expected an immutable source and selected release tag')
+    destination = Path(os.environ['CANDIDATE_DIRECTORY'])
+    identity = fingerprint(source, version, package, architecture)
+    state = Path(os.environ['RUNNER_TEMP']) / 'component-candidate-provenance.json'
+    if os.environ['CANDIDATE_MODE'] == 'restore':
+        provenance = None
+        if os.environ['CANDIDATE_FORCE'] != 'true':
+            try:
+                provenance = restore(repository, source, package, identity, destination)
+            except (subprocess.CalledProcessError, ValueError, KeyError, zipfile.BadZipFile) as error:
+                print(f'::warning::Candidate reuse unavailable; building from source: {error}')
+        destination.mkdir(parents=True, exist_ok=True)
+        state.write_text(json.dumps(provenance or {}))
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+            output.write(f'reused={str(provenance is not None).lower()}\ninput-sha256={identity}\n')
+    elif os.environ['CANDIDATE_MODE'] == 'finalize':
+        finalize(destination, repository, source, version, package, architecture, identity,
+                 json.loads(state.read_text()))
+    else:
+        raise ValueError('Expected restore or finalize mode')
+
+
+if __name__ == '__main__':
+    main()

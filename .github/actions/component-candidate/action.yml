@@ -1,0 +1,63 @@
+name: Reuse component candidate payload
+description: Reuse identical verified payload bytes or record a freshly built candidate
+inputs:
+  mode:
+    description: restore before packaging, finalize after packaging
+    required: true
+  source-sha:
+    description: Verified effective source commit
+    required: true
+  version:
+    description: Selected release tag
+    required: true
+  package:
+    description: Package name from the centralized projects map
+    required: true
+  architecture:
+    description: Package target architecture
+    required: true
+  force-rebuild:
+    description: Ignore previous successful candidate payloads
+    default: 'false'
+  directory:
+    description: Candidate output directory
+    default: release-assets
+outputs:
+  reused:
+    description: Whether a verified payload with identical inputs was restored
+    value: ${{ steps.candidate.outputs.reused }}
+  input-sha256:
+    description: Source and recipe input identity
+    value: ${{ steps.candidate.outputs.input-sha256 }}
+runs:
+  using: composite
+  steps:
+    - id: candidate
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        CANDIDATE_MODE: ${{ inputs.mode }}
+        CANDIDATE_SOURCE: ${{ inputs.source-sha }}
+        CANDIDATE_VERSION: ${{ inputs.version }}
+        CANDIDATE_PACKAGE: ${{ inputs.package }}
+        CANDIDATE_ARCHITECTURE: ${{ inputs.architecture }}
+        CANDIDATE_FORCE: ${{ inputs.force-rebuild }}
+        CANDIDATE_DIRECTORY: ${{ inputs.directory }}
+        CANDIDATE_REPOSITORY: ${{ github.repository }}
+      run: python3 "$GITHUB_ACTION_PATH/candidate.py"
+    - name: Collect selected source dependencies and release notes
+      if: inputs.mode == 'finalize'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        SOURCE_SHA: ${{ inputs.source-sha }}
+        RELEASE_TAG: ${{ inputs.version }}
+        CANDIDATE_DIRECTORY: ${{ inputs.directory }}
+      run: |
+        python3 "$GITHUB_ACTION_PATH/../../../scripts/collect_release_requirements.py" \
+          --repository "$GITHUB_REPOSITORY" --commit "$SOURCE_SHA" \
+          --release-tag "$RELEASE_TAG" --checkout "$GITHUB_WORKSPACE" \
+          --output "$CANDIDATE_DIRECTORY/release-metadata.json"
+        python3 "$GITHUB_ACTION_PATH/../release-notes/render.py" \
+          --repository "$GITHUB_REPOSITORY" --source "$SOURCE_SHA" \
+          --version "$RELEASE_TAG" > "$CANDIDATE_DIRECTORY/release-notes.md"
