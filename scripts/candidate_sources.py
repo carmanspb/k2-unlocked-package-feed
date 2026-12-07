@@ -119,6 +119,16 @@ def source_contains(repository, base, head):
     return base == head or github_json(repository, f'compare/{base}...{head}')['status'] in {'ahead', 'identical'}
 
 
+def service_source_contains(repository, base, head):
+    if source_contains(repository, base, head):
+        return True
+    try:
+        promoted = stable_source(repository, base)
+    except ValueError:
+        return False
+    return source_contains(repository, promoted, head)
+
+
 def metadata_matches_source(repository, commit, source):
     if not isinstance(commit, str) or not SHA.fullmatch(commit):
         return False
@@ -147,8 +157,9 @@ def validate_manifest(source, project, manifest, metadata):
                 or entry['release_tag'] != manifest['release_tag']
                 or entry['version'].removeprefix('v') != manifest['release_tag'].removeprefix('v')):
             raise ValueError(f'Candidate package identity differs for {name}')
+        ancestry = service_source_contains if 'services' in project else source_contains
         if (not SHA.fullmatch(entry['source_commit']) or not DIGEST.fullmatch(entry['sha256'])
-                or not source_contains(source['repository'], entry['source_commit'], source['source_commit'])):
+                or not ancestry(source['repository'], entry['source_commit'], source['source_commit'])):
             raise ValueError(f'Candidate payload source differs for {name}')
         entry.update(repository=source['repository'],
                      architecture=project.get('service_architectures', {}).get(name, project.get('architecture', 'armv7')),

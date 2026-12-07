@@ -56,6 +56,9 @@ payload archive. The payload manifest identifies the selected build source and r
 Dependency metadata may precede a legacy metadata-only merge when GitHub
 ancestry and file comparison prove that only `release-metadata.json` changed. Services can retain earlier payload source commits when
 GitHub ancestry proves those commits belong to the selected source history.
+An earlier verified stable promotion is also accepted when its identical
+develop parent belongs to that history; the original payload source remains
+recorded.
 The service versions and original payload identities remain intact.
 
 The loader writes only declared payloads, verifies their checksums, and rejects
