@@ -49,6 +49,19 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertNotIn("Other branch", notes)
         self.assertNotIn("Not merged", notes)
 
+    def test_conventional_titles_keep_user_facing_description(self):
+        notes = NOTES.render(NOTES.TEMPLATE.read_text(), [
+            pr(1, "feat(camera): Added preview controls", ["feature"]),
+            pr(2, "fix!: Restored network setup", ["breaking-change"]),
+            pr(3, "perf(stream): Reduced memory use", ["enhancement"]),
+            pr(4, "Restored existing behavior", ["bug"]),
+        ], "owner/project", "v1.2.0", "v1.1.0")
+        for title in ("Added preview controls", "Restored network setup",
+                      "Reduced memory use", "Restored existing behavior"):
+            self.assertIn("- " + title, notes)
+        self.assertNotIn("feat(camera):", notes)
+        self.assertNotIn("fix!:", notes)
+
     def test_first_release_has_changelog_link(self):
         notes = NOTES.render(NOTES.TEMPLATE.read_text(), [], "owner/project", "v0.1.0-alpha.1", "")
         self.assertEqual(notes, "---\n\n**Full Changelog**: https://github.com/owner/project/commits/v0.1.0-alpha.1\n")
