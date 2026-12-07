@@ -9,6 +9,7 @@ import tempfile
 import tomllib
 
 import build_feed as feed
+from candidate_sources import release_source_contains
 
 SHA = re.compile(r"[0-9a-f]{40}")
 HASH = re.compile(r"[0-9a-f]{64}")
@@ -54,8 +55,8 @@ def plan(sources, projects, defaults, compare):
             commit = entry.get("source_commit", "")
             if not SHA.fullmatch(commit):
                 raise ValueError(f"Invalid historical source for {provider}")
-            if (feed.contains(repo, required_commit, commit)
-                    and feed.contains(repo, commit, selected["source_commit"])):
+            if (release_source_contains(repo, required_commit, commit)
+                    and release_source_contains(repo, commit, selected["source_commit"])):
                 versions.add(feed.apk_version(entry["version"]) + "-r0")
         ordered = sorted(versions)
         minimum = ordered[0]
@@ -66,7 +67,7 @@ def plan(sources, projects, defaults, compare):
 
     dependencies = feed.resolve_dependencies(
         defaults, packages, sources["requires"], sources["platform"]["source_commit"],
-        minimum_version, compare,
+        minimum_version, compare, contains_source=release_source_contains,
     )
     canonical = json.dumps(sources, sort_keys=True, separators=(",", ":")).encode()
     return {"schema_version": 1, "sources_sha256": hashlib.sha256(canonical).hexdigest(),
