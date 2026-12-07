@@ -4,7 +4,7 @@ inputs:
   change-path:
     description: Space-separated payload and shared build paths, relative to the repository root
     required: false
-    default: '.'
+    default: '. :(exclude)*.md :(exclude)docs/** :(exclude).agents/**'
   namespace:
     description: Optional independently versioned service suffix for stable tags
     required: false
@@ -49,7 +49,6 @@ runs:
         minor_pattern: '/^feat(\([^\r\n]+\))?:/'
         minor_regexp_flags: m
         search_commit_body: true
-        ignore_commits_pattern: '/^(docs|ci|test|style)(\([^\r\n]+\))?:/'
         enable_prerelease_mode: false
         bump_each_commit: false
         version_format: '${major}.${minor}.${patch}'

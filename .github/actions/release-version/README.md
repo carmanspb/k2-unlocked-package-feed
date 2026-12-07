@@ -18,9 +18,10 @@ versioned service. Its stable baseline tags have the form
 Conventional Commit messages determine the highest bump since the stable
 baseline. `feat:` selects minor. A `!` after the type or scope, or a
 `BREAKING CHANGE:` footer, selects major. Other included commits select patch.
-Documentation, CI, test, and style commits without a breaking marker are
-excluded from version calculation by their prefixes. Keep payload changes in
-release-bearing commits such as `fix:`, `feat:`, `perf:`, or `build:`.
+The default change paths exclude Markdown, `docs/`, and `.agents/`. Build
+recipe changes remain eligible for a patch regardless of their commit prefix.
+When you supply explicit change paths, include every relevant shared input
+and exclude documentation paths that do not affect the payload.
 
 The action examines commit bodies so breaking footers work. Configure squash
 merges to retain the Conventional Commit title and relevant description.
@@ -54,5 +55,5 @@ and run the following command from Package Feed.
 python3 -B -m unittest discover -s tests -p test_release_version_action.py -v
 ```
 
-All eight integration tests must pass. The ordinary unit suite skips these
+All ten integration tests must pass. The ordinary unit suite skips these
 external-calculator tests when the environment variable is absent.

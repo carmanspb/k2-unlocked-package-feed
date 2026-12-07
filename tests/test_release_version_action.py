@@ -20,7 +20,9 @@ class ReleaseVersionActionTests(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
         self.upstream = Path(UPSTREAM).resolve()
-        self.config = yaml.safe_load(ACTION.read_text())["runs"]["steps"][0]
+        action = yaml.safe_load(ACTION.read_text())
+        self.default_path = action["inputs"]["change-path"]["default"]
+        self.config = action["runs"]["steps"][0]
         pin = self.config["uses"].split("@")[1]
         actual = subprocess.check_output(
             ["git", "-C", str(self.upstream), "rev-parse", "HEAD"], text=True
@@ -47,9 +49,9 @@ class ReleaseVersionActionTests(unittest.TestCase):
         self.git("add", path)
         self.git("commit", "-qm", message)
 
-    def calculate(self, path=".", namespace=""):
+    def calculate(self, path=None, namespace=""):
         inputs = {**self.defaults, **self.config["with"],
-                  "change_path": path, "namespace": namespace, "branch": "HEAD"}
+                  "change_path": self.default_path if path is None else path, "namespace": namespace, "branch": "HEAD"}
         output = self.root / "action-output"
         output.write_text("")
         env = {key: value for key, value in os.environ.items() if not key.startswith("INPUT_")}
@@ -80,6 +82,14 @@ class ReleaseVersionActionTests(unittest.TestCase):
     def test_breaking_footer_selects_major(self):
         self.commit("fix: configuration\n\nBREAKING CHANGE: migrate configuration", "src/service")
         self.assertEqual(self.calculate()["version_tag"], "v2.0.0")
+
+    def test_breaking_footer_overrides_documentation_prefix(self):
+        self.commit("docs: remove obsolete configuration\n\nBREAKING CHANGE: migrate configuration", "src/service")
+        self.assertEqual(self.calculate()["version_tag"], "v2.0.0")
+
+    def test_build_recipe_change_is_releasable(self):
+        self.commit("ci: update build toolchain", ".github/workflows/build.yml")
+        self.assertEqual(self.calculate()["version_tag"], "v1.2.4")
 
     def test_fix_selects_patch(self):
         self.commit("fix: repair service", "src/service")
