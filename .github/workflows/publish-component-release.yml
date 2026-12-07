@@ -12,6 +12,9 @@ on:
       architecture:
         required: true
         type: string
+      highlights:
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -22,6 +25,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      pull-requests: read
     steps:
       - uses: actions/checkout@v5
         with:
@@ -70,14 +74,31 @@ jobs:
           }, indent=2, sort_keys=True) + "\n")
           (assets / "release-metadata.json").write_bytes(metadata_path.read_bytes())
           PY
+      - name: Read reviewed starting tag
+        id: release-notes-inputs
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+
+          starting = json.loads(Path("release-metadata.json").read_text())["starting_tag"]
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"starting-tag={starting}\n")
+          PY
+      - name: Render shared release notes
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-notes@main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          version: ${{ inputs.version }}
+          starting-tag: ${{ steps.release-notes-inputs.outputs.starting-tag }}
+          highlights: ${{ inputs.highlights }}
       - name: Publish reviewed release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.version }}
         run: |
-          flags=(--generate-notes)
-          starting=$(python3 -c 'import json; print(json.load(open("release-metadata.json"))["starting_tag"])')
-          if [[ -n "$starting" ]]; then flags+=(--notes-start-tag "$starting"); fi
+          flags=(--notes-file release-notes.md)
           if git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
             if [[ "$(git rev-parse "$RELEASE_TAG^{commit}")" != "$GITHUB_SHA" ]]; then
               echo "::error::Existing release tag points to a different commit."

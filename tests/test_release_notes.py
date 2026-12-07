@@ -1,0 +1,54 @@
+"""Tests for the shared release notes template, categories, and revision selection."""
+
+import importlib.util
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+
+SCRIPT = Path(__file__).resolve().parents[1] / ".github/actions/release-notes/render.py"
+SPEC = importlib.util.spec_from_file_location("release_notes", SCRIPT)
+NOTES = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(NOTES)
+
+
+def pr(number, title, labels, commit="a" * 40):
+    return {"number": number, "title": title, "labels": [{"name": name} for name in labels],
+            "merged_at": "2026-01-01", "merge_commit_sha": commit}
+
+
+class ReleaseNotesTests(unittest.TestCase):
+    def test_template_filters_internal_changes_and_omits_empty_sections(self):
+        notes = NOTES.render(NOTES.TEMPLATE.read_text(), [
+            pr(1, "Added a feature", ["feature"]),
+            pr(2, "Changed the pipeline", ["ci", "feature"]),
+            pr(3, "Fixed a problem", ["bug"]),
+            pr(4, "Unknown category", []),
+            pr(5, "Breaking change", ["feature", "breaking-change"]),
+        ], "owner/project", "v1.2.0", "v1.1.0", "Better printer controls.")
+        self.assertIn("## Highlights\n\nBetter printer controls.", notes)
+        self.assertIn("## 🚨 Breaking Changes\n\n- Breaking change", notes)
+        self.assertIn("## ✨ New Features\n\n- Added a feature", notes)
+        self.assertIn("## 🐛 Bug Fixes\n\n- Fixed a problem", notes)
+        self.assertNotIn("⚡ Improvements", notes)
+        self.assertNotIn("Changed the pipeline", notes)
+        self.assertNotIn("Unknown category", notes)
+        self.assertTrue(notes.endswith("**Full Changelog**: https://github.com/owner/project/compare/v1.1.0...v1.2.0\n"))
+
+    def test_revision_range_excludes_unmerged_or_other_branch_prs(self):
+        sha = "a" * 40
+        other = "b" * 40
+        with (patch.object(NOTES, "ancestor", return_value=True),
+              patch.object(NOTES, "run", return_value=sha),
+              patch.object(NOTES, "github_rows", return_value=[
+                  pr(1, "Included", ["feature"], sha),
+                  pr(2, "Other branch", ["feature"], other),
+                  {**pr(3, "Not merged", ["feature"], sha), "merged_at": None},
+              ])):
+            notes = NOTES.generate("owner/project", sha, "v1.1.0", "v1.0.0", "")
+        self.assertIn("- Included", notes)
+        self.assertNotIn("Other branch", notes)
+        self.assertNotIn("Not merged", notes)
+
+    def test_first_release_has_changelog_link(self):
+        notes = NOTES.render(NOTES.TEMPLATE.read_text(), [], "owner/project", "v0.1.0-alpha.1", "")
+        self.assertEqual(notes, "---\n\n**Full Changelog**: https://github.com/owner/project/commits/v0.1.0-alpha.1\n")
