@@ -15,11 +15,11 @@ on:
         description: Target package architecture
         required: true
         type: string
-      force_rebuild:
+      force-rebuild:
         description: Rebuild payloads while preserving already verified version checksums
         default: false
         type: boolean
-      initial_version:
+      initial-version:
         description: Owner-selected initial version for one-time migration
         default: ''
         type: string
@@ -78,13 +78,13 @@ jobs:
         run: git checkout --detach "$SOURCE_SHA"
       - name: Calculate component version
         id: version
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@8d2f84221d3a9d55f486ace013b6420ebbb31e4c
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@860b57ae1c4bbf30eb0defc176700d618bc1855d
         with:
           source-sha: ${{ steps.source.outputs.source-sha }}
           change-path: '. :(exclude)docs/** :(exclude).agents/** :(top,exclude)README.md :(top,exclude)AGENTS.md :(top,exclude)CONTRIBUTING.md :(top,exclude)CHANGELOG.md :(top,exclude)CODE_OF_CONDUCT.md'
       - name: Detect unchanged same-channel release inputs
         id: baseline
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@2065c37aa29bae9dc1b5405ec126400ac373a160
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@a1e6d8f2becfaf27cb547b33db800e01df722ae8
         with:
           mode: baseline
           source-sha: ${{ steps.source.outputs.source-sha }}
@@ -99,7 +99,7 @@ jobs:
           channel: ${{ inputs.channel }}
           base-version: ${{ steps.version.outputs.version }}
           previous-version: ${{ steps.version.outputs.previous-version }}
-          initial-version: ${{ inputs.initial_version || vars.K2_INITIAL_VERSION }}
+          initial-version: ${{ inputs.initial-version || vars.K2_INITIAL_VERSION }}
       - name: Retain unchanged version identity
         id: selected
         env:
@@ -125,7 +125,7 @@ jobs:
           fi
       - name: Reuse verified identical payload bytes
         id: reuse
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@2065c37aa29bae9dc1b5405ec126400ac373a160
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@a1e6d8f2becfaf27cb547b33db800e01df722ae8
         with:
           mode: restore
           source-sha: ${{ steps.source.outputs.source-sha }}
@@ -133,14 +133,14 @@ jobs:
           package: ${{ inputs.package }}
           architecture: ${{ inputs.architecture }}
           changed: ${{ steps.selected.outputs.release-required }}
-          force-rebuild: ${{ inputs.force_rebuild }}
+          force-rebuild: ${{ inputs.force-rebuild }}
       - name: Build component payload on a verified reuse miss
         if: steps.reuse.outputs.reused != 'true'
         uses: ./.github/actions/prepare-candidate-payload
         with:
           version: ${{ steps.selected.outputs.tag }}
       - name: Record candidate identity, dependencies, and release notes
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@2065c37aa29bae9dc1b5405ec126400ac373a160
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@a1e6d8f2becfaf27cb547b33db800e01df722ae8
         with:
           mode: finalize
           source-sha: ${{ steps.source.outputs.source-sha }}
