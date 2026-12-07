@@ -358,6 +358,19 @@ def resolve_dependencies(config, services, requirements, platform_commit, provid
     }
 
 
+def compatible_platforms(releases, platform_version, selected, previous_versions=()):
+    major = platform_version.split(".", 1)[0]
+    compatible = {
+        item["tag_name"][1:]: item for item in releases
+        if not item["draft"] and (not item["prerelease"] or item["tag_name"][1:] in previous_versions)
+        and item["tag_name"].startswith(f"v{major}.")
+        and VERSION.fullmatch(item["tag_name"])
+        and any(asset["name"] == "rootfs.tar" for asset in item["assets"])
+    }
+    compatible[platform_version] = selected
+    return compatible
+
+
 def build_feed(platform_version, service_tag, output, previous_bundle=None, *, test_alpine=None,
                component_tags=None, selected_projects=None):
     test_only = test_alpine is not None
@@ -387,15 +400,6 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
     platform_repo = f"{OWNER}/{PLATFORM}"
     platform = None if test_only else published(platform_repo, f"v{platform_version}")
     major = None if test_only else platform_version.split(".", 1)[0]
-    compatible = {} if test_only else {
-        item["tag_name"][1:]: item for item in releases(platform_repo)
-        if not item["draft"]
-        and item["tag_name"].startswith(f"v{major}.")
-        and VERSION.fullmatch(item["tag_name"])
-        and any(asset["name"] == "rootfs.tar" for asset in item["assets"])
-    }
-    if platform:
-        compatible[platform_version] = platform
     output = output.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as directory:
@@ -478,6 +482,28 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
         dependencies = resolve_dependencies(defaults, services, requirements,
                                             platform_commit, provider_versions, compare,
                                             unresolved_platform=unresolved_platform)
+        if not test_only and previous_bundle is None:
+            feed_repo = f"{OWNER}/k2-unlocked-package-feed"
+            pattern = re.compile(rf"platform-{major}\.[0-9]+\.[0-9]+(?:-[a-z]+\.?[0-9]*)?-feed-([1-9][0-9]*)")
+            prior_releases = [item for item in releases(feed_repo)
+                              if not item["draft"] and pattern.fullmatch(item["tag_name"])]
+            if prior_releases:
+                prior_release = max(prior_releases, key=lambda item: int(pattern.fullmatch(item["tag_name"])[1]))
+                previous_bundle = download(feed_repo, prior_release, "apk-feed.tar.gz", work / "previous")
+        prior_manifest = None
+        prior_compatible = {}
+        if previous_bundle:
+            with tarfile.open(previous_bundle) as stream:
+                stream.extractall(work / "prior", filter="data")
+            prior_manifest = json.loads((work / "prior/manifest.json").read_text())
+            if (not prior_manifest.get("signed") or prior_manifest.get("test_only")
+                    or prior_manifest["platform_version"].split(".", 1)[0] != major):
+                raise ValueError("Previous feed belongs to another Platform major")
+            prior_compatible = prior_manifest.get("compatible_platforms", {
+                prior_manifest["platform_version"]: prior_manifest["platform_rootfs_sha256"]
+            })
+        compatible = {} if test_only else compatible_platforms(
+            releases(platform_repo), platform_version, platform, prior_compatible)
         for version, release in compatible.items():
             if version == platform_version:
                 continue
@@ -495,24 +521,7 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
         packages = {}
         prior_packages = {}
         prior_folder = None
-        if not test_only and previous_bundle is None:
-            feed_repo = f"{OWNER}/k2-unlocked-package-feed"
-            pattern = re.compile(rf"platform-{major}\.[0-9]+\.[0-9]+(?:-[a-z]+\.?[0-9]*)?-feed-([1-9][0-9]*)")
-            prior_releases = [item for item in releases(feed_repo)
-                              if not item["draft"] and pattern.fullmatch(item["tag_name"])]
-            if prior_releases:
-                prior_release = max(prior_releases, key=lambda item: int(pattern.fullmatch(item["tag_name"])[1]))
-                previous_bundle = download(feed_repo, prior_release, "apk-feed.tar.gz", work / "previous")
-        if previous_bundle:
-            with tarfile.open(previous_bundle) as stream:
-                stream.extractall(work / "prior", filter="data")
-            prior_manifest = json.loads((work / "prior/manifest.json").read_text())
-            if (not prior_manifest.get("signed") or prior_manifest.get("test_only")
-                    or prior_manifest["platform_version"].split(".", 1)[0] != major):
-                raise ValueError("Previous feed belongs to another Platform major")
-            prior_compatible = prior_manifest.get("compatible_platforms", {
-                prior_manifest["platform_version"]: prior_manifest["platform_rootfs_sha256"]
-            })
+        if prior_manifest is not None:
             if any(version not in platforms or platforms[version]["rootfs_sha256"] != sha
                    for version, sha in prior_compatible.items()):
                 raise ValueError("Candidate drops or changes a previously validated Platform base")
