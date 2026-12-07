@@ -1,0 +1,28 @@
+name: K2 Unlocked release notes
+description: Render categorized release notes from the released repository's merged PRs
+inputs:
+  version:
+    description: Release tag
+    required: true
+  starting-tag:
+    description: Previous published release tag (blank selects the last stable ancestor)
+    required: false
+    default: ''
+  highlights:
+    description: Optional release highlights
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Generate categorized release notes
+      shell: bash
+      env:
+        RELEASE_TAG: ${{ inputs.version }}
+        STARTING_TAG: ${{ inputs.starting-tag }}
+        RELEASE_HIGHLIGHTS: ${{ inputs.highlights }}
+      run: |
+        python3 "$GITHUB_ACTION_PATH/render.py" \
+          --repository "$GITHUB_REPOSITORY" --source "$GITHUB_SHA" \
+          --version "$RELEASE_TAG" --starting-tag "$STARTING_TAG" \
+          --highlights "$RELEASE_HIGHLIGHTS" > release-notes.md
