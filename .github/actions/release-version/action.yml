@@ -4,7 +4,7 @@ inputs:
   change-path:
     description: Space-separated payload and shared build paths, relative to the repository root
     required: false
-    default: '. :(exclude)*.md :(exclude)docs/** :(exclude).agents/**'
+    default: '. :(top,exclude,glob)*.md :(exclude)docs/** :(exclude).agents/**'
   source-sha:
     description: Verified source commit (HEAD or a full lowercase commit SHA)
     required: false
