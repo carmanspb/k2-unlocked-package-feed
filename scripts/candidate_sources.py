@@ -119,7 +119,7 @@ def source_contains(repository, base, head):
     return base == head or github_json(repository, f'compare/{base}...{head}')['status'] in {'ahead', 'identical'}
 
 
-def service_source_contains(repository, base, head):
+def release_source_contains(repository, base, head):
     if source_contains(repository, base, head):
         return True
     try:
@@ -157,7 +157,7 @@ def validate_manifest(source, project, manifest, metadata):
                 or entry['release_tag'] != manifest['release_tag']
                 or entry['version'].removeprefix('v') != manifest['release_tag'].removeprefix('v')):
             raise ValueError(f'Candidate package identity differs for {name}')
-        ancestry = service_source_contains if 'services' in project else source_contains
+        ancestry = release_source_contains if 'services' in project else source_contains
         if (not SHA.fullmatch(entry['source_commit']) or not DIGEST.fullmatch(entry['sha256'])
                 or not ancestry(source['repository'], entry['source_commit'], source['source_commit'])):
             raise ValueError(f'Candidate payload source differs for {name}')
