@@ -154,6 +154,26 @@ class CandidateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Unsafe'):
             candidate.read_payload(archive, 'example', self.identity)
 
+    def test_documentation_keeps_existing_alpha_without_a_stable_baseline(self):
+        self.write('README.md', 'updated guide')
+        source = self.commit()
+        releases = [{'tag_name': 'v1.0.0-alpha.4', 'draft': True}]
+        with patch.object(candidate, 'release_source', return_value=self.source):
+            selected = candidate.unchanged_release('owner/repo', source, 'alpha', 'example', 'noarch',
+                                                   lambda *args: releases)
+        self.assertEqual(selected, 'v1.0.0-alpha.4')
+        self.write('src/app.py', 'new runtime')
+        source = self.commit()
+        with patch.object(candidate, 'release_source', return_value=self.source):
+            self.assertEqual(candidate.unchanged_release('owner/repo', source, 'alpha', 'example',
+                'noarch', lambda *args: releases), '')
+
+    def test_channels_do_not_share_prerelease_sequence_baselines(self):
+        releases = [{'tag_name': 'v1.0.0-alpha.4', 'draft': True}]
+        with patch.object(candidate, 'release_source', side_effect=AssertionError('wrong channel')):
+            self.assertEqual(candidate.unchanged_release('owner/repo', self.source, 'beta', 'example',
+                'noarch', lambda *args: releases), '')
+
     def test_published_exact_version_is_preferred_for_unchanged_source(self):
         archive, run, artifact = self.artifact()
         with zipfile.ZipFile(archive) as bundle:

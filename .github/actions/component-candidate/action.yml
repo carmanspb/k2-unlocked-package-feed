@@ -2,14 +2,17 @@ name: Reuse component candidate payload
 description: Reuse identical verified payload bytes or record a freshly built candidate
 inputs:
   mode:
-    description: restore before packaging, finalize after packaging
+    description: baseline before allocation, restore before packaging, finalize after packaging
     required: true
   source-sha:
     description: Verified effective source commit
     required: true
   version:
-    description: Selected release tag
-    required: true
+    description: Selected release tag (not needed for baseline mode)
+    default: ''
+  channel:
+    description: Release channel for unchanged prerelease source lookup
+    default: stable
   package:
     description: Package name from the centralized projects map
     required: true
@@ -26,6 +29,9 @@ inputs:
     description: Candidate output directory
     default: release-assets
 outputs:
+  unchanged-tag:
+    description: Existing channel version with identical source inputs
+    value: ${{ steps.candidate.outputs.unchanged-tag }}
   reused:
     description: Whether a verified payload with identical inputs was restored
     value: ${{ steps.candidate.outputs.reused }}
@@ -39,6 +45,7 @@ runs:
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
+        CANDIDATE_CHANNEL: ${{ inputs.channel }}
         CANDIDATE_MODE: ${{ inputs.mode }}
         CANDIDATE_SOURCE: ${{ inputs.source-sha }}
         CANDIDATE_VERSION: ${{ inputs.version }}

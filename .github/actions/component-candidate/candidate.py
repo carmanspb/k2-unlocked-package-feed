@@ -62,6 +62,37 @@ def read_payload(archive, package, expected):
         return manifest, entry, payload
 
 
+def unchanged_release(repository, source, channel, package, architecture, request=api):
+    identity = fingerprint(source, '', package, architecture)
+    pattern = re.compile(r'v[0-9]+\.[0-9]+\.[0-9]+' +
+                         (r'$' if channel == 'stable' else rf'-{channel}\.[0-9]+$'))
+    for release in request(repository, 'releases?per_page=100'):
+        if not pattern.fullmatch(release['tag_name']) or (channel == 'stable' and release['draft']):
+            continue
+        try:
+            original = release_source(repository, release, package)
+            if (not subprocess.run(['git', 'merge-base', '--is-ancestor', original, source],
+                                   capture_output=True).returncode
+                    and fingerprint(original, '', package, architecture) == identity):
+                return release['tag_name']
+        except (subprocess.CalledProcessError, ValueError, KeyError) as error:
+            print(f'Previous release is not a reusable source baseline: {error}')
+    return ''
+
+
+def release_source(repository, release, package):
+    with tempfile.TemporaryDirectory() as work:
+        path = Path(work) / 'component-manifest.json'
+        release_asset(repository, release['assets'], path.name, path)
+        manifest = json.loads(path.read_text())
+    original = manifest['source_commit']
+    entry = manifest['packages'][package]
+    if (not SHA.fullmatch(original) or manifest['release_tag'] != release['tag_name']
+            or entry['source_commit'] != original or not DIGEST.fullmatch(entry['sha256'])):
+        raise ValueError('Release source manifest identity differs')
+    return original
+
+
 def release_asset(repository, assets, name, destination):
     selected = [asset for asset in assets if asset['name'] == name]
     if len(selected) != 1:
@@ -78,8 +109,8 @@ def release_asset(repository, assets, name, destination):
 
 def restore_release(repository, source, version, package, architecture, identity, destination, request=api):
     release = request(repository, f'releases/tags/{version}')
-    if release['draft'] or release['tag_name'] != version:
-        raise ValueError('Expected an already published exact-version release')
+    if release['tag_name'] != version or (release['draft'] and '-' not in version):
+        raise ValueError('Expected the exact existing channel release')
     with tempfile.TemporaryDirectory() as work:
         manifest_path = Path(work) / 'component-manifest.json'
         release_asset(repository, release['assets'], manifest_path.name, manifest_path)
@@ -90,7 +121,10 @@ def restore_release(repository, source, version, package, architecture, identity
                 or entry['source_commit'] != original or entry['release_tag'] != version
                 or entry['architecture'] != architecture or not DIGEST.fullmatch(entry['sha256'])):
             raise ValueError('Published payload identity differs')
-        tagged = subprocess.check_output(['git', 'rev-parse', f'{version}^{{commit}}'], text=True).strip()
+        tag = subprocess.run(['git', 'rev-parse', f'{version}^{{commit}}'], capture_output=True, text=True)
+        tagged = tag.stdout.strip() if tag.returncode == 0 else release.get('target_commitish')
+        if tag.returncode and not release['draft']:
+            raise ValueError('Published release tag is missing')
         if tagged != original or subprocess.run(['git', 'merge-base', '--is-ancestor', original, source],
                                                capture_output=True).returncode:
             raise ValueError('Published source does not match its canonical tag history')
@@ -211,8 +245,15 @@ def restore_selected(repository, source, version, package, architecture, identit
 def main():
     repository, source, version, package, architecture = [os.environ['CANDIDATE_' + key]
         for key in ('REPOSITORY', 'SOURCE', 'VERSION', 'PACKAGE', 'ARCHITECTURE')]
-    if not SHA.fullmatch(source) or not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta)\.[0-9]+)?', version):
-        raise ValueError('Expected an immutable source and selected release tag')
+    if not SHA.fullmatch(source):
+        raise ValueError('Expected an immutable source')
+    if os.environ['CANDIDATE_MODE'] == 'baseline':
+        tag = unchanged_release(repository, source, os.environ['CANDIDATE_CHANNEL'], package, architecture)
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+            output.write(f'unchanged-tag={tag}\n')
+        return
+    if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta)\.[0-9]+)?', version):
+        raise ValueError('Expected a selected release tag')
     destination = Path(os.environ['CANDIDATE_DIRECTORY'])
     identity = fingerprint(source, version, package, architecture)
     state = Path(os.environ['RUNNER_TEMP']) / 'component-candidate-provenance.json'
