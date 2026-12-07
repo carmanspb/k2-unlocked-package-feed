@@ -389,14 +389,12 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
     major = None if test_only else platform_version.split(".", 1)[0]
     compatible = {} if test_only else {
         item["tag_name"][1:]: item for item in releases(platform_repo)
-        if not item["draft"] and not item["prerelease"]
+        if not item["draft"]
         and item["tag_name"].startswith(f"v{major}.")
         and VERSION.fullmatch(item["tag_name"])
         and any(asset["name"] == "rootfs.tar" for asset in item["assets"])
     }
     if platform:
-        if platform["prerelease"]:
-            raise ValueError("Production feeds require a stable Platform release")
         compatible[platform_version] = platform
     output = output.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -483,7 +481,7 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
         for version, release in compatible.items():
             if version == platform_version:
                 continue
-            # A major-channel update is installable on every supported stable base.
+            # A major-channel update is installable on every supported published base.
             resolve_dependencies(defaults, services, requirements,
                                  release_commit(platform_repo, release["tag_name"]),
                                  provider_versions, compare)
