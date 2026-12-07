@@ -219,6 +219,21 @@ class CandidateTests(unittest.TestCase):
         manifest = json.loads((destination / 'component-manifest.json').read_text())
         self.assertFalse(manifest['release_required'])
 
+    def test_web_download_zip_survives_verified_payload_reuse(self):
+        archive, run, artifact = self.artifact()
+        web = b'web download zip bytes'
+        with zipfile.ZipFile(archive) as bundle:
+            manifest = json.loads(bundle.read('component-manifest.json'))
+            payload = bundle.read('component.tar.gz')
+        manifest['additional_assets'] = {'web.zip': hashlib.sha256(web).hexdigest()}
+        with zipfile.ZipFile(archive, 'w') as bundle:
+            bundle.writestr('component-manifest.json', json.dumps(manifest))
+            bundle.writestr('component.tar.gz', payload)
+            bundle.writestr('web.zip', web)
+        artifact['digest'] = 'sha256:' + candidate.digest(archive)
+        self.restore(archive, run, artifact)
+        self.assertEqual((self.root / 'restored/web.zip').read_bytes(), web)
+
     def test_untrusted_runs_are_never_downloaded(self):
         runs = [{'status': 'completed', 'conclusion': 'success', 'event': 'pull_request',
                  'head_branch': 'develop', 'head_repository': {'full_name': 'owner/repo'},

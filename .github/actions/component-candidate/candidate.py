@@ -38,6 +38,33 @@ def fingerprint(source, version, package, architecture):
     return hashlib.sha256(identity + b'\0' + b'\0'.join(relevant)).hexdigest()
 
 
+def install_assets(staging, destination):
+    destination.mkdir(parents=True, exist_ok=True)
+    for path in staging.iterdir():
+        os.replace(path, destination / path.name)
+
+
+def additional_assets(manifest):
+    assets = manifest.get('additional_assets', {})
+    if not isinstance(assets, dict):
+        raise ValueError('Invalid additional asset inventory')
+    for name, checksum in assets.items():
+        if (not isinstance(name, str) or PurePosixPath(name).name != name
+                or not name.endswith('.zip') or not isinstance(checksum, str)
+                or not DIGEST.fullmatch(checksum)):
+            raise ValueError('Invalid additional component asset')
+    return assets
+
+
+def restore_extra_zip_assets(archive, manifest, destination):
+    with zipfile.ZipFile(archive) as bundle:
+        for name, checksum in additional_assets(manifest).items():
+            payload = bundle.read(name)
+            if hashlib.sha256(payload).hexdigest() != checksum:
+                raise ValueError('Additional candidate payload checksum mismatch')
+            (destination / name).write_bytes(payload)
+
+
 def read_payload(archive, package, expected):
     with zipfile.ZipFile(archive) as bundle:
         members = {}
@@ -137,8 +164,16 @@ def restore_release(repository, source, version, package, architecture, identity
         asset = release_asset(repository, release['assets'], name, payload)
         if digest(payload) != entry['sha256']:
             raise ValueError('Published payload checksum mismatch')
-        destination.mkdir(parents=True, exist_ok=True)
-        (destination / name).write_bytes(payload.read_bytes())
+        staging = Path(work) / 'payloads'
+        staging.mkdir()
+        (staging / name).write_bytes(payload.read_bytes())
+        for extra, checksum in additional_assets(manifest).items():
+            extra_path = Path(work) / extra
+            release_asset(repository, release['assets'], extra, extra_path)
+            if digest(extra_path) != checksum:
+                raise ValueError('Additional published payload checksum mismatch')
+            (staging / extra).write_bytes(extra_path.read_bytes())
+        install_assets(staging, destination)
     return {'build_source_commit': entry.get('build_source_commit', original),
             'expected_payload_sha256': entry['sha256'],
             'reused_from': {'repository': repository, 'release_id': release['id'],
@@ -192,8 +227,11 @@ def restore_artifact(repository, selected_source, run, artifact, package, identi
             return None
         if fingerprint(source, manifest['release_tag'], package, entry['architecture']) != identity:
             raise ValueError('Recorded inputs differ from the actual source tree')
-        destination.mkdir(parents=True, exist_ok=True)
-        (destination / entry['asset']).write_bytes(payload)
+        staging = Path(work) / 'payloads'
+        staging.mkdir()
+        restore_extra_zip_assets(archive, manifest, staging)
+        (staging / entry['asset']).write_bytes(payload)
+        install_assets(staging, destination)
     return {'build_source_commit': entry.get('build_source_commit', source),
             'reused_from': {'repository': repository, 'run_id': run['id'],
                             'artifact_id': artifact['id'], 'sha256': checksum,
@@ -207,6 +245,10 @@ def finalize(destination, repository, source, version, package, architecture, id
     asset = assets[0]
     provenance = dict(provenance)
     expected = provenance.pop('expected_payload_sha256', None)
+    expected_extra = provenance.pop('expected_additional_assets', None)
+    extra = {p.name: digest(p) for p in destination.glob('*.zip')}
+    if expected_extra is not None and extra != expected_extra:
+        raise ValueError('Rebuilt additional assets differ from the previously verified payloads')
     if expected and digest(asset) != expected:
         raise ValueError('Rebuilt bytes differ from the previously verified payload')
     entry = {'asset': asset.name, 'sha256': digest(asset), 'version': version.removeprefix('v'),
@@ -214,6 +256,7 @@ def finalize(destination, repository, source, version, package, architecture, id
              'build_source_commit': source, **provenance}
     manifest = {'schema_version': 1, 'repository': repository, 'source_commit': source,
                 'release_tag': version, 'input_sha256': identity, 'release_required': changed,
+                'additional_assets': extra,
                 'packages': {package: entry}}
     (destination / 'component-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
 
@@ -238,7 +281,9 @@ def restore_selected(repository, source, version, package, architecture, identit
         if len(assets) != 1:
             raise ValueError('Expected one reusable payload before forced rebuild')
         provenance['expected_payload_sha256'] = digest(assets[0])
-        assets[0].unlink()
+        provenance['expected_additional_assets'] = {p.name: digest(p) for p in destination.glob('*.zip')}
+        for path in [assets[0], *destination.glob('*.zip')]:
+            path.unlink()
     return provenance
 
 
