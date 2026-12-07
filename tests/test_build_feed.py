@@ -16,6 +16,16 @@ SPEC.loader.exec_module(FEED)
 
 
 class FeedTests(unittest.TestCase):
+    def test_selects_explicit_alpha_without_adding_unqualified_older_alphas(self):
+        def release(tag, prerelease):
+            return {"tag_name": tag, "draft": False, "prerelease": prerelease,
+                    "assets": [{"name": "rootfs.tar"}]}
+        old = release("v0.1.0-alpha.1", True)
+        selected = release("v0.1.0-alpha.2", True)
+        stable = release("v0.0.1", False)
+        self.assertEqual(FEED.compatible_platforms([old, selected, stable], "0.1.0-alpha.2", selected),
+                         {"0.0.1": stable, "0.1.0-alpha.2": selected})
+
     def test_published_alpha_platform_can_start_production_build(self):
         alpha = {"tag_name": "v0.1.0-alpha.1", "draft": False, "prerelease": True,
                  "published_at": "2026-12-07", "assets": [{"name": "rootfs.tar"}]}

@@ -358,6 +358,19 @@ def resolve_dependencies(config, services, requirements, platform_commit, provid
     }
 
 
+def compatible_platforms(releases, platform_version, selected):
+    major = platform_version.split(".", 1)[0]
+    compatible = {
+        item["tag_name"][1:]: item for item in releases
+        if not item["draft"] and not item["prerelease"]
+        and item["tag_name"].startswith(f"v{major}.")
+        and VERSION.fullmatch(item["tag_name"])
+        and any(asset["name"] == "rootfs.tar" for asset in item["assets"])
+    }
+    compatible[platform_version] = selected
+    return compatible
+
+
 def build_feed(platform_version, service_tag, output, previous_bundle=None, *, test_alpine=None,
                component_tags=None, selected_projects=None):
     test_only = test_alpine is not None
@@ -387,15 +400,8 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
     platform_repo = f"{OWNER}/{PLATFORM}"
     platform = None if test_only else published(platform_repo, f"v{platform_version}")
     major = None if test_only else platform_version.split(".", 1)[0]
-    compatible = {} if test_only else {
-        item["tag_name"][1:]: item for item in releases(platform_repo)
-        if not item["draft"]
-        and item["tag_name"].startswith(f"v{major}.")
-        and VERSION.fullmatch(item["tag_name"])
-        and any(asset["name"] == "rootfs.tar" for asset in item["assets"])
-    }
-    if platform:
-        compatible[platform_version] = platform
+    compatible = {} if test_only else compatible_platforms(
+        releases(platform_repo), platform_version, platform)
     output = output.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as directory:
