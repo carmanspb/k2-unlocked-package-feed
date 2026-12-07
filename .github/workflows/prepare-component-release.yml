@@ -12,6 +12,9 @@ on:
       base-branch:
         required: true
         type: string
+      pr-title-prefix:
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -58,6 +61,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.version }}
           BASE_BRANCH: ${{ inputs.base-branch }}
+          TITLE_PREFIX: ${{ inputs.pr-title-prefix }}
         run: |
           branch="repo/prepare-release-${RELEASE_TAG//./-}-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           git config user.name 'github-actions[bot]'
@@ -67,5 +71,5 @@ jobs:
           git commit -s -m "Prepare release metadata for $RELEASE_TAG"
           git push origin "$branch"
           gh pr create --base "$BASE_BRANCH" --head "$branch" --label repository \
-            --title "Prepared release metadata for $RELEASE_TAG" \
+            --title "${TITLE_PREFIX}Prepared release metadata for $RELEASE_TAG" \
             --body "Review the release dependencies in release-metadata.json."

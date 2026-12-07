@@ -37,7 +37,7 @@ jobs:
           BASE_BRANCH: ${{ inputs.base-branch }}
           APK_ARCHITECTURE: ${{ inputs.architecture }}
         run: |
-          [[ "$GITHUB_REF" == "refs/heads/$BASE_BRANCH" ]]
+          [[ "$BASE_BRANCH" != develop && "$GITHUB_REF" == "refs/heads/$BASE_BRANCH" ]]
           python3 - <<'PY'
           import hashlib, json, os, re, subprocess
           from pathlib import Path
