@@ -1,6 +1,7 @@
 """Verify component payloads transported through GitHub Actions artifacts."""
 
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -23,6 +24,15 @@ def github_json(repository, endpoint):
 def digest(path):
     with path.open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def stable_source(repository, workflow_commit):
+    script = Path(__file__).resolve().parents[1] / '.github/actions/release-source/resolve.py'
+    spec = importlib.util.spec_from_file_location('release_source', script)
+    resolver = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(resolver)
+    return resolver.resolve(repository, workflow_commit, 'stable', 'refs/heads/main',
+                            request=github_json)['source-sha']
 
 
 def validate_source(source, project):
@@ -48,6 +58,8 @@ def validate_source(source, project):
             or run['head_sha'] != workflow_commit or run['head_branch'] != source['branch']
             or run['path'] != source['workflow']):
         raise ValueError('Candidate is not a successful trusted source build')
+    if source['branch'] == 'main' and stable_source(repository, workflow_commit) != source['source_commit']:
+        raise ValueError('Stable candidate source differs from the verified promotion source')
     if not source_contains(repository, source['source_commit'], workflow_commit):
         raise ValueError('Effective source is not on the trusted workflow history')
     artifact = github_json(repository, f"actions/artifacts/{source['artifact_id']}")
