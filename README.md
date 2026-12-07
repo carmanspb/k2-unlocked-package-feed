@@ -11,3 +11,5 @@ Alpine base.
 
 This repository uses the [GNU General Public License, version 3](LICENSE).
 Component artifacts retain their own licenses and notices.
+
+<!-- Verify documentation-only CI job skipping. -->
