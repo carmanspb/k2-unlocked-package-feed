@@ -423,7 +423,9 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
                 raise ValueError(f"Duplicate package name in {project_name}")
             services.update(entries)
             requirements.extend(current_requirements)
-            # Keep the requirements of earlier stable releases even when a user skips versions.
+            # Reviewed metadata is cumulative. Earlier manifests identify the
+            # minimum provider version, but cannot override an intentional edit
+            # to the currently reviewed requirement list.
             selected_source = release_commit(repo, component["tag_name"])
             history[repo] = [entries]
             for prior in releases(repo):
@@ -433,10 +435,9 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
                 tag = prior["tag_name"]
                 if not contains(repo, release_commit(repo, tag), selected_source):
                     continue
-                prior_entries, prior_requirements = read_component(
+                prior_entries, _ = read_component(
                     repo, prior, work / "history" / project_name / tag, project)
                 history[repo].append(prior_entries)
-                requirements.extend(prior_requirements)
         if not set(services) <= layouts.keys():
             raise ValueError("Missing package installation layout")
 
@@ -552,7 +553,8 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
             packages[name] = {"version": package_version, "asset": asset,
                               "sha256": digest(folder / asset), "inputs": inputs,
                               "source_repository": repo, "source_release": service["release_tag"],
-                              "source_commit": service["source_commit"]}
+                              "source_commit": service["source_commit"],
+                              "reboot_required": layouts[name].get("reboot_required", False)}
         for database in ([entry["database"] for entry in platforms.values()] or [work / "platform-db"]):
             index_and_validate(work, image, folder, packages, database=database)
             if prior_folder:
