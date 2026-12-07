@@ -45,22 +45,25 @@ on:
         description: Candidate ZIP SHA-256
 
 permissions:
-  # Draft prerelease number discovery requires push-authorized release visibility.
-  contents: write
+  contents: read
   pull-requests: read
   actions: read
 
 jobs:
-  prepare:
-    name: Prepare component payload
+  resolve:
+    name: Select source, version, and verified reusable bytes
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 15
+    permissions:
+      # Reading draft releases requires push-authorized release visibility.
+      contents: write
+      pull-requests: read
+      actions: read
     outputs:
       source-sha: ${{ steps.source.outputs.source-sha }}
       tag: ${{ steps.selected.outputs.tag }}
       release-required: ${{ steps.selected.outputs.release-required }}
-      artifact-id: ${{ steps.upload.outputs.artifact-id }}
-      artifact-sha256: ${{ steps.upload.outputs.artifact-digest }}
+      reused: ${{ steps.reuse.outputs.reused }}
     steps:
       - name: Check out workflow source history
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -84,7 +87,7 @@ jobs:
           change-path: '. :(exclude)docs/** :(exclude).agents/** :(top,exclude)README.md :(top,exclude)AGENTS.md :(top,exclude)CONTRIBUTING.md :(top,exclude)CHANGELOG.md :(top,exclude)CODE_OF_CONDUCT.md'
       - name: Detect unchanged same-channel release inputs
         id: baseline
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@a1e6d8f2becfaf27cb547b33db800e01df722ae8
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@ab8092db18d6af27d57f14a89062b2c6e136acdb
         with:
           mode: baseline
           source-sha: ${{ steps.source.outputs.source-sha }}
@@ -125,7 +128,7 @@ jobs:
           fi
       - name: Reuse verified identical payload bytes
         id: reuse
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@a1e6d8f2becfaf27cb547b33db800e01df722ae8
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@ab8092db18d6af27d57f14a89062b2c6e136acdb
         with:
           mode: restore
           source-sha: ${{ steps.source.outputs.source-sha }}
@@ -134,20 +137,85 @@ jobs:
           architecture: ${{ inputs.architecture }}
           changed: ${{ steps.selected.outputs.release-required }}
           force-rebuild: ${{ inputs.force-rebuild }}
+      - name: Stage verified bytes and provenance for the read-only build job
+        env:
+          REUSED: ${{ steps.reuse.outputs.reused }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          import shutil
+          staging = Path('candidate-inputs')
+          staging.mkdir()
+          shutil.copy2(Path(os.environ['RUNNER_TEMP']) / 'component-candidate-provenance.json',
+                       staging / 'provenance.json')
+          if os.environ['REUSED'] == 'true':
+              for asset in Path('release-assets').iterdir():
+                  shutil.copy2(asset, staging / asset.name)
+          PY
+      - name: Transfer verified inputs without exposing the release-write token
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: candidate-payload-inputs
+          path: candidate-inputs
+          if-no-files-found: error
+          retention-days: 1
+
+  prepare:
+    name: Prepare component payload
+    needs: resolve
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    outputs:
+      source-sha: ${{ needs.resolve.outputs.source-sha }}
+      tag: ${{ needs.resolve.outputs.tag }}
+      release-required: ${{ needs.resolve.outputs.release-required }}
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      artifact-sha256: ${{ steps.upload.outputs.artifact-digest }}
+    steps:
+      - name: Check out the selected effective source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.resolve.outputs.source-sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Download trusted same-run payload inputs
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: candidate-payload-inputs
+          path: candidate-inputs
+      - name: Restore verified bytes and checksum expectations
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          import shutil
+          shutil.copy2('candidate-inputs/provenance.json',
+                       Path(os.environ['RUNNER_TEMP']) / 'component-candidate-provenance.json')
+          destination = Path('release-assets')
+          destination.mkdir()
+          for asset in Path('candidate-inputs').iterdir():
+              if asset.name != 'provenance.json':
+                  shutil.copy2(asset, destination / asset.name)
+          PY
       - name: Build component payload on a verified reuse miss
-        if: steps.reuse.outputs.reused != 'true'
+        if: needs.resolve.outputs.reused != 'true'
         uses: ./.github/actions/prepare-candidate-payload
         with:
-          version: ${{ steps.selected.outputs.tag }}
+          version: ${{ needs.resolve.outputs.tag }}
       - name: Record candidate identity, dependencies, and release notes
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@a1e6d8f2becfaf27cb547b33db800e01df722ae8
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@ab8092db18d6af27d57f14a89062b2c6e136acdb
         with:
           mode: finalize
-          source-sha: ${{ steps.source.outputs.source-sha }}
-          version: ${{ steps.selected.outputs.tag }}
+          source-sha: ${{ needs.resolve.outputs.source-sha }}
+          version: ${{ needs.resolve.outputs.tag }}
           package: ${{ inputs.package }}
           architecture: ${{ inputs.architecture }}
-          changed: ${{ steps.selected.outputs.release-required }}
+          changed: ${{ needs.resolve.outputs.release-required }}
       - name: Upload complete verified component candidate
         id: upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -158,9 +226,9 @@ jobs:
           retention-days: 30
       - name: Summarize release preparation
         env:
-          RELEASE_TAG: ${{ steps.selected.outputs.tag }}
-          RELEASE_REQUIRED: ${{ steps.selected.outputs.release-required }}
-          REUSED: ${{ steps.reuse.outputs.reused }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+          RELEASE_REQUIRED: ${{ needs.resolve.outputs.release-required }}
+          REUSED: ${{ needs.resolve.outputs.reused }}
           REQUEST_ID: ${{ inputs.request_id }}
         run: |
           python3 - <<'PY'
