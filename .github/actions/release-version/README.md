@@ -57,5 +57,5 @@ and run the following command from Package Feed.
 python3 -B -m unittest discover -s tests -p test_release_version_action.py -v
 ```
 
-All ten integration tests must pass. The ordinary unit suite skips these
+All integration tests must pass. The ordinary unit suite skips these
 external-calculator tests when the environment variable is absent.
