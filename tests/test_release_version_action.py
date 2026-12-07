@@ -152,3 +152,9 @@ class ReleaseVersionActionTests(unittest.TestCase):
                 result = subprocess.run(["bash", "-c", validation],
                                         env={**os.environ, "VERSION_SOURCE": source})
                 self.assertEqual(result.returncode == 0, source in ("HEAD", "a" * 40))
+
+    def test_shipped_nested_markdown_remains_a_release_input(self):
+        self.commit("fix: correct runtime prompt", "src/prompts/default.md")
+        result = self.calculate()
+        self.assertEqual(result["version_tag"], "v1.2.4")
+        self.assertEqual(result["changed"], "true")
