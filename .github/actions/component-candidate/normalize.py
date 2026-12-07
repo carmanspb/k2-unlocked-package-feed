@@ -1,6 +1,7 @@
 """Normalize payload archive metadata without changing file bytes or modes."""
 
 import gzip
+import copy
 import os
 from pathlib import Path
 import tarfile
@@ -15,12 +16,13 @@ def normalize_tar(path):
             with tarfile.open(path, 'r:gz') as source, \
                     gzip.GzipFile(filename='', mode='wb', fileobj=output, mtime=0) as compressed, \
                     tarfile.open(fileobj=compressed, mode='w', format=tarfile.PAX_FORMAT) as target:
-                for member in sorted(source.getmembers(), key=lambda item: item.name):
+                for original in sorted(source.getmembers(), key=lambda item: item.name):
+                    member = copy.copy(original)
                     member.uid = member.gid = member.mtime = 0
                     member.uname = member.gname = ''
                     member.pax_headers = {k: v for k, v in member.pax_headers.items()
                                           if k not in {'mtime', 'atime', 'ctime', 'uid', 'gid', 'uname', 'gname'}}
-                    stream = source.extractfile(member) if member.isfile() or member.islnk() else None
+                    stream = source.extractfile(original) if original.isfile() or original.islnk() else None
                     if member.islnk():
                         member.type, member.linkname = tarfile.REGTYPE, ''
                         member.size = stream.seek(0, 2)
