@@ -13,7 +13,7 @@ on:
       tooling-ref:
         description: Immutable Package Feed commit containing dependency planning scripts
         type: string
-        default: c28776ca2404ca5b9867ecd7bf28818d1e8124b1
+        default: 10504f2bbfe6e29dccaf58b0175c42e5a133753d
     secrets:
       K2_RELEASE_APP_PRIVATE_KEY:
         description: Optional GitHub App key for cross-repository source reads

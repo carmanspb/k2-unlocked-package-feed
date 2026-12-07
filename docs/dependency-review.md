@@ -1,7 +1,7 @@
 # Review package dependencies
 
 The reusable **Review package dependencies** workflow resolves dependencies
-before APK generation. The release coordinator supplies the complete package
+before APK generation. The candidate preparation workflow supplies the complete package
 selection, including unchanged packages, as a `package-sources.json` artifact.
 It supplies the same pinned Alpine builder image used for APK preparation.
 
@@ -9,7 +9,10 @@ Configure the Package Feed environment `release-dependencies` with at least one
 required reviewer before enabling the workflow. The planning job checks that
 protection exists and fails if the environment or required reviewers are absent.
 The owner reviews this one-time environment setup with the repository protection
-changes.
+changes. For cross-repository source reads, configure `K2_RELEASE_APP_ID` and
+`K2_RELEASE_APP_PRIVATE_KEY`; the workflow mints a scoped App token for Contents,
+Pull requests, and Environments read access. Callers pass the key with
+`secrets: inherit` or the named reusable-workflow secret.
 
 ## Package source contract
 
@@ -27,6 +30,8 @@ producing this document. The planner validates the complete configured package
 inventory and repository identities. It checks merged provider PR ancestry using
 the existing feed resolver and uses Alpine to compare package versions. Historical
 provider versions preserve an earlier sufficient minimum when one is available.
+A prior main promotion is accepted only after the shared verifier proves its
+identical develop source and that source belongs to the selected history.
 
 ## Approve a selection
 
@@ -37,9 +42,10 @@ provider versions preserve an earlier sufficient minimum when one is available.
 3. Let APK preparation consume the workflow's returned artifact ID and plan
    digest. The caller must wait for this workflow to succeed before building.
 
-APK preparation must call `plan_dependencies.verify` with the downloaded plan,
-the selected sources, and the approved digest before consuming its dependency
-map. Altering a source artifact, selected version, or dependency map invalidates
+APK preparation verifies the exact approved artifact and canonical digest
+against newly verified selected sources before consuming the dependency map.
+The caller waits for the protected approval job; a digest supplied at dispatch
+cannot replace that approval. Altering a source artifact, selected version, or dependency map invalidates
 that approval and requires a fresh run. The workflow generates a dependency plan
 artifact and publishes its canonical digest in the summary.
 
