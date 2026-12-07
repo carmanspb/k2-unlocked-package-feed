@@ -3,6 +3,8 @@
 import importlib.util
 from pathlib import Path
 import tarfile
+import subprocess
+import os
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -14,6 +16,74 @@ SPEC.loader.exec_module(FEED)
 
 
 class FeedTests(unittest.TestCase):
+    def test_restart_hook_is_private_and_ignores_stopped_services(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            payload = root / "payload"
+            payload.mkdir()
+            args = FEED.restart_hook(root, "k2-system", "1.0.0-r1", payload, ["k2-system"])
+            marker = Path("usr/share/k2-unlocked/apk-restart/k2-system")
+            self.assertEqual((payload / marker / "version").read_text(), "1.0.0-r1\n")
+            self.assertEqual(args[:2], ["--trigger", f"/{marker}"])
+            tools = root / "bin"
+            tools.mkdir()
+            mock = tools / "rc-service"
+            mock.write_text(
+                '#!/bin/sh\n'
+                '[ "$1:$2:$3" = "--ifstarted:k2-system:restart" ] || exit 2\n'
+                '[ "$STARTED" = yes ] && echo restarted\n'
+                'exit 0\n'
+            )
+            mock.chmod(0o755)
+            env = dict(os.environ, PATH=str(tools), STARTED="no")
+            hook = root / "restart-hooks/k2-system"
+            self.assertEqual(subprocess.check_output(["/bin/sh", hook], env=env), b"")
+            env["STARTED"] = "yes"
+            self.assertEqual(subprocess.check_output(["/bin/sh", hook], env=env), b"restarted\n")
+
+    @unittest.skipUnless(os.environ.get("K2_TEST_APK_TRANSACTION"), "requires Docker")
+    def test_restart_hook_runs_after_actual_apk_upgrade(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            image = "alpine:3.24.4"
+            architecture = FEED.docker(root, image, "apk", "--print-arch")
+            with patch.object(FEED, "ARCH", architecture):
+                for version in ("1.0.0-r0", "1.0.1-r0", "1.0.2-r0"):
+                    payload = root / version
+                    payload.mkdir()
+                    FEED.build_package(root, image, "k2-demo", version, payload, [],
+                                       root / f"demo-{version}.apk", ["demo"])
+                payload = root / "other"
+                payload.mkdir()
+                (payload / "unrelated").write_text("unrelated")
+                FEED.build_package(root, image, "k2-other", "1.0.0-r0", payload, [],
+                                   root / "other.apk")
+            FEED.docker(root, image, "sh", "-ec", """
+                cat >/sbin/rc-service <<'EOF'
+#!/bin/sh
+[ "$1:$2:$3" = "--ifstarted:demo:restart" ] || exit 2
+[ ! -e /tmp/running ] || cat /usr/share/k2-unlocked/apk-restart/k2-demo/version >>/tmp/restarts
+EOF
+                chmod +x /sbin/rc-service
+                install() {
+                    apk --repositories-file /dev/null --allow-untrusted --no-network add "$@"
+                }
+                install /work/demo-1.0.0-r0.apk
+                test ! -e /tmp/restarts
+                touch /tmp/running
+                install /work/demo-1.0.1-r0.apk
+                test "$(cat /tmp/restarts)" = 1.0.1-r0
+                install /work/other.apk
+                test "$(cat /tmp/restarts)" = 1.0.1-r0
+                install --no-scripts /work/demo-1.0.2-r0.apk
+                test "$(cat /tmp/restarts)" = 1.0.1-r0
+            """)
+
+    def test_restart_hook_rejects_invalid_service(self):
+        with tempfile.TemporaryDirectory() as temp:
+            with self.assertRaises(ValueError):
+                FEED.restart_hook(Path(temp), "k2-system", "1.0.0-r0", Path(temp), ["bad;command"])
+
     def test_apk_versions(self):
         self.assertEqual(FEED.apk_version("0.1.0-alpha.1"), "0.1.0_alpha1")
         self.assertEqual(FEED.apk_version("v1.2.3"), "1.2.3")
