@@ -15,48 +15,41 @@ on:
         description: Platform Services release tag (blank selects latest stable)
         required: false
         type: string
-      feed-version:
-        description: New feed snapshot number (required for a production candidate)
-        required: false
-        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: build-feed-${{ inputs.platform-version }}
+  group: build-feed-${{ inputs.test-only && 'test' || 'production' }}
   cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    outputs:
+      release-tag: ${{ steps.release-tag.outputs.tag }}
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - name: Validate release request
+      - name: Validate release request and select snapshot
+        id: release-tag
         env:
           PLATFORM_VERSION: ${{ inputs.platform-version }}
-          FEED_VERSION: ${{ inputs.feed-version }}
           TEST_ONLY: ${{ inputs.test-only }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           [[ "$GITHUB_REF" == refs/heads/main ]]
           if [[ "$TEST_ONLY" == true ]]; then
-            if [[ -n "$PLATFORM_VERSION" || -n "$FEED_VERSION" ]]; then
-              echo "::error::Leave Platform and feed version blank for a test-only build."
+            if [[ -n "$PLATFORM_VERSION" ]]; then
+              echo "::error::Leave Platform version blank for a test-only build."
               exit 1
             fi
             exit 0
           fi
-          [[ "$PLATFORM_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-z]+\.?[0-9]*)?$ ]]
-          [[ "$FEED_VERSION" =~ ^[1-9][0-9]*$ ]]
-          tag="platform-$PLATFORM_VERSION-feed-$FEED_VERSION"
-          if gh release view "$tag" >/dev/null 2>&1; then
-            echo "::error::Feed snapshot already exists: $tag"
-            exit 1
-          fi
+          tag=$(python3 scripts/next_feed_tag.py "$PLATFORM_VERSION")
+          echo "Selected feed snapshot: $tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - name: Build and validate candidate APKs
         env:
           GH_TOKEN: ${{ github.token }}
@@ -136,9 +129,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PLATFORM_VERSION: ${{ inputs.platform-version }}
-          FEED_VERSION: ${{ inputs.feed-version }}
+          RELEASE_TAG: ${{ needs.build.outputs.release-tag }}
         run: |
-          tag="platform-$PLATFORM_VERSION-feed-$FEED_VERSION"
-          gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" \
+          [[ -n "$RELEASE_TAG" ]]
+          existing=$(git ls-remote --tags --refs origin "refs/tags/$RELEASE_TAG")
+          if [[ -n "$existing" ]]; then
+            echo "::error::Feed snapshot already exists: $RELEASE_TAG"
+            exit 1
+          fi
+          gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --title "$RELEASE_TAG" \
             --prerelease --notes "Signed APK feed candidate for Platform $PLATFORM_VERSION." \
             apk-feed.tar.gz apk-feed.tar.gz.sha256
