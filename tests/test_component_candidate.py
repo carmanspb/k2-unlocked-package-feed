@@ -234,6 +234,15 @@ class CandidateTests(unittest.TestCase):
         self.restore(archive, run, artifact)
         self.assertEqual((self.root / 'restored/web.zip').read_bytes(), web)
 
+    def test_same_run_reused_payload_transfer_keeps_checksum_expectation(self):
+        archive, run, artifact = self.artifact()
+        provenance = self.restore(archive, run, artifact)
+        destination = self.root / 'restored'
+        (destination / 'component.tar.gz').write_bytes(b'transfer corruption')
+        with self.assertRaisesRegex(ValueError, 'Rebuilt bytes differ'):
+            candidate.finalize(destination, 'owner/repo', self.source, 'v1.0.0', 'example', 'noarch',
+                               self.identity, provenance)
+
     def test_untrusted_runs_are_never_downloaded(self):
         runs = [{'status': 'completed', 'conclusion': 'success', 'event': 'pull_request',
                  'head_branch': 'develop', 'head_repository': {'full_name': 'owner/repo'},

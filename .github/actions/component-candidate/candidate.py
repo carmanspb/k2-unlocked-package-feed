@@ -176,6 +176,7 @@ def restore_release(repository, source, version, package, architecture, identity
         install_assets(staging, destination)
     return {'build_source_commit': entry.get('build_source_commit', original),
             'expected_payload_sha256': entry['sha256'],
+            'expected_additional_assets': additional_assets(manifest),
             'reused_from': {'repository': repository, 'release_id': release['id'],
                             'artifact_id': asset['id'], 'sha256': entry['sha256'], 'source_commit': original}}
 
@@ -233,6 +234,8 @@ def restore_artifact(repository, selected_source, run, artifact, package, identi
         (staging / entry['asset']).write_bytes(payload)
         install_assets(staging, destination)
     return {'build_source_commit': entry.get('build_source_commit', source),
+            'expected_payload_sha256': entry['sha256'],
+            'expected_additional_assets': additional_assets(manifest),
             'reused_from': {'repository': repository, 'run_id': run['id'],
                             'artifact_id': artifact['id'], 'sha256': checksum,
                             'source_commit': source}}
