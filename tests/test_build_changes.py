@@ -71,6 +71,14 @@ class BuildChangesTests(unittest.TestCase):
             self.root, 'merge_group', {'merge_group': {'base_sha': self.base}}
         ))
 
+    def test_leading_whitespace_in_source_filename(self):
+        self.commit(' docs/runtime.py')
+        self.assertTrue(build_changes.needs_build(self.root, 'push', {'before': self.base}))
+
+    def test_markdown_inside_runtime_is_a_build_input(self):
+        self.commit('runtime/UPDATER.md')
+        self.assertTrue(build_changes.needs_build(self.root, 'push', {'before': self.base}))
+
     def test_newline_in_source_filename(self):
         self.commit('src/new\nfile.c')
         self.assertTrue(build_changes.needs_build(self.root, 'push', {'before': self.base}))

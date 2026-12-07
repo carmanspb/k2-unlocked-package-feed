@@ -10,12 +10,12 @@ import subprocess
 def git(checkout, *args):
     return subprocess.check_output(
         ['git', '-C', str(checkout), *args], stderr=subprocess.DEVNULL
-    ).strip()
+    )
 
 
 def documentation(path):
     name = PurePosixPath(path)
-    return name.parts[0] in {'docs', '.agents'} or name.suffix == '.md'
+    return name.parts[0] in {'docs', '.agents', 'agent_docs'} or (len(name.parts) == 1 and name.suffix == '.md')
 
 
 def needs_build(checkout, event_name, event, force=False):
@@ -34,7 +34,7 @@ def needs_build(checkout, event_name, event, force=False):
             return True
         git(checkout, 'cat-file', '-e', base + '^{commit}')
         if event_name == 'pull_request':
-            base = git(checkout, 'merge-base', base, 'HEAD').decode()
+            base = git(checkout, 'merge-base', base, 'HEAD').strip().decode()
         paths = git(checkout, 'diff', '--name-only', '--no-renames', '-z', base, 'HEAD')
         return any(not documentation(os.fsdecode(path)) for path in paths.split(b'\0') if path)
     except (KeyError, TypeError, subprocess.CalledProcessError):
