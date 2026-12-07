@@ -1,0 +1,66 @@
+name: Select release channel version
+description: Allocate an alpha or beta sequence or select a stable version without publishing
+inputs:
+  repository:
+    description: Repository whose existing releases reserve candidate numbers
+    default: ${{ github.repository }}
+  token:
+    description: Read token authorized to list repository draft releases
+    default: ${{ github.token }}
+  base-version:
+    description: Calculated major.minor.patch version without v prefix
+    default: ''
+  channel:
+    description: alpha, beta, or stable
+    required: true
+  namespace:
+    description: Optional independently versioned service tag suffix
+    default: ''
+  previous-version:
+    description: Previous stable baseline without v prefix, empty before migration
+    default: ''
+  initial-version:
+    description: Owner-selected initial version when no stable baseline exists
+    default: ''
+  platform:
+    description: Apply the manual Platform major version requirement
+    default: 'false'
+  manual-platform-version:
+    description: Explicit owner-selected version for a Platform major change
+    default: ''
+outputs:
+  version:
+    value: ${{ steps.channel.outputs.version }}
+    description: Version including alpha or beta suffix, without v prefix
+  tag:
+    value: ${{ steps.channel.outputs.tag }}
+    description: Complete proposed tag including service namespace
+  base-version:
+    value: ${{ steps.channel.outputs.base-version }}
+    description: Stable base version
+  draft:
+    value: ${{ steps.channel.outputs.draft }}
+    description: Whether the GitHub Release must remain a draft
+  prerelease:
+    value: ${{ steps.channel.outputs.prerelease }}
+    description: Whether the release is a prerelease
+  exists:
+    value: ${{ steps.channel.outputs.exists }}
+    description: Whether the stable tag or release already exists
+runs:
+  using: composite
+  steps:
+    - name: Select channel and sequence
+      id: channel
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        RELEASE_REPOSITORY: ${{ inputs.repository }}
+        BASE_VERSION: ${{ inputs.base-version }}
+        RELEASE_CHANNEL: ${{ inputs.channel }}
+        SERVICE_NAMESPACE: ${{ inputs.namespace }}
+        PREVIOUS_VERSION: ${{ inputs.previous-version }}
+        INITIAL_VERSION: ${{ inputs.initial-version }}
+        PLATFORM_RELEASE: ${{ inputs.platform }}
+        MANUAL_PLATFORM_VERSION: ${{ inputs.manual-platform-version }}
+      run: python3 "$GITHUB_ACTION_PATH/select.py"
