@@ -9,6 +9,9 @@
 "k2-boot-cleanup" = "/usr/sbin/k2-boot-cleanup"
 "k2-boot-cleanup.init" = "/etc/init.d/k2-boot-cleanup"
 
+[packages.k2-bootsplash]
+restart_services = ["k2-bootsplash"]
+
 [packages.k2-bootsplash.files]
 "k2-bootsplash" = "/usr/sbin/k2-bootsplash"
 "k2-bootsplash.init" = "/etc/init.d/k2-bootsplash"
@@ -25,6 +28,9 @@
 "k2-network.init" = "/etc/init.d/k2-network"
 "k2-ssh-prepare.init" = "/etc/init.d/k2-ssh-prepare"
 "interfaces" = "/etc/k2-unlocked/network/interfaces"
+
+[packages.k2-system]
+restart_services = ["k2-system"]
 
 [packages.k2-system.files]
 "k2-system" = "/usr/sbin/k2-system"

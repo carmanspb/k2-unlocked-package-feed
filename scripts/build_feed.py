@@ -192,7 +192,33 @@ def docker(work, image, *args):
                "-v", f"{work}:/work", image, *args)
 
 
-def build_package(work, image, name, version, payload, dependencies, output):
+def restart_hook(work, name, version, payload, services):
+    """Watch a package-private directory so its restart runs after the transaction."""
+    if not services:
+        return []
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name):
+        raise ValueError(f"Invalid restart package name: {name}")
+    for service in services:
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", service):
+            raise ValueError(f"Invalid OpenRC service name: {service}")
+    marker = Path("usr/share/k2-unlocked/apk-restart") / name
+    (payload / marker).mkdir(parents=True)
+    (payload / marker / "version").write_text(version + "\n")
+    hook = work / "restart-hooks" / name
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(
+        "#!/bin/sh\n"
+        "command -v rc-service >/dev/null 2>&1 || exit 0\n"
+        "status=0\n"
+        + "".join(f'rc-service --ifstarted {service} restart || status=1\n'
+                  for service in services)
+        + "exit $status\n"
+    )
+    return ["--trigger", f"/{marker}", "--script",
+            f"trigger:/work/{hook.relative_to(work)}"]
+
+
+def build_package(work, image, name, version, payload, dependencies, output, services=()):
     args = ["apk", "mkpkg", "--compat", "3.0.0",
             "--info", f"name:{name}", "--info", f"version:{version}",
             "--info", f"arch:{ARCH}", "--info", "license:GPL-3.0-only",
@@ -201,6 +227,7 @@ def build_package(work, image, name, version, payload, dependencies, output):
             "--output", f"/work/{output.relative_to(work)}"]
     if dependencies:
         args += ["--info", f"depends:{' '.join(dependencies)}"]
+    args += restart_hook(work, name, version, payload, services)
     docker(work, image, *args)
 
 
@@ -410,7 +437,8 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
             payload = work / "payload" / name
             payload.parent.mkdir(exist_ok=True)
             install_payload(archive, payload, layouts[name])
-            build_package(work, image, name, package_version, payload, dependencies[name], folder / asset)
+            build_package(work, image, name, package_version, payload, dependencies[name], folder / asset,
+                          layouts[name].get("restart_services", []))
             packages[name] = {"version": package_version, "asset": asset,
                               "sha256": digest(folder / asset), "inputs": inputs,
                               "source_release": service["release_tag"], "source_commit": service["source_commit"]}
