@@ -1,4 +1,10 @@
-# Key projects by their exact GitHub repository names.
-# Record release asset names and APK outputs for each project.
-
-[projects]
+[projects.k2-unlocked-platform-services]
+repository = "carmanspb/k2-unlocked-platform-services"
+services = [
+  "k2-application-settings",
+  "k2-boot-cleanup",
+  "k2-bootsplash",
+  "k2-data-layout",
+  "k2-network",
+  "k2-system",
+]

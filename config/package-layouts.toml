@@ -1,0 +1,31 @@
+# Map release payload files to absolute installation paths on the printer.
+# Directory mappings copy the contents of a source directory recursively.
+
+[packages.k2-application-settings.files]
+"k2-application-settings" = "/usr/sbin/k2-application-settings"
+"k2-application-settings.init" = "/etc/init.d/k2-application-settings"
+
+[packages.k2-boot-cleanup.files]
+"k2-boot-cleanup" = "/usr/sbin/k2-boot-cleanup"
+"k2-boot-cleanup.init" = "/etc/init.d/k2-boot-cleanup"
+
+[packages.k2-bootsplash.files]
+"k2-bootsplash" = "/usr/sbin/k2-bootsplash"
+"k2-bootsplash.init" = "/etc/init.d/k2-bootsplash"
+"boot-splash.gif" = "/usr/share/k2-unlocked/boot-splash.gif"
+
+[packages.k2-data-layout.files]
+"k2-data-layout" = "/usr/sbin/k2-data-layout"
+"k2-data-layout.init" = "/etc/init.d/k2-data-layout"
+"data-layout.json" = "/etc/k2-unlocked/data-layout.json"
+"data-layout-assembled.json" = "/etc/k2-unlocked/data-layout-assembled.json"
+
+[packages.k2-network.files]
+"k2-network" = "/usr/sbin/k2-network"
+"k2-network.init" = "/etc/init.d/k2-network"
+"k2-ssh-prepare.init" = "/etc/init.d/k2-ssh-prepare"
+"interfaces" = "/etc/k2-unlocked/network/interfaces"
+
+[packages.k2-system.files]
+"k2-system" = "/usr/sbin/k2-system"
+"k2-system.init" = "/etc/init.d/k2-system"

@@ -1,0 +1,459 @@
+"""Build an unsigned APK v3 feed candidate for a published Platform version."""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import tomllib
+from pathlib import Path
+
+OWNER = "carmanspb"
+PLATFORM = "k2-unlocked-platform"
+SERVICES = "k2-unlocked-platform-services"
+ARCH = "armv7"
+VERSION = re.compile(r"v?(\d+\.\d+\.\d+)(?:-(alpha|beta|pre|rc)\.?([0-9]+)?)?")
+
+
+def run(*args):
+    return subprocess.check_output(args, text=True).strip()
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def apk_version(tag):
+    match = VERSION.fullmatch(tag)
+    if not match:
+        raise ValueError(f"Unsupported APK source version: {tag}")
+    base, suffix, number = match.groups()
+    return base + (f"_{suffix}{number or ''}" if suffix else "")
+
+
+def github_json(*args):
+    return json.loads(run("gh", *args))
+
+
+def releases(repo):
+    return [
+        json.loads(line) for line in
+        run("gh", "api", "--paginate", f"repos/{repo}/releases", "--jq", ".[] | @json").splitlines()
+    ]
+
+
+def published(repo, tag=None, prefix=""):
+    choices = [item for item in releases(repo) if not item["draft"] and (
+        item["tag_name"] == tag if tag else
+        item["tag_name"].startswith(prefix) and not item["prerelease"]
+    )]
+    if not choices:
+        raise ValueError(f"No eligible published release for {repo}: {tag or prefix}")
+    return max(choices, key=lambda item: item["published_at"])
+
+
+def download(repo, release, name, directory, expected=None):
+    asset = next((asset for asset in release["assets"] if asset["name"] == name), None)
+    if not asset or Path(name).name != name:
+        raise ValueError(f"Missing asset {name} in {repo}@{release['tag_name']}")
+    directory.mkdir(parents=True, exist_ok=True)
+    run("gh", "release", "download", release["tag_name"], "--repo", repo,
+        "--pattern", name, "--dir", str(directory))
+    path = directory / name
+    actual = digest(path)
+    if expected and actual != expected:
+        raise ValueError(f"Manifest checksum mismatch: {name}")
+    if asset.get("digest") and asset["digest"] != f"sha256:{actual}":
+        raise ValueError(f"GitHub checksum mismatch: {name}")
+    return path
+
+
+def release_commit(repo, tag):
+    return github_json("api", f"repos/{repo}/commits/{tag}")["sha"]
+
+
+def contains(repo, base, head):
+    if not all(re.fullmatch(r"[0-9a-f]{40}", sha) for sha in (base, head)):
+        raise ValueError("Expected full source commits")
+    return base == head or github_json("api", f"repos/{repo}/compare/{base}...{head}")["status"] in {
+        "ahead", "identical"
+    }
+
+
+def merged_commit(repo, number):
+    pr = github_json("api", f"repos/{repo}/pulls/{number}")
+    if not pr["merged_at"]:
+        raise ValueError(f"Required PR has not merged: {repo}#{number}")
+    return pr["merge_commit_sha"]
+
+
+def read_services(repo, release, path):
+    manifest = json.loads(download(repo, release, "services-manifest.json", path).read_text())
+    metadata = json.loads(download(repo, release, "release-metadata.json", path).read_text())
+    source = release_commit(repo, release["tag_name"])
+    if (manifest["schema_version"] != 1 or metadata["schema_version"] != 1
+            or manifest["release_tag"] != release["tag_name"]
+            or metadata["release_tag"] != release["tag_name"]
+            or metadata["repository"] != repo
+            or manifest["source_commit"] != source
+            or not contains(repo, metadata["commit"], source)):
+        raise ValueError("Service release manifests do not match the published source")
+    return manifest["services"], metadata["requires"]
+
+
+def install_payload(archive, destination, layout):
+    """Map component payloads to the APK root, preserving permissions."""
+    destination.mkdir()
+    with tempfile.TemporaryDirectory() as directory:
+        source = Path(directory)
+        with tarfile.open(archive) as stream:
+            members = stream.getmembers()
+            for member in members:
+                name = Path(member.name)
+                if (name.is_absolute() or ".." in name.parts
+                        or not (member.isfile() or member.isdir())
+                        or member.mode & 0o7000):
+                    raise ValueError(f"Unexpected payload path or mode: {member.name}")
+            stream.extractall(source, filter="data")
+        consumed = set()
+        installed = set()
+        for kind in ("files", "directories"):
+            for relative, absolute in layout.get(kind, {}).items():
+                src = Path(relative)
+                target = Path(absolute)
+                if (src.is_absolute() or ".." in src.parts or not target.is_absolute()
+                        or ".." in target.parts or target == Path("/")):
+                    raise ValueError(f"Invalid installation mapping: {relative} -> {absolute}")
+                dst = destination / target.relative_to("/")
+                origin = source / src
+                if kind == "files" and origin.is_file():
+                    pairs = [(origin, dst)]
+                elif kind == "directories" and origin.is_dir():
+                    pairs = [(item, dst / item.relative_to(origin))
+                             for item in origin.rglob("*") if item.is_file()]
+                    dst.mkdir(parents=True, exist_ok=True)
+                    for subdirectory in sorted(item for item in origin.rglob("*") if item.is_dir()):
+                        (dst / subdirectory.relative_to(origin)).mkdir(parents=True, exist_ok=True)
+                else:
+                    raise ValueError(f"Missing mapped payload {relative}")
+                for item, output in pairs:
+                    if item in consumed or output in installed:
+                        raise ValueError(f"Overlapping installation mapping: {item.relative_to(source)}")
+                    consumed.add(item)
+                    installed.add(output)
+                    output.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(item, output)
+        unmapped = {item.relative_to(source) for item in source.rglob("*")
+                    if item.is_file() and item not in consumed}
+        if unmapped:
+            raise ValueError(f"Unmapped payload files: {', '.join(map(str, sorted(unmapped)))}")
+
+
+def platform_database(archive, destination, version):
+    """Copy only APK state and read the actual Platform build identity."""
+    destination.mkdir()
+    with tarfile.open(archive) as stream:
+        for member in stream:
+            path_name = Path(member.name)
+            if path_name.is_absolute() or ".." in path_name.parts:
+                raise ValueError(f"Unsafe Platform archive path: {member.name}")
+            name = str(path_name)
+            if name not in {"usr/lib/os-release", "etc/apk/arch", "etc/apk/world"} and not name.startswith("lib/apk/db/"):
+                continue
+            if not member.isfile():
+                continue
+            path = destination / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with stream.extractfile(member) as source, path.open("wb") as target:
+                shutil.copyfileobj(source, target)
+    values = dict(
+        line.split("=", 1) for line in (destination / "usr/lib/os-release").read_text().splitlines()
+        if "=" in line
+    )
+    if values.get("K2_PLATFORM_VERSION", "").strip('"') != version:
+        raise ValueError("Platform rootfs version does not match requested feed")
+    if (destination / "etc/apk/arch").read_text().strip() != ARCH:
+        raise ValueError("Unexpected Platform architecture")
+    if not (destination / "lib/apk/db/installed").is_file():
+        raise ValueError("Platform release has no APK installed database")
+    alpine = values["VERSION_ID"].strip('"')
+    if not re.fullmatch(r"3\.\d+\.\d+", alpine):
+        raise ValueError(f"Unsupported Alpine version {alpine}")
+    return alpine
+
+
+def docker(work, image, *args):
+    return run("docker", "run", "--rm", "--network", "none",
+               "-v", f"{work}:/work", image, *args)
+
+
+def build_package(work, image, name, version, payload, dependencies, output):
+    args = ["apk", "mkpkg", "--compat", "3.0.0",
+            "--info", f"name:{name}", "--info", f"version:{version}",
+            "--info", f"arch:{ARCH}", "--info", "license:GPL-3.0-only",
+            "--info", f"description:K2 Unlocked {name}",
+            "--info", f"origin:{SERVICES}", "--files", f"/work/{payload.relative_to(work)}",
+            "--output", f"/work/{output.relative_to(work)}"]
+    if dependencies:
+        args += ["--info", f"depends:{' '.join(dependencies)}"]
+    docker(work, image, *args)
+
+
+def index_and_validate(work, image, folder, packages, prior_folder=None):
+    assets = sorted(folder.glob("*.apk"))
+    docker(work, image, "apk", "--allow-untrusted", "mkndx",
+           "-o", f"/work/{folder.relative_to(work)}/Packages.adb",
+           *(f"/work/{path.relative_to(work)}" for path in assets))
+    index = f"/work/{folder.relative_to(work)}/Packages.adb"
+    previous = f"/work/{prior_folder.relative_to(work)}/Packages.adb" if prior_folder else ""
+    expected = work / "expected-packages.txt"
+    expected.write_text("".join(f"{name}-{entry['version']}\n" for name, entry in sorted(packages.items())))
+    # Only supply our candidate repository and compare the base package inventory.
+    docker(work, image, "sh", "-ec", """
+        cp -a /work/platform-db /tmp/root
+        apk --root /tmp/root --arch armv7 --repositories-file /dev/null list --installed > /tmp/before
+        index="$1"
+        previous="$2"
+        shift 2
+        if [ -n "$previous" ]; then
+            apk --root /tmp/root --arch armv7 --repositories-file /dev/null \
+                --repository "$previous" --allow-untrusted --no-network add --no-scripts "$@"
+            apk --root /tmp/root --arch armv7 --repositories-file /dev/null \
+                --repository "$index" --allow-untrusted --no-network upgrade --no-scripts
+        else
+            apk --root /tmp/root --arch armv7 --repositories-file /dev/null \
+                --repository "$index" --allow-untrusted --no-network add --no-scripts "$@"
+        fi
+        apk --root /tmp/root --arch armv7 --repositories-file /dev/null list --installed > /tmp/after
+        while IFS= read -r line; do
+            grep -Fxq "$line" /tmp/after || { echo "Base package changed: $line"; exit 1; }
+        done < /tmp/before
+        cut -d' ' -f1 /tmp/after | sort > /tmp/after-names
+        cut -d' ' -f1 /tmp/before | sort > /tmp/before-names
+        comm -13 /tmp/before-names /tmp/after-names > /tmp/new
+        diff /work/expected-packages.txt /tmp/new
+    """, "validate", index, previous, *sorted(packages))
+
+
+def resolve_dependencies(config, services, requirements, platform_commit, provider_versions, compare, *, unresolved_platform=None):
+    result = {name: {provider: "" for provider in config.get(name, [])} for name in services}
+    for requirement in requirements:
+        consumer_repo, _, consumer = requirement["consumer"].partition("/")
+        if consumer_repo != SERVICES or not consumer:
+            raise ValueError(f"Requirement needs a consuming service: {requirement}")
+        if consumer not in services:
+            continue  # Developer-only service is not part of the production feed.
+        provider_repo, _, provider = requirement["provider"].partition("/")
+        repo = f"{OWNER}/{provider_repo}"
+        commit = merged_commit(repo, requirement["pull_request"])
+        if provider_repo == PLATFORM and not provider:
+            if unresolved_platform is not None:
+                unresolved_platform.append(requirement)
+                continue
+            if not contains(repo, commit, platform_commit):
+                raise ValueError(f"{consumer} requires Platform PR #{requirement['pull_request']}")
+            continue
+        if provider_repo != SERVICES or provider not in services:
+            raise ValueError(f"Unsupported provider in pilot: {requirement}")
+        if not contains(repo, commit, services[provider]["source_commit"]):
+            raise ValueError(f"{consumer} requires missing service change: {requirement}")
+        minimum = provider_versions(provider, commit)
+        current = result[consumer].get(provider, "")
+        if not current or compare(minimum, current) == ">":
+            result[consumer][provider] = minimum
+    for name, dependencies in result.items():
+        for dependency in dependencies:
+            if dependency not in services:
+                raise ValueError(f"{name} depends on absent package {dependency}")
+    return {
+        name: [f"{provider}>={version}" if version else provider
+               for provider, version in sorted(dependencies.items())]
+        for name, dependencies in result.items()
+    }
+
+
+def build_feed(platform_version, service_tag, output, previous_bundle=None, *, test_alpine=None):
+    test_only = test_alpine is not None
+    if test_only:
+        if platform_version or previous_bundle or not re.fullmatch(r"3\.\d+\.\d+", test_alpine):
+            raise ValueError("Test-only mode needs an Alpine version and no Platform or prior feed")
+    elif not platform_version or not VERSION.fullmatch(platform_version) or platform_version.startswith("v"):
+        raise ValueError("Platform version must match K2_PLATFORM_VERSION")
+    root = Path(__file__).resolve().parents[1]
+    project = tomllib.loads((root / "config/projects.toml").read_text())["projects"][SERVICES]
+    defaults = tomllib.loads((root / "config/dependencies/defaults.toml").read_text())["requires"]
+    layouts = tomllib.loads((root / "config/package-layouts.toml").read_text())["packages"]
+    repo = project["repository"]
+    platform_repo = f"{OWNER}/{PLATFORM}"
+    platform = None if test_only else published(platform_repo, f"v{platform_version}")
+    component = published(repo, service_tag)
+    output = output.resolve()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as directory:
+        work = Path(directory)
+        if test_only:
+            alpine = test_alpine
+        else:
+            archive = download(platform_repo, platform, "rootfs.tar", work / "platform")
+            alpine = platform_database(archive, work / "platform-db", platform_version)
+        image = f"alpine:{alpine}"
+        run("docker", "pull", image)
+        image = run("docker", "image", "inspect", "--format", "{{index .RepoDigests 0}}", image)
+        if not re.fullmatch(r"(?:docker.io/library/)?alpine@sha256:[0-9a-f]{64}", image):
+            raise ValueError("Unable to pin Alpine builder image")
+        if test_only:
+            (work / "platform-db").mkdir()
+            docker(work, image, "sh", "-ec", """
+                mkdir /tmp/root
+                apk --root /tmp/root --arch armv7 --initdb --repositories-file /dev/null add --no-scripts
+                cp -a /tmp/root/lib /tmp/root/etc /work/platform-db/
+                chown -R "$1:$2" /work/platform-db
+            """, "test-root", str(os.getuid()), str(os.getgid()))
+        services, requirements = read_services(repo, component, work / "component")
+        if set(services) != set(project["services"]):
+            raise ValueError("Release service inventory differs from configured production packages")
+        if not set(services) <= layouts.keys():
+            raise ValueError("Missing service installation layout")
+        history = []
+        for prior in releases(repo):
+            if prior["draft"] or not any(item["name"] == "services-manifest.json" for item in prior["assets"]):
+                continue
+            tag = prior["tag_name"]
+            path = download(repo, prior, "services-manifest.json", work / "history" / tag)
+            history.append(json.loads(path.read_text())["services"])
+
+        def compare(left, right):
+            return docker(work, image, "apk", "version", "--test", left, right)
+
+        def provider_versions(provider, commit):
+            candidates = {
+                apk_version(item[provider]["version"]) + "-r0"
+                for item in history if provider in item and contains(repo, commit, item[provider]["source_commit"])
+            }
+            if not candidates:
+                raise ValueError(f"No published provider version for {provider}")
+            ordered = sorted(candidates)
+            minimum = ordered[0]
+            for version in ordered[1:]:
+                if compare(version, minimum) == "<":
+                    minimum = version
+            return minimum
+
+        unresolved_platform = [] if test_only else None
+        platform_commit = None if test_only else release_commit(platform_repo, platform["tag_name"])
+        dependencies = resolve_dependencies(defaults, services, requirements,
+                                            platform_commit, provider_versions, compare,
+                                            unresolved_platform=unresolved_platform)
+        folder = work / "bundle" / ARCH
+        folder.mkdir(parents=True)
+        packages = {}
+        prior_packages = {}
+        prior_folder = None
+        if not test_only and previous_bundle is None:
+            feed_repo = f"{OWNER}/k2-unlocked-package-feed"
+            prefix = f"platform-{platform_version}-feed-"
+            prior_releases = [item for item in releases(feed_repo)
+                              if not item["draft"] and item["tag_name"].startswith(prefix)]
+            if prior_releases:
+                prior_release = max(prior_releases, key=lambda item: item["published_at"])
+                previous_bundle = download(feed_repo, prior_release, "apk-feed.tar.gz", work / "previous")
+        if previous_bundle:
+            with tarfile.open(previous_bundle) as stream:
+                stream.extractall(work / "prior", filter="data")
+            prior_manifest = json.loads((work / "prior/manifest.json").read_text())
+            if (not prior_manifest.get("signed") or prior_manifest.get("test_only")
+                    or prior_manifest["platform_version"] != platform_version
+                    or prior_manifest["platform_rootfs_sha256"] != digest(work / "platform/rootfs.tar")):
+                raise ValueError("Previous feed belongs to another Platform build")
+            prior_packages = prior_manifest["packages"]
+            prior_folder = work / "prior" / ARCH
+            if digest(prior_folder / "Packages.adb") != prior_manifest["index_sha256"]:
+                raise ValueError("Previous feed index checksum mismatch")
+            if set(prior_packages) != set(services):
+                raise ValueError("Previous feed package inventory differs from the pilot")
+            for entry in prior_packages.values():
+                if Path(entry["asset"]).name != entry["asset"] or digest(prior_folder / entry["asset"]) != entry["sha256"]:
+                    raise ValueError("Previous feed package checksum mismatch")
+        for name, service in services.items():
+            version = apk_version(service["version"])
+            inputs = {"source_sha256": service["sha256"], "dependencies": dependencies[name],
+                      "version": version, "recipe": digest(Path(__file__)), "builder": image,
+                      "layout": layouts[name]}
+            prior = prior_packages.get(name, {})
+            if prior.get("inputs") == inputs:
+                asset = prior["asset"]
+                source = work / "prior" / ARCH / asset
+                if digest(source) != prior["sha256"]:
+                    raise ValueError(f"Prior APK checksum mismatch: {asset}")
+                shutil.copyfile(source, folder / asset)
+                packages[name] = prior
+                continue
+            revision = 0
+            if prior:
+                previous_version = prior["version"]
+                if docker(work, image, "apk", "version", "--test", version + "-r0", previous_version) == "<":
+                    if prior["inputs"]["version"] != version:
+                        raise ValueError(f"Refusing to downgrade {name} from {previous_version}")
+                if prior["inputs"]["version"] == version:
+                    revision = int(previous_version.rsplit("-r", 1)[1]) + 1
+            package_version = f"{version}-r{revision}"
+            asset = f"{name}-{package_version}.apk"
+            source_release = published(repo, service["release_tag"])
+            if release_commit(repo, service["release_tag"]) != service["source_commit"]:
+                raise ValueError(f"Service source provenance differs for {name}")
+            archive = download(repo, source_release, service["asset"], work / "sources" / name, service["sha256"])
+            payload = work / "payload" / name
+            payload.parent.mkdir(exist_ok=True)
+            install_payload(archive, payload, layouts[name])
+            build_package(work, image, name, package_version, payload, dependencies[name], folder / asset)
+            packages[name] = {"version": package_version, "asset": asset,
+                              "sha256": digest(folder / asset), "inputs": inputs,
+                              "source_release": service["release_tag"], "source_commit": service["source_commit"]}
+        index_and_validate(work, image, folder, packages)
+        if prior_folder:
+            index_and_validate(work, image, folder, packages, prior_folder)
+        manifest = {"schema_version": 1, "platform_version": platform_version, "architecture": ARCH,
+                    "alpine_version": alpine, "builder_image": image,
+                    "component_release": component["tag_name"], "packages": packages,
+                    "index_sha256": digest(folder / "Packages.adb")}
+        if test_only:
+            for name, entry in sorted(packages.items()):
+                required = [dependency.split(">=")[0] for dependency in entry["inputs"]["dependencies"]]
+                if not required:
+                    continue
+                docker(work, image, "sh", "-ec", """
+                    mkdir /tmp/root
+                    apk --root /tmp/root --arch armv7 --initdb --repositories-file /dev/null \
+                        --repository /work/bundle/armv7/Packages.adb --allow-untrusted \
+                        --no-network add --no-scripts "$1"
+                    shift
+                    for dependency in "$@"; do
+                        apk --root /tmp/root --arch armv7 --repositories-file /dev/null info --exists "$dependency"
+                    done
+                """, "dependency-check", name, *required)
+            manifest.update(test_only=True, unresolved_platform_requirements=unresolved_platform)
+            print(f"Test-only feed: {len(packages)} APKs installed; Platform compatibility not evaluated.", flush=True)
+        else:
+            manifest.update(platform_release=platform["tag_name"],
+                            platform_rootfs_sha256=digest(work / "platform/rootfs.tar"))
+        (work / "bundle/manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+        with tarfile.open(output, "w:gz") as stream:
+            stream.add(work / "bundle/manifest.json", arcname="manifest.json")
+            stream.add(folder, arcname=ARCH)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--platform-version")
+    mode.add_argument("--test-alpine", help="Build a test-only bundle using an isolated empty APK database")
+    parser.add_argument("--service-tag")
+    parser.add_argument("--previous-bundle", type=Path)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    build_feed(args.platform_version, args.service_tag, args.output, args.previous_bundle, test_alpine=args.test_alpine)

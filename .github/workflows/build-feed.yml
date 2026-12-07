@@ -1,0 +1,144 @@
+name: Build Platform APK feed
+
+on:
+  workflow_dispatch:
+    inputs:
+      test-only:
+        description: Build and test APKs without a published Platform release
+        type: boolean
+        default: false
+      platform-version:
+        description: Published Platform version (required for a production candidate)
+        required: false
+        type: string
+      service-tag:
+        description: Platform Services release tag (blank selects latest stable)
+        required: false
+        type: string
+      feed-version:
+        description: New feed snapshot number (required for a production candidate)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-feed-${{ inputs.platform-version }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Validate release request
+        env:
+          PLATFORM_VERSION: ${{ inputs.platform-version }}
+          FEED_VERSION: ${{ inputs.feed-version }}
+          TEST_ONLY: ${{ inputs.test-only }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$GITHUB_REF" == refs/heads/main ]]
+          if [[ "$TEST_ONLY" == true ]]; then
+            if [[ -n "$PLATFORM_VERSION" || -n "$FEED_VERSION" ]]; then
+              echo "::error::Leave Platform and feed version blank for a test-only build."
+              exit 1
+            fi
+            exit 0
+          fi
+          [[ "$PLATFORM_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-z]+\.?[0-9]*)?$ ]]
+          [[ "$FEED_VERSION" =~ ^[1-9][0-9]*$ ]]
+          tag="platform-$PLATFORM_VERSION-feed-$FEED_VERSION"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "::error::Feed snapshot already exists: $tag"
+            exit 1
+          fi
+      - name: Build and validate candidate APKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLATFORM_VERSION: ${{ inputs.platform-version }}
+          SERVICE_TAG: ${{ inputs.service-tag }}
+          TEST_ONLY: ${{ inputs.test-only }}
+        run: |
+          args=()
+          if [[ -n "$SERVICE_TAG" ]]; then args+=(--service-tag "$SERVICE_TAG"); fi
+          if [[ "$TEST_ONLY" == true ]]; then
+            args+=(--test-alpine 3.24.4)
+          else
+            args+=(--platform-version "$PLATFORM_VERSION")
+          fi
+          python3 scripts/build_feed.py "${args[@]}" --output unsigned-apk-feed.tar.gz
+      - name: Sign and verify test repository
+        if: inputs.test-only
+        run: |
+          key="$RUNNER_TEMP/test-signing.pem"
+          trap 'rm -f "$key"' EXIT
+          umask 077
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$key"
+          umask 022
+          python3 scripts/sign_feed.py --bundle unsigned-apk-feed.tar.gz \
+            --private-key "$key" --output apk-feed.tar.gz
+          sha256sum apk-feed.tar.gz > apk-feed.tar.gz.sha256
+      - name: Upload test-only APK repository
+        if: inputs.test-only
+        uses: actions/upload-artifact@v6
+        with:
+          name: test-apk-feed
+          path: |
+            apk-feed.tar.gz
+            apk-feed.tar.gz.sha256
+          if-no-files-found: error
+      - name: Upload unsigned production candidate
+        if: "!inputs.test-only"
+        uses: actions/upload-artifact@v6
+        with:
+          name: unsigned-apk-feed
+          path: unsigned-apk-feed.tar.gz
+          if-no-files-found: error
+
+  sign-and-release:
+    if: github.ref == 'refs/heads/main' && !inputs.test-only
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: package-signing
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: unsigned-apk-feed
+      - name: Sign and verify production candidate
+        env:
+          APK_SIGNING_PRIVATE_KEY: ${{ secrets.APK_SIGNING_PRIVATE_KEY }}
+        run: |
+          key="$RUNNER_TEMP/k2-apk-signing.pem"
+          trap 'rm -f "$key"' EXIT
+          umask 077
+          if [[ -z "$APK_SIGNING_PRIVATE_KEY" ]]; then
+            echo "::error::Configure APK_SIGNING_PRIVATE_KEY in Package Feed."
+            exit 1
+          fi
+          printf '%s\n' "$APK_SIGNING_PRIVATE_KEY" > "$key"
+          unset APK_SIGNING_PRIVATE_KEY
+          umask 022
+          python3 scripts/sign_feed.py --bundle unsigned-apk-feed.tar.gz \
+            --private-key "$key" --output apk-feed.tar.gz
+          sha256sum apk-feed.tar.gz > apk-feed.tar.gz.sha256
+      - name: Publish signed candidate release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLATFORM_VERSION: ${{ inputs.platform-version }}
+          FEED_VERSION: ${{ inputs.feed-version }}
+        run: |
+          tag="platform-$PLATFORM_VERSION-feed-$FEED_VERSION"
+          gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" \
+            --prerelease --notes "Signed APK feed candidate for Platform $PLATFORM_VERSION." \
+            apk-feed.tar.gz apk-feed.tar.gz.sha256
