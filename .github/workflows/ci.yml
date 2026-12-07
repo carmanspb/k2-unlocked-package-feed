@@ -21,7 +21,26 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - id: changes
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/build-changes@d5493744770a939f13eafe9dd0cdf8094eae9686
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/build-changes@5c0e696a7b6a7e9cf4770080d47a234e6af5cade
+        with:
+          ignored-paths: |
+            scripts/workflow_dispatch.py
+            scripts/preparation_batch.py
+            scripts/preparation_selection.py
+            scripts/release_history.py
+            scripts/collect_release_requirements.py
+            .github/actions/release-version/*
+            .github/actions/release-channel/*
+            .github/actions/release-source/*
+            .github/actions/release-notes/*
+            tests/test_workflow_dispatch.py
+            tests/test_preparation_batch.py
+            tests/test_preparation_selection.py
+            tests/test_release_version_action.py
+            tests/test_release_channel.py
+            tests/test_release_history.py
+            tests/test_release_metadata.py
+            tests/test_release_notes.py
 
   test:
     name: Test release metadata
