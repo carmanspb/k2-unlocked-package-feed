@@ -1,0 +1,70 @@
+name: Build Platform APK feed
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform-version:
+        description: Published Platform version (without v)
+        required: true
+        type: string
+      service-tag:
+        description: Platform Services release tag (blank selects latest stable)
+        required: false
+        type: string
+      feed-version:
+        description: New feed snapshot number for this Platform
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-feed-${{ inputs.platform-version }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Validate release request
+        env:
+          PLATFORM_VERSION: ${{ inputs.platform-version }}
+          FEED_VERSION: ${{ inputs.feed-version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$GITHUB_REF" == refs/heads/main ]]
+          [[ "$PLATFORM_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-z]+\.?[0-9]*)?$ ]]
+          [[ "$FEED_VERSION" =~ ^[1-9][0-9]*$ ]]
+          tag="platform-$PLATFORM_VERSION-feed-$FEED_VERSION"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "::error::Feed snapshot already exists: $tag"
+            exit 1
+          fi
+      - name: Build and validate candidate APKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLATFORM_VERSION: ${{ inputs.platform-version }}
+          SERVICE_TAG: ${{ inputs.service-tag }}
+        run: |
+          args=()
+          if [[ -n "$SERVICE_TAG" ]]; then args+=(--service-tag "$SERVICE_TAG"); fi
+          python3 scripts/build_feed.py --platform-version "$PLATFORM_VERSION" \
+            "${args[@]}" --output apk-feed.tar.gz
+          sha256sum apk-feed.tar.gz > apk-feed.tar.gz.sha256
+      - name: Publish candidate release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLATFORM_VERSION: ${{ inputs.platform-version }}
+          FEED_VERSION: ${{ inputs.feed-version }}
+        run: |
+          tag="platform-$PLATFORM_VERSION-feed-$FEED_VERSION"
+          gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" \
+            --prerelease --notes "Unsigned APK feed candidate for Platform $PLATFORM_VERSION." \
+            apk-feed.tar.gz apk-feed.tar.gz.sha256
