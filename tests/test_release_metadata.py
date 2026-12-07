@@ -25,11 +25,13 @@ class ReleaseMetadataTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(COLLECTOR.requirements(REPO, 12, "Requires: incorrect"))
 
-    def test_draft_does_not_become_default(self):
+    def test_drafts_and_prereleases_do_not_become_default(self):
         releases = "\n".join(json.dumps({
-            "tag_name": tag, "draft": draft, "published_at": date, "assets": [],
-        }) for tag, draft, date in [
-            ("v0.2.0", True, None), ("v0.1.0", False, "2026-12-05"),
+            "tag_name": tag, "draft": draft, "prerelease": prerelease, "published_at": date, "assets": [],
+        }) for tag, draft, prerelease, date in [
+            ("v0.3.0", True, False, None),
+            ("v0.2.0-alpha.1", False, True, "2026-12-06"),
+            ("v0.1.0", False, False, "2026-12-05"),
         ])
         with patch.object(subprocess, "check_output", side_effect=[releases, SHA]), patch.object(
             subprocess, "run", return_value=subprocess.CompletedProcess([], 0)
@@ -40,7 +42,7 @@ class ReleaseMetadataTests(unittest.TestCase):
             )
         with patch.object(subprocess, "check_output", return_value=releases):
             with self.assertRaisesRegex(ValueError, "not a published release"):
-                COLLECTOR.release_baseline(Path("."), REPO, SHA, "v0.2.0", "v0.3.0")
+                COLLECTOR.release_baseline(Path("."), REPO, SHA, "v0.3.0", "v0.4.0")
 
     def test_integration_branch_merge_is_included(self):
         outer = "b" * 40
@@ -60,3 +62,22 @@ class ReleaseMetadataTests(unittest.TestCase):
             )
         self.assertEqual(command.call_args_list[0].args[0],
                          ["git", "-C", ".", "rev-list", outer])
+
+    def test_initial_release_ignores_prereleases_unless_explicit(self):
+        releases = json.dumps({
+            "tag_name": "v0.1.0-alpha.2", "draft": False, "prerelease": True,
+            "published_at": "2026-12-05", "assets": [],
+        })
+        with patch.object(subprocess, "check_output", return_value=releases) as command:
+            self.assertEqual(
+                COLLECTOR.release_baseline(Path("."), REPO, SHA, "", "v0.1.0-alpha.3"),
+                ("", None, None),
+            )
+            self.assertEqual(command.call_count, 1)
+        with patch.object(subprocess, "check_output", side_effect=[releases, SHA]), patch.object(
+            subprocess, "run", return_value=subprocess.CompletedProcess([], 0)
+        ):
+            self.assertEqual(
+                COLLECTOR.release_baseline(Path("."), REPO, SHA, "v0.1.0-alpha.2", "v0.1.0-alpha.3"),
+                ("v0.1.0-alpha.2", SHA, None),
+            )

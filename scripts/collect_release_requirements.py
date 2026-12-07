@@ -83,6 +83,8 @@ def release_baseline(checkout, repository, commit, starting_tag, target_tag):
         releases = [release for release in releases if release["tag_name"] == starting_tag]
         if not releases:
             raise ValueError(f"{starting_tag} is not a published release")
+    else:
+        releases = [release for release in releases if not release["prerelease"]]
     for release in sorted(releases, key=lambda item: item["published_at"], reverse=True):
         tag = release["tag_name"]
         base = subprocess.check_output(
