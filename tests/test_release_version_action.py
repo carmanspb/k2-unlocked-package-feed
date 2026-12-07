@@ -22,7 +22,7 @@ class ReleaseVersionActionTests(unittest.TestCase):
         self.upstream = Path(UPSTREAM).resolve()
         action = yaml.safe_load(ACTION.read_text())
         self.default_path = action["inputs"]["change-path"]["default"]
-        self.config = action["runs"]["steps"][0]
+        self.config = next(step for step in action["runs"]["steps"] if step.get("id") == "version")
         pin = self.config["uses"].split("@")[1]
         actual = subprocess.check_output(
             ["git", "-C", str(self.upstream), "rev-parse", "HEAD"], text=True
@@ -49,9 +49,9 @@ class ReleaseVersionActionTests(unittest.TestCase):
         self.git("add", path)
         self.git("commit", "-qm", message)
 
-    def calculate(self, path=None, namespace=""):
+    def calculate(self, path=None, namespace="", source="HEAD"):
         inputs = {**self.defaults, **self.config["with"],
-                  "change_path": self.default_path if path is None else path, "namespace": namespace, "branch": "HEAD"}
+                  "change_path": self.default_path if path is None else path, "namespace": namespace, "branch": source}
         output = self.root / "action-output"
         output.write_text("")
         env = {key: value for key, value in os.environ.items() if not key.startswith("INPUT_")}
@@ -119,3 +119,36 @@ class ReleaseVersionActionTests(unittest.TestCase):
 
     def test_current_stable_tag_is_recognized(self):
         self.assertEqual(self.calculate()["is_tagged"], "true")
+
+    def test_stable_promotion_tag_remains_the_develop_baseline(self):
+        baseline = self.git("rev-parse", "HEAD")
+        self.git("branch", "main", baseline)
+        self.git("switch", "-qc", "develop")
+        self.commit("feat: add controls", "src/service")
+        promoted = self.git("rev-parse", "HEAD")
+        self.git("switch", "-q", "main")
+        self.git("merge", "--no-ff", "-qm", "chore: promote develop", "develop")
+        workflow = self.git("rev-parse", "HEAD")
+        result = self.calculate(source=promoted)
+        self.assertEqual(result["version_tag"], "v1.3.0")
+        self.assertEqual(result["current_commit"], promoted)
+        self.assertNotEqual(result["current_commit"], workflow)
+        self.git("tag", "v1.3.0", promoted)
+        self.git("switch", "-q", "develop")
+        self.commit("fix: repair controls", "src/service")
+        result = self.calculate()
+        self.assertEqual(result["version_tag"], "v1.3.1")
+        self.assertEqual(result["previous_commit"], promoted)
+        self.assertEqual(self.git("tag", "--list", "v1.3.0*"), "v1.3.0")
+
+    def test_source_input_rejects_refs_and_shell_syntax(self):
+        import yaml
+
+        action = yaml.safe_load(ACTION.read_text())
+        validation = action["runs"]["steps"][0]["run"]
+        self.assertEqual(self.config["with"]["branch"], "${{ inputs.source-sha }}")
+        for source in ("HEAD", "a" * 40, "main", "a" * 39, "A" * 40, "$(false)"):
+            with self.subTest(source=source):
+                result = subprocess.run(["bash", "-c", validation],
+                                        env={**os.environ, "VERSION_SOURCE": source})
+                self.assertEqual(result.returncode == 0, source in ("HEAD", "a" * 40))

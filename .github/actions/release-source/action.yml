@@ -1,0 +1,24 @@
+name: Verify release source
+description: Resolve a stable promotion to its byte-identical develop source
+inputs:
+  channel:
+    description: Release channel (stable, alpha, or beta)
+    required: true
+outputs:
+  source-sha:
+    description: Artifact source and canonical release tag commit
+    value: ${{ steps.source.outputs.source-sha }}
+  workflow-sha:
+    description: Commit on which the release workflow executes
+    value: ${{ steps.source.outputs.workflow-sha }}
+runs:
+  using: composite
+  steps:
+    - name: Verify promotion provenance
+      id: source
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        RELEASE_CHANNEL: ${{ inputs.channel }}
+        RESOLVER_PATH: ${{ github.action_path }}/resolve.py
+      run: python3 "$RESOLVER_PATH"

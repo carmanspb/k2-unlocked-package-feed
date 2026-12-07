@@ -4,6 +4,8 @@ on:
     branches: [main]
     paths:
       - .github/actions/release-version/**
+      - .github/actions/release-source/**
+      - tests/test_release_source.py
       - .github/workflows/release-version-checks.yml
       - tests/test_release_version_action.py
   workflow_dispatch:
@@ -28,6 +30,8 @@ jobs:
           node-version: '24'
       - name: Install test YAML parser
         run: python3 -m pip install PyYAML==6.0.3
+      - name: Test promotion source verification
+        run: python3 -B -m unittest discover -s tests -p test_release_source.py -v
       - name: Test independent versions and candidate baselines
         env:
           K2_SEMANTIC_VERSION_SOURCE: .version-calculator

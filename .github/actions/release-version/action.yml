@@ -5,6 +5,10 @@ inputs:
     description: Space-separated payload and shared build paths, relative to the repository root
     required: false
     default: '. :(exclude)*.md :(exclude)docs/** :(exclude).agents/**'
+  source-sha:
+    description: Verified source commit (HEAD or a full lowercase commit SHA)
+    required: false
+    default: HEAD
   namespace:
     description: Optional independently versioned service suffix for stable tags
     required: false
@@ -37,10 +41,16 @@ outputs:
 runs:
   using: composite
   steps:
+    - name: Validate version source
+      shell: bash
+      env:
+        VERSION_SOURCE: ${{ inputs.source-sha }}
+      run: '[[ "$VERSION_SOURCE" == HEAD || "$VERSION_SOURCE" =~ ^[0-9a-f]{40}$ ]]'
     - name: Calculate semantic version
       id: version
       uses: PaulHatch/semantic-version@5ae1354e589c5a67345fb2c6e65b025ff676d7c7 # v6.0.7
       with:
+        branch: ${{ inputs.source-sha }}
         tag_prefix: v
         change_path: ${{ inputs.change-path }}
         namespace: ${{ inputs.namespace }}
