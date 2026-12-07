@@ -261,12 +261,20 @@ def build_package(work, image, name, version, payload, dependencies, output, ser
             "--info", f"name:{name}", "--info", f"version:{version}",
             "--info", f"arch:{architecture or ARCH}", "--info", f"license:{license}",
             "--info", f"description:K2 Unlocked {name}",
-            "--info", f"origin:{origin}", "--files", f"/work/{payload.relative_to(work)}",
+            "--info", f"origin:{origin}", "--files", "/tmp/payload",
             "--output", f"/work/{output.relative_to(work)}"]
     if dependencies:
         args += ["--info", f"depends:{' '.join(dependencies)}"]
     args += restart_hook(work, name, version, payload, services, fail_fast=fail_fast)
-    docker(work, image, *args)
+    # Copy into the container so matching root ownership is encoded in the APK,
+    # independently of the CI user's UID. Preserve executable and data modes.
+    docker(work, image, "sh", "-ec", """
+        mkdir /tmp/payload
+        cp -a "$1/." /tmp/payload/
+        chown -R 0:0 /tmp/payload
+        shift
+        exec "$@"
+    """, "package", f"/work/{payload.relative_to(work)}", *args)
 
 
 def index_and_validate(work, image, folder, packages, prior_folder=None, *, database=None):
@@ -306,6 +314,13 @@ def index_and_validate(work, image, folder, packages, prior_folder=None, *, data
         cut -d' ' -f1 /tmp/before | sort > /tmp/before-names
         comm -13 /tmp/before-names /tmp/after-names > /tmp/new
         diff /work/expected-packages.txt /tmp/new
+        for package in "$@"; do
+            paths=$(apk --root /tmp/root --arch armv7 --repositories-file /dev/null info -L "$package")
+            printf '%s\n' "$paths" | sed '1d; /^$/d' | while IFS= read -r path; do
+                owner=$(stat -c '%u:%g' "/tmp/root/$path")
+                test "$owner" = 0:0 || { echo "Incorrect APK ownership: $package/$path ($owner)"; exit 1; }
+            done
+        done
     """, "validate", f"/work/{database.relative_to(work)}", index, previous, *sorted(packages))
 
 
