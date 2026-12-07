@@ -3,6 +3,10 @@ name: Collect component release metadata
 on:
   workflow_call:
     inputs:
+      tooling-ref:
+        description: Immutable Package Feed commit containing the collection scripts
+        type: string
+        default: 333790d8768fae221bf88a5d8e0493f07674ebcd
       repository:
         required: true
         type: string
@@ -31,7 +35,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: carmanspb/k2-unlocked-package-feed
-          ref: ${{ job.workflow_sha }}
+          ref: ${{ inputs.tooling-ref }}
           persist-credentials: false
       - uses: actions/checkout@v5
         with:

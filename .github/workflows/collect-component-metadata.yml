@@ -2,6 +2,10 @@ name: Collect selected component dependencies
 on:
   workflow_call:
     inputs:
+      tooling-ref:
+        description: Immutable Package Feed commit containing the collection scripts
+        type: string
+        default: 333790d8768fae221bf88a5d8e0493f07674ebcd
       component-sources:
         description: JSON map of selected project names to build commit, proposed tag, and optional starting_tag
         required: true
@@ -23,7 +27,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           repository: carmanspb/k2-unlocked-package-feed
-          ref: ${{ job.workflow_sha }}
+          ref: ${{ inputs.tooling-ref }}
           persist-credentials: false
       - name: Validate source identities and package inventory
         id: sources
@@ -41,6 +45,7 @@ jobs:
       matrix: ${{ fromJSON(needs.select.outputs.matrix) }}
     uses: ./.github/workflows/release-metadata.yml
     with:
+      tooling-ref: ${{ inputs.tooling-ref }}
       repository: ${{ matrix.repository }}
       source-sha: ${{ matrix.source }}
       release-tag: ${{ matrix.tag }}
@@ -54,7 +59,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           repository: carmanspb/k2-unlocked-package-feed
-          ref: ${{ job.workflow_sha }}
+          ref: ${{ inputs.tooling-ref }}
           persist-credentials: false
       - uses: actions/download-artifact@v7
         with:
