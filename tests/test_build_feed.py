@@ -108,6 +108,27 @@ EOF
             )
         self.assertEqual(result["k2-network"], ["k2-system>=1.1.0-r0"])
 
+    def test_cross_project_dependencies(self):
+        consumer = "k2-unlocked-fluidd"
+        provider = "k2-unlocked-moonraker"
+        entries = {consumer: {"source_commit": "a" * 40}, provider: {"source_commit": "b" * 40}}
+        requirements = [{"consumer": consumer, "provider": provider, "pull_request": 123}]
+        with patch.object(FEED, "merged_commit", return_value="c" * 40), patch.object(
+            FEED, "contains", return_value=True
+        ):
+            result = FEED.resolve_dependencies(
+                {consumer: [provider]}, entries, requirements, "e" * 40,
+                lambda _, commit: "1.1.0-r0", lambda left, right: "=",
+            )
+        self.assertEqual(result[consumer], [f"{provider}>=1.1.0-r0"])
+
+    def test_component_requirement_rejects_absent_provider(self):
+        consumer = "k2-unlocked-fluidd"
+        requirement = {"consumer": consumer, "provider": "k2-unlocked-moonraker", "pull_request": 123}
+        with patch.object(FEED, "merged_commit", return_value="c" * 40):
+            with self.assertRaisesRegex(ValueError, "Required provider is absent"):
+                FEED.resolve_dependencies({}, {consumer: {}}, [requirement], None, None, None)
+
     def test_rejects_unmet_platform_requirement(self):
         requirement = {"consumer": f"{FEED.SERVICES}/k2-system",
                        "provider": FEED.PLATFORM, "pull_request": 1}

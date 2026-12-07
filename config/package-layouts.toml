@@ -35,3 +35,84 @@ restart_services = ["k2-system"]
 [packages.k2-system.files]
 "k2-system" = "/usr/sbin/k2-system"
 "k2-system.init" = "/etc/init.d/k2-system"
+
+[packages.k2-unlocked-fluidd.files]
+"config.json" = "/var/www/fluidd/config.json"
+"LICENSE" = "/usr/share/licenses/k2-unlocked-fluidd/LICENSE"
+
+[packages.k2-unlocked-fluidd.directories]
+"dist" = "/var/www/fluidd"
+
+[packages.k2-unlocked-mainsail.files]
+"config.json" = "/var/www/mainsail/config.json"
+"LICENSE" = "/usr/share/licenses/k2-unlocked-mainsail/LICENSE"
+
+[packages.k2-unlocked-mainsail.directories]
+"dist" = "/var/www/mainsail"
+
+[packages.k2-unlocked-klipper]
+restart_services = ["k2-klipper"]
+
+[packages.k2-unlocked-klipper.files]
+"k2-klipper.init" = "/etc/init.d/k2-klipper"
+
+[packages.k2-unlocked-klipper.directories]
+"runtime" = "/usr/lib/k2-unlocked/klipper"
+
+[packages.k2-unlocked-moonraker]
+restart_services = ["k2-moonraker"]
+
+[packages.k2-unlocked-moonraker.files]
+"k2-moonraker.init" = "/etc/init.d/k2-moonraker"
+
+[packages.k2-unlocked-moonraker.directories]
+"runtime" = "/usr/lib/k2-unlocked/moonraker"
+
+[packages.k2-unlocked-touchscreen]
+restart_services = ["k2-touchscreen-backend", "k2-touchscreen"]
+
+[packages.k2-unlocked-touchscreen.files]
+"k2-touchscreen.init" = "/etc/init.d/k2-touchscreen"
+"k2-touchscreen-backend.init" = "/etc/init.d/k2-touchscreen-backend"
+
+[packages.k2-unlocked-touchscreen.directories]
+"runtime" = "/usr/lib/k2-unlocked/touchscreen"
+
+[packages.k2-unlocked-camera]
+restart_services = ["k2-camera"]
+
+[packages.k2-unlocked-camera.files]
+"k2-camera.init" = "/etc/init.d/k2-camera"
+
+[packages.k2-unlocked-camera.directories]
+"runtime" = "/usr/lib/k2-unlocked/camera"
+"licenses" = "/usr/share/licenses/k2-unlocked-camera"
+
+[packages.k2-unlocked-creality-bridge]
+restart_services = ["k2-creality-bridge"]
+
+[packages.k2-unlocked-creality-bridge.files]
+"k2-creality-bridge.init" = "/etc/init.d/k2-creality-bridge"
+"LICENSE" = "/usr/share/licenses/k2-unlocked-creality-bridge/LICENSE"
+
+[packages.k2-unlocked-creality-bridge.directories]
+"runtime" = "/usr/lib/k2-unlocked/creality-bridge"
+
+[packages.k2-unlocked-config.files]
+"LICENSE" = "/usr/share/licenses/k2-unlocked-config/LICENSE"
+"printer/klipper/models/k2-plus.cfg" = "/etc/k2-unlocked/defaults/klipper/K2Plus.cfg"
+"printer/klipper/models/k2-pro.cfg" = "/etc/k2-unlocked/defaults/klipper/K2Pro.cfg"
+"printer/klipper/calibration.cfg" = "/etc/k2-unlocked/defaults/klipper/calibration.cfg"
+"printer/klipper/dxc2.cfg" = "/etc/k2-unlocked/defaults/klipper/dxc2.cfg"
+"printer/klipper/printer-overrides.cfg" = "/etc/k2-unlocked/defaults/klipper/printer-overrides.cfg"
+"printer/klipper/cartographer.cfg" = "/etc/k2-unlocked/defaults/klipper/cartographer.cfg"
+"printer/klipper/micro-swiss-flowtech.cfg" = "/etc/k2-unlocked/defaults/klipper/micro-swiss-flowtech.cfg"
+"printer/klipper/macros.cfg" = "/etc/k2-unlocked/defaults/klipper/macros.cfg"
+"printer/klipper/prtouch.cfg" = "/etc/k2-unlocked/defaults/klipper/prtouch.cfg"
+"printer/klipper/cfs.cfg" = "/etc/k2-unlocked/defaults/klipper/cfs.cfg"
+"printer/creality-bridge/bridge.json" = "/etc/k2-unlocked/defaults/creality-bridge/creality-bridge.json"
+
+[packages.k2-unlocked-config.directories]
+"printer/camera" = "/etc/k2-unlocked/defaults/camera"
+"printer/moonraker" = "/etc/k2-unlocked/defaults/moonraker"
+"printer/touchscreen" = "/etc/k2-unlocked/defaults/touchscreen"
