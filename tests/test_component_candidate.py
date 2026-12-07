@@ -59,6 +59,9 @@ class CandidateTests(unittest.TestCase):
         with zipfile.ZipFile(archive, 'w') as bundle:
             bundle.writestr('component-manifest.json', json.dumps(manifest))
             bundle.writestr('component.tar.gz', payload)
+            bundle.writestr('release-metadata.json', json.dumps({'schema_version': 1,
+                'repository': 'owner/repo', 'release_tag': 'v1.0.0', 'commit': self.source, 'requires': []}))
+            bundle.writestr('release-notes.md', 'Previously approved notes')
         checksum = candidate.digest(archive)
         run = {'id': 123, 'head_sha': self.source}
         artifact = {'id': 456, 'digest': 'sha256:' + checksum,
@@ -184,7 +187,9 @@ class CandidateTests(unittest.TestCase):
         source = self.commit()
         release = {'draft': False, 'tag_name': 'v1.0.0', 'id': 77, 'assets': []}
         def download(repo, assets, name, destination):
-            destination.write_bytes(manifest if name == 'component-manifest.json' else payload)
+            destination.write_bytes(manifest if name == 'component-manifest.json' else
+                json.dumps({'schema_version': 1, 'repository': 'owner/repo', 'release_tag': 'v1.0.0',
+                    'commit': self.source, 'requires': []}).encode() if name == 'release-metadata.json' else payload)
             return {'id': 88}
         with patch.object(candidate, 'release_asset', side_effect=download):
             result = candidate.restore_release('owner/repo', source, 'v1.0.0', 'example', 'noarch',
@@ -229,6 +234,9 @@ class CandidateTests(unittest.TestCase):
         with zipfile.ZipFile(archive, 'w') as bundle:
             bundle.writestr('component-manifest.json', json.dumps(manifest))
             bundle.writestr('component.tar.gz', payload)
+            bundle.writestr('release-metadata.json', json.dumps({'schema_version': 1,
+                'repository': 'owner/repo', 'release_tag': 'v1.0.0', 'commit': self.source, 'requires': []}))
+            bundle.writestr('release-notes.md', 'Previously approved notes')
             bundle.writestr('web.zip', web)
         artifact['digest'] = 'sha256:' + candidate.digest(archive)
         self.restore(archive, run, artifact)
@@ -242,6 +250,20 @@ class CandidateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Rebuilt bytes differ'):
             candidate.finalize(destination, 'owner/repo', self.source, 'v1.0.0', 'example', 'noarch',
                                self.identity, provenance)
+
+    def test_existing_version_reuses_dependency_metadata_without_new_release_collection(self):
+        archive, run, artifact = self.artifact()
+        self.write('README.md', 'updated guide')
+        source = self.commit()
+        provenance = self.restore(archive, run, artifact, source)
+        destination = self.root / 'restored'
+        candidate.write_reused_metadata(destination, provenance['dependency_metadata'],
+            provenance['release_notes'], 'owner/repo', source, 'v1.0.0')
+        metadata = json.loads((destination / 'release-metadata.json').read_text())
+        self.assertEqual(metadata['commit'], source)
+        self.assertEqual(metadata['source_metadata_commit'], self.source)
+        self.assertEqual(metadata['requires'], [])
+        self.assertEqual((destination / 'release-notes.md').read_text(), 'Previously approved notes')
 
     def test_untrusted_runs_are_never_downloaded(self):
         runs = [{'status': 'completed', 'conclusion': 'success', 'event': 'pull_request',

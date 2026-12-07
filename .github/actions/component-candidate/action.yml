@@ -57,7 +57,7 @@ runs:
         CANDIDATE_REPOSITORY: ${{ github.repository }}
       run: python3 "$GITHUB_ACTION_PATH/candidate.py"
     - name: Collect selected source dependencies and release notes
-      if: inputs.mode == 'finalize'
+      if: inputs.mode == 'finalize' && inputs.changed != 'false'
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
