@@ -6,8 +6,11 @@ services = [
   "k2-bootsplash",
   "k2-data-layout",
   "k2-network",
+  "k2-unlocked-ngnix-config",
   "k2-system",
 ]
+service_architectures = { k2-unlocked-ngnix-config = "noarch" }
+historical_optional_services = ["k2-unlocked-ngnix-config"]
 
 [projects.k2-unlocked-fluidd]
 repository = "carmanspb/k2-unlocked-fluidd"

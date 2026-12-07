@@ -133,3 +133,12 @@ restart_fail_fast = true
 "printer/camera" = "/etc/k2-unlocked/defaults/camera"
 "printer/moonraker" = "/etc/k2-unlocked/defaults/moonraker"
 "printer/touchscreen" = "/etc/k2-unlocked/defaults/touchscreen"
+
+[packages.k2-unlocked-ngnix-config]
+restart_services = ["nginx"]
+
+[packages.k2-unlocked-ngnix-config.files]
+"k2-unlocked.conf" = "/etc/nginx/http.d/k2-unlocked.conf"
+"k2-creality-print.conf" = "/etc/nginx/snippets/k2-creality-print.conf"
+"k2-proxy.conf" = "/etc/nginx/snippets/k2-proxy.conf"
+"k2-web.conf" = "/etc/nginx/snippets/k2-web.conf"
