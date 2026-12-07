@@ -1,0 +1,83 @@
+name: Publish component release
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+      base-branch:
+        required: true
+        type: string
+      architecture:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: component-release
+          path: release-assets
+      - name: Verify reviewed metadata and create asset manifest
+        env:
+          RELEASE_TAG: ${{ inputs.version }}
+          BASE_BRANCH: ${{ inputs.base-branch }}
+          APK_ARCHITECTURE: ${{ inputs.architecture }}
+        run: |
+          [[ "$GITHUB_REF" == "refs/heads/$BASE_BRANCH" ]]
+          python3 - <<'PY'
+          import hashlib, json, os, re, subprocess
+          from pathlib import Path
+
+          tag = os.environ["RELEASE_TAG"]
+          repository = os.environ["GITHUB_REPOSITORY"]
+          source = os.environ["GITHUB_SHA"]
+          arch = os.environ["APK_ARCHITECTURE"]
+          if not re.fullmatch(r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?", tag):
+              raise SystemExit("Invalid release tag")
+          if arch not in {"armv7", "noarch"}:
+              raise SystemExit("Invalid package architecture")
+          metadata_path = Path("release-metadata.json")
+          metadata = json.loads(metadata_path.read_text())
+          if (metadata["schema_version"] != 1 or metadata["repository"] != repository
+                  or metadata["release_tag"] != tag):
+              raise SystemExit("Prepare and merge matching release metadata first")
+          subprocess.run(["git", "merge-base", "--is-ancestor", metadata["commit"], source], check=True)
+          subprocess.run(["git", "diff", "--exit-code", metadata["commit"], source,
+                          "--", ".", ":(exclude)release-metadata.json"], check=True)
+          name = repository.split("/")[-1]
+          assets = Path("release-assets")
+          artifact = assets / f"{name}.tar.gz"
+          with artifact.open("rb") as stream:
+              checksum = hashlib.file_digest(stream, "sha256").hexdigest()
+          (assets / "component-manifest.json").write_text(json.dumps({
+              "schema_version": 1, "release_tag": tag, "source_commit": source,
+              "packages": {name: {"version": tag[1:], "release_tag": tag, "source_commit": source,
+                                  "architecture": arch, "asset": artifact.name, "sha256": checksum}},
+          }, indent=2, sort_keys=True) + "\n")
+          (assets / "release-metadata.json").write_bytes(metadata_path.read_bytes())
+          PY
+      - name: Publish reviewed release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.version }}
+        run: |
+          flags=(--generate-notes)
+          starting=$(python3 -c 'import json; print(json.load(open("release-metadata.json"))["starting_tag"])')
+          if [[ -n "$starting" ]]; then flags+=(--notes-start-tag "$starting"); fi
+          if [[ "$RELEASE_TAG" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --title "$RELEASE_TAG" \
+            "${flags[@]}" release-assets/*

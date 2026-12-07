@@ -53,7 +53,7 @@ class ReleaseMetadataTests(unittest.TestCase):
             "body": "Requires: k2-unlocked-platform-services/k2-network -> k2-unlocked-platform#55",
         })
         with patch.object(subprocess, "check_output", side_effect=[
-            f"{outer}\n{inner}\n", "", response,
+            f"{outer}\n{inner}\n", response,
         ]) as command:
             self.assertEqual(
                 COLLECTOR.collect(Path("."), REPO, outer),

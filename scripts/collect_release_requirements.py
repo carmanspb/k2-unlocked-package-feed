@@ -49,19 +49,18 @@ def collect(checkout, repository, commit, previous=None, start_commit=None):
             check=True,
         )
         revision = f"{base}..{commit}"
-    commits = subprocess.check_output(
+    commits = set(subprocess.check_output(
         ["git", "-C", str(checkout), "rev-list", revision],
         text=True,
-    ).splitlines()
-    for sha in commits:
-        response = subprocess.check_output(
-            ["gh", "api", "--paginate", f"repos/{repository}/commits/{sha}/pulls", "--jq", ".[] | @json"],
-            text=True,
-        )
-        for line in response.splitlines():
-            pr = json.loads(line)
-            if pr["merged_at"] and pr["merge_commit_sha"] == sha:
-                active.update(requirements(repository, pr["number"], pr["body"]))
+    ).splitlines())
+    response = subprocess.check_output(
+        ["gh", "api", "--paginate", f"repos/{repository}/pulls?state=closed&per_page=100",
+         "--jq", ".[] | @json"], text=True,
+    )
+    for line in response.splitlines():
+        pr = json.loads(line)
+        if pr["merged_at"] and pr["merge_commit_sha"] in commits:
+            active.update(requirements(repository, pr["number"], pr["body"]))
     return [
         {"consumer": consumer, "provider": provider, "pull_request": pr}
         for consumer, provider, pr in sorted(active)
