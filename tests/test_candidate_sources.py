@@ -182,8 +182,23 @@ class CandidateTests(unittest.TestCase):
             source = artifact(root / 'input.zip', entry=entry, services=True)
             project = {'repository': SOURCE['repository'], 'services': ['component']}
             with patch.object(MODULE, 'github_json', return_value={'status': 'diverged'}), \
+                    patch.object(MODULE, 'stable_source', side_effect=ValueError('Unverified promotion')), \
                     self.assertRaisesRegex(ValueError, 'payload source'):
                 MODULE.unpack_component(root / 'input.zip', source, project, root / 'out')
             with patch.object(MODULE, 'github_json', return_value={'status': 'ahead'}):
                 packages, _ = MODULE.unpack_component(root / 'input.zip', source, project, root / 'out')
             self.assertEqual(packages['component']['source_commit'], 'c' * 40)
+
+    def test_reused_service_from_an_older_verified_promotion_keeps_original_identity(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            entry = dict(ENTRY, source_commit='c' * 40)
+            source = artifact(root / 'input.zip', entry=entry, services=True)
+            project = {'repository': SOURCE['repository'], 'services': ['component']}
+            with patch.object(MODULE, 'github_json', side_effect=[{'status': 'diverged'}, {'status': 'ahead'}]), \
+                    patch.object(MODULE, 'stable_source', return_value='d' * 40) as normalize:
+                packages, _ = MODULE.unpack_component(root / 'input.zip', source, project, root / 'out')
+                normalize.assert_called_once_with(source['repository'], 'c' * 40)
+                self.assertEqual(packages['component']['source_commit'], 'c' * 40)
+                self.assertEqual(packages['component']['sha256'], ENTRY['sha256'])
+                self.assertEqual((root / 'out/component.tar.gz').read_bytes(), PAYLOAD)
