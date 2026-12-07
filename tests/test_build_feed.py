@@ -79,6 +79,54 @@ EOF
                 test "$(cat /tmp/restarts)" = 1.0.1-r0
             """)
 
+    @unittest.skipUnless(os.environ.get("K2_TEST_APK_TRANSACTION"), "requires Docker")
+    def test_mixed_architecture_dependency_upgrade_from_an_older_feed(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            image = "alpine:3.24.4"
+            database = root / "platform-db"
+            database.mkdir()
+            FEED.docker(root, image, "sh", "-ec", """
+                mkdir /tmp/root
+                apk --root /tmp/root --arch armv7 --initdb --repositories-file /dev/null add --no-scripts
+                cp -a /tmp/root/lib /tmp/root/etc /work/platform-db/
+                chown -R "$1:$2" /work/platform-db
+            """, "test-root", str(os.getuid()), str(os.getgid()))
+            old = root / "prior/armv7"
+            new = root / "bundle/armv7"
+
+            def candidate(folder, entries):
+                folder.mkdir(parents=True)
+                packages = {}
+                for name, version, arch, dependencies in entries:
+                    payload = root / (folder.parent.name + name)
+                    payload.mkdir()
+                    (payload / name).write_text(version)
+                    FEED.build_package(root, image, name, version, payload, dependencies,
+                                       folder / f"{name}-{version}.apk", architecture=arch)
+                    packages[name] = {"version": version}
+                FEED.index_and_validate(root, image, folder, packages)
+                return packages
+
+            prior = candidate(old, [
+                ("k2-provider", "1.0.0-r0", "armv7", []),
+                ("k2-consumer", "1.0.0-r0", "noarch", ["k2-provider>=1.0.0-r0"]),
+            ])
+            current = candidate(new, [
+                ("k2-provider", "1.2.0-r0", "armv7", []),
+                ("k2-consumer", "1.3.0-r0", "noarch", ["k2-provider>=1.2.0-r0"]),
+                ("k2-config", "1.0.0-r0", "noarch", []),
+            ])
+            (root / "prior-names.txt").write_text(" ".join(sorted(prior)))
+            FEED.index_and_validate(root, image, new, current, old)
+            FEED.docker(root, image, "sh", "-ec", """
+                mkdir /tmp/root
+                apk --root /tmp/root --arch armv7 --initdb --repositories-file /dev/null \
+                    --repository /work/bundle/armv7/Packages.adb --allow-untrusted --no-network \
+                    add --no-scripts k2-consumer
+                apk --root /tmp/root --arch armv7 --repositories-file /dev/null info --exists k2-provider
+            """)
+
     def test_restart_hook_rejects_invalid_service(self):
         with tempfile.TemporaryDirectory() as temp:
             with self.assertRaises(ValueError):
@@ -107,6 +155,27 @@ EOF
                 lambda left, right: ">" if left > right else "<",
             )
         self.assertEqual(result["k2-network"], ["k2-system>=1.1.0-r0"])
+
+    def test_cross_project_dependencies(self):
+        consumer = "k2-unlocked-fluidd"
+        provider = "k2-unlocked-moonraker"
+        entries = {consumer: {"source_commit": "a" * 40}, provider: {"source_commit": "b" * 40}}
+        requirements = [{"consumer": consumer, "provider": provider, "pull_request": 123}]
+        with patch.object(FEED, "merged_commit", return_value="c" * 40), patch.object(
+            FEED, "contains", return_value=True
+        ):
+            result = FEED.resolve_dependencies(
+                {consumer: [provider]}, entries, requirements, "e" * 40,
+                lambda _, commit: "1.1.0-r0", lambda left, right: "=",
+            )
+        self.assertEqual(result[consumer], [f"{provider}>=1.1.0-r0"])
+
+    def test_component_requirement_rejects_absent_provider(self):
+        consumer = "k2-unlocked-fluidd"
+        requirement = {"consumer": consumer, "provider": "k2-unlocked-moonraker", "pull_request": 123}
+        with patch.object(FEED, "merged_commit", return_value="c" * 40):
+            with self.assertRaisesRegex(ValueError, "Required provider is absent"):
+                FEED.resolve_dependencies({}, {consumer: {}}, [requirement], None, None, None)
 
     def test_rejects_unmet_platform_requirement(self):
         requirement = {"consumer": f"{FEED.SERVICES}/k2-system",

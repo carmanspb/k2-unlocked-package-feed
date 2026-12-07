@@ -8,3 +8,51 @@ services = [
   "k2-network",
   "k2-system",
 ]
+
+[projects.k2-unlocked-fluidd]
+repository = "carmanspb/k2-unlocked-fluidd"
+package = "k2-unlocked-fluidd"
+architecture = "noarch"
+license = "GPL-3.0-only"
+
+[projects.k2-unlocked-mainsail]
+repository = "carmanspb/k2-unlocked-mainsail"
+package = "k2-unlocked-mainsail"
+architecture = "noarch"
+license = "GPL-3.0-only"
+
+[projects.k2-unlocked-klipper]
+repository = "carmanspb/k2-unlocked-klipper"
+package = "k2-unlocked-klipper"
+architecture = "armv7"
+license = "GPL-3.0-only"
+
+[projects.k2-unlocked-moonraker]
+repository = "carmanspb/k2-unlocked-moonraker"
+package = "k2-unlocked-moonraker"
+architecture = "noarch"
+license = "GPL-3.0-only"
+
+[projects.k2-unlocked-touchscreen]
+repository = "carmanspb/k2-unlocked-touchscreen"
+package = "k2-unlocked-touchscreen"
+architecture = "armv7"
+license = "GPL-3.0-only"
+
+[projects.k2-unlocked-camera]
+repository = "carmanspb/k2-unlocked-camera"
+package = "k2-unlocked-camera"
+architecture = "armv7"
+license = "MIT"
+
+[projects.k2-unlocked-creality-bridge]
+repository = "carmanspb/k2-unlocked-creality-bridge"
+package = "k2-unlocked-creality-bridge"
+architecture = "armv7"
+license = "GPL-3.0-only"
+
+[projects.k2-unlocked-config]
+repository = "carmanspb/k2-unlocked-config"
+package = "k2-unlocked-config"
+architecture = "noarch"
+license = "GPL-3.0-only"

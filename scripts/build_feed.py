@@ -92,8 +92,10 @@ def merged_commit(repo, number):
     return pr["merge_commit_sha"]
 
 
-def read_services(repo, release, path):
-    manifest = json.loads(download(repo, release, "services-manifest.json", path).read_text())
+def read_component(repo, release, path, project):
+    service_bundle = "services" in project
+    manifest_name = "services-manifest.json" if service_bundle else "component-manifest.json"
+    manifest = json.loads(download(repo, release, manifest_name, path).read_text())
     metadata = json.loads(download(repo, release, "release-metadata.json", path).read_text())
     source = release_commit(repo, release["tag_name"])
     if (manifest["schema_version"] != 1 or metadata["schema_version"] != 1
@@ -102,8 +104,28 @@ def read_services(repo, release, path):
             or metadata["repository"] != repo
             or manifest["source_commit"] != source
             or not contains(repo, metadata["commit"], source)):
-        raise ValueError("Service release manifests do not match the published source")
-    return manifest["services"], metadata["requires"]
+        raise ValueError(f"Release manifests do not match the published source: {repo}")
+    packages = manifest["services" if service_bundle else "packages"]
+    expected = set(project["services"] if service_bundle else [project["package"]])
+    if set(packages) != expected:
+        raise ValueError(f"Release package inventory differs from configuration: {repo}")
+    for name, entry in packages.items():
+        if not service_bundle and (entry["architecture"] != project["architecture"]
+                                   or entry["source_commit"] != source
+                                   or entry["release_tag"] != release["tag_name"]
+                                   or apk_version(entry["version"]) != apk_version(release["tag_name"])):
+            raise ValueError(f"Component release details differ for {name}")
+        entry["repository"] = repo
+        entry["architecture"] = project.get("architecture", ARCH)
+        entry["license"] = project.get("license", "GPL-3.0-only")
+    return packages, metadata["requires"]
+
+
+def read_services(repo, release, path):
+    # Compatibility with the original Platform Services release format.
+    project = tomllib.loads((Path(__file__).resolve().parents[1] /
+                             "config/projects.toml").read_text())["projects"][SERVICES]
+    return read_component(repo, release, path, project)
 
 
 def install_payload(archive, destination, layout):
@@ -218,12 +240,13 @@ def restart_hook(work, name, version, payload, services):
             f"trigger:/work/{hook.relative_to(work)}"]
 
 
-def build_package(work, image, name, version, payload, dependencies, output, services=()):
+def build_package(work, image, name, version, payload, dependencies, output, services=(),
+                  *, architecture=None, license="GPL-3.0-only", origin=SERVICES):
     args = ["apk", "mkpkg", "--compat", "3.0.0",
             "--info", f"name:{name}", "--info", f"version:{version}",
-            "--info", f"arch:{ARCH}", "--info", "license:GPL-3.0-only",
+            "--info", f"arch:{architecture or ARCH}", "--info", f"license:{license}",
             "--info", f"description:K2 Unlocked {name}",
-            "--info", f"origin:{SERVICES}", "--files", f"/work/{payload.relative_to(work)}",
+            "--info", f"origin:{origin}", "--files", f"/work/{payload.relative_to(work)}",
             "--output", f"/work/{output.relative_to(work)}"]
     if dependencies:
         args += ["--info", f"depends:{' '.join(dependencies)}"]
@@ -231,7 +254,7 @@ def build_package(work, image, name, version, payload, dependencies, output, ser
     docker(work, image, *args)
 
 
-def index_and_validate(work, image, folder, packages, prior_folder=None):
+def index_and_validate(work, image, folder, packages, prior_folder=None, *, database=None):
     assets = sorted(folder.glob("*.apk"))
     docker(work, image, "apk", "--allow-untrusted", "mkndx",
            "-o", f"/work/{folder.relative_to(work)}/Packages.adb",
@@ -240,18 +263,22 @@ def index_and_validate(work, image, folder, packages, prior_folder=None):
     previous = f"/work/{prior_folder.relative_to(work)}/Packages.adb" if prior_folder else ""
     expected = work / "expected-packages.txt"
     expected.write_text("".join(f"{name}-{entry['version']}\n" for name, entry in sorted(packages.items())))
+    database = database or work / "platform-db"
     # Only supply our candidate repository and compare the base package inventory.
     docker(work, image, "sh", "-ec", """
-        cp -a /work/platform-db /tmp/root
+        cp -a "$1" /tmp/root
+        shift
         apk --root /tmp/root --arch armv7 --repositories-file /dev/null list --installed > /tmp/before
         index="$1"
         previous="$2"
         shift 2
         if [ -n "$previous" ]; then
             apk --root /tmp/root --arch armv7 --repositories-file /dev/null \
-                --repository "$previous" --allow-untrusted --no-network add --no-scripts "$@"
+                --repository "$previous" --allow-untrusted --no-network add --no-scripts $(cat /work/prior-names.txt)
             apk --root /tmp/root --arch armv7 --repositories-file /dev/null \
                 --repository "$index" --allow-untrusted --no-network upgrade --no-scripts
+            apk --root /tmp/root --arch armv7 --repositories-file /dev/null \
+                --repository "$index" --allow-untrusted --no-network add --no-scripts "$@"
         else
             apk --root /tmp/root --arch armv7 --repositories-file /dev/null \
                 --repository "$index" --allow-untrusted --no-network add --no-scripts "$@"
@@ -264,17 +291,28 @@ def index_and_validate(work, image, folder, packages, prior_folder=None):
         cut -d' ' -f1 /tmp/before | sort > /tmp/before-names
         comm -13 /tmp/before-names /tmp/after-names > /tmp/new
         diff /work/expected-packages.txt /tmp/new
-    """, "validate", index, previous, *sorted(packages))
+    """, "validate", f"/work/{database.relative_to(work)}", index, previous, *sorted(packages))
+
+
+def package_name(project, service):
+    if project == SERVICES:
+        if not service:
+            raise ValueError("Platform Services dependencies must name a service")
+        return service
+    if service:
+        raise ValueError(f"Single-package project cannot name a subpackage: {project}/{service}")
+    return project
 
 
 def resolve_dependencies(config, services, requirements, platform_commit, provider_versions, compare, *, unresolved_platform=None):
     result = {name: {provider: "" for provider in config.get(name, [])} for name in services}
     for requirement in requirements:
-        consumer_repo, _, consumer = requirement["consumer"].partition("/")
-        if consumer_repo != SERVICES or not consumer:
-            raise ValueError(f"Requirement needs a consuming service: {requirement}")
+        consumer_repo, _, consumer_tail = requirement["consumer"].partition("/")
+        consumer = package_name(consumer_repo, consumer_tail)
         if consumer not in services:
-            continue  # Developer-only service is not part of the production feed.
+            if consumer_repo == SERVICES and consumer == "k2-dev-wifi":
+                continue  # Developer-only service is not part of the production feed.
+            raise ValueError(f"Required consumer is absent: {requirement}")
         provider_repo, _, provider = requirement["provider"].partition("/")
         repo = f"{OWNER}/{provider_repo}"
         commit = merged_commit(repo, requirement["pull_request"])
@@ -285,8 +323,9 @@ def resolve_dependencies(config, services, requirements, platform_commit, provid
             if not contains(repo, commit, platform_commit):
                 raise ValueError(f"{consumer} requires Platform PR #{requirement['pull_request']}")
             continue
-        if provider_repo != SERVICES or provider not in services:
-            raise ValueError(f"Unsupported provider in pilot: {requirement}")
+        provider = package_name(provider_repo, provider)
+        if provider not in services:
+            raise ValueError(f"Required provider is absent: {requirement}")
         if not contains(repo, commit, services[provider]["source_commit"]):
             raise ValueError(f"{consumer} requires missing service change: {requirement}")
         minimum = provider_versions(provider, commit)
@@ -304,7 +343,8 @@ def resolve_dependencies(config, services, requirements, platform_commit, provid
     }
 
 
-def build_feed(platform_version, service_tag, output, previous_bundle=None, *, test_alpine=None):
+def build_feed(platform_version, service_tag, output, previous_bundle=None, *, test_alpine=None,
+               component_tags=None, selected_projects=None):
     test_only = test_alpine is not None
     if test_only:
         if platform_version or previous_bundle or not re.fullmatch(r"3\.\d+\.\d+", test_alpine):
@@ -312,13 +352,37 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
     elif not platform_version or not VERSION.fullmatch(platform_version) or platform_version.startswith("v"):
         raise ValueError("Platform version must match K2_PLATFORM_VERSION")
     root = Path(__file__).resolve().parents[1]
-    project = tomllib.loads((root / "config/projects.toml").read_text())["projects"][SERVICES]
+    projects = tomllib.loads((root / "config/projects.toml").read_text())["projects"]
+    if component_tags is not None and not isinstance(component_tags, dict):
+        raise ValueError("Component tags must be a project-to-tag JSON object")
+    component_tags = dict(component_tags or {})
+    if any(not isinstance(tag, str) or not VERSION.fullmatch(tag) for tag in component_tags.values()):
+        raise ValueError("Invalid component release tag")
+    if service_tag:
+        component_tags[SERVICES] = service_tag
+    if selected_projects is None:
+        selected_projects = [SERVICES] if test_only and not component_tags.keys() - {SERVICES} else list(projects)
+    if not test_only and set(selected_projects) != set(projects):
+        raise ValueError("Production feed requires all configured projects")
+    if (SERVICES not in selected_projects or not set(selected_projects) <= projects.keys()
+            or not component_tags.keys() <= set(selected_projects)):
+        raise ValueError("Unknown or unselected component project")
     defaults = tomllib.loads((root / "config/dependencies/defaults.toml").read_text())["requires"]
     layouts = tomllib.loads((root / "config/package-layouts.toml").read_text())["packages"]
-    repo = project["repository"]
     platform_repo = f"{OWNER}/{PLATFORM}"
     platform = None if test_only else published(platform_repo, f"v{platform_version}")
-    component = published(repo, service_tag)
+    major = None if test_only else platform_version.split(".", 1)[0]
+    compatible = {} if test_only else {
+        item["tag_name"][1:]: item for item in releases(platform_repo)
+        if not item["draft"] and not item["prerelease"]
+        and item["tag_name"].startswith(f"v{major}.")
+        and VERSION.fullmatch(item["tag_name"])
+        and any(asset["name"] == "rootfs.tar" for asset in item["assets"])
+    }
+    if platform:
+        if platform["prerelease"]:
+            raise ValueError("Production feeds require a stable Platform release")
+        compatible[platform_version] = platform
     output = output.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as directory:
@@ -328,6 +392,9 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
         else:
             archive = download(platform_repo, platform, "rootfs.tar", work / "platform")
             alpine = platform_database(archive, work / "platform-db", platform_version)
+        platforms = {} if test_only else {
+            platform_version: {"database": work / "platform-db", "rootfs_sha256": digest(archive)}
+        }
         image = f"alpine:{alpine}"
         run("docker", "pull", image)
         image = run("docker", "image", "inspect", "--format", "{{index .RepoDigests 0}}", image)
@@ -341,26 +408,47 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
                 cp -a /tmp/root/lib /tmp/root/etc /work/platform-db/
                 chown -R "$1:$2" /work/platform-db
             """, "test-root", str(os.getuid()), str(os.getgid()))
-        services, requirements = read_services(repo, component, work / "component")
-        if set(services) != set(project["services"]):
-            raise ValueError("Release service inventory differs from configured production packages")
+        services = {}
+        requirements = []
+        history = {}
+        component_releases = {}
+        for project_name in selected_projects:
+            project = projects[project_name]
+            repo = project["repository"]
+            manifest_name = "services-manifest.json" if "services" in project else "component-manifest.json"
+            component = published(repo, component_tags.get(project_name))
+            component_releases[project_name] = component["tag_name"]
+            entries, current_requirements = read_component(repo, component, work / "component" / project_name, project)
+            if entries.keys() & services.keys():
+                raise ValueError(f"Duplicate package name in {project_name}")
+            services.update(entries)
+            requirements.extend(current_requirements)
+            # Reviewed metadata is cumulative. Earlier manifests identify the
+            # minimum provider version, but cannot override an intentional edit
+            # to the currently reviewed requirement list.
+            selected_source = release_commit(repo, component["tag_name"])
+            history[repo] = [entries]
+            for prior in releases(repo):
+                if (prior["draft"] or prior["prerelease"] or prior["tag_name"] == component["tag_name"]
+                        or not any(item["name"] == manifest_name for item in prior["assets"])):
+                    continue
+                tag = prior["tag_name"]
+                if not contains(repo, release_commit(repo, tag), selected_source):
+                    continue
+                prior_entries, _ = read_component(
+                    repo, prior, work / "history" / project_name / tag, project)
+                history[repo].append(prior_entries)
         if not set(services) <= layouts.keys():
-            raise ValueError("Missing service installation layout")
-        history = []
-        for prior in releases(repo):
-            if prior["draft"] or not any(item["name"] == "services-manifest.json" for item in prior["assets"]):
-                continue
-            tag = prior["tag_name"]
-            path = download(repo, prior, "services-manifest.json", work / "history" / tag)
-            history.append(json.loads(path.read_text())["services"])
+            raise ValueError("Missing package installation layout")
 
         def compare(left, right):
             return docker(work, image, "apk", "version", "--test", left, right)
 
         def provider_versions(provider, commit):
+            repo = services[provider]["repository"]
             candidates = {
                 apk_version(item[provider]["version"]) + "-r0"
-                for item in history if provider in item and contains(repo, commit, item[provider]["source_commit"])
+                for item in history[repo] if provider in item and contains(repo, commit, item[provider]["source_commit"])
             }
             if not candidates:
                 raise ValueError(f"No published provider version for {provider}")
@@ -376,6 +464,18 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
         dependencies = resolve_dependencies(defaults, services, requirements,
                                             platform_commit, provider_versions, compare,
                                             unresolved_platform=unresolved_platform)
+        for version, release in compatible.items():
+            if version == platform_version:
+                continue
+            # A major-channel update is installable on every supported stable base.
+            resolve_dependencies(defaults, services, requirements,
+                                 release_commit(platform_repo, release["tag_name"]),
+                                 provider_versions, compare)
+            other = download(platform_repo, release, "rootfs.tar", work / "platforms" / version)
+            database = work / "platform-dbs" / version
+            database.parent.mkdir(exist_ok=True)
+            platform_database(other, database, version)
+            platforms[version] = {"database": database, "rootfs_sha256": digest(other)}
         folder = work / "bundle" / ARCH
         folder.mkdir(parents=True)
         packages = {}
@@ -383,32 +483,41 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
         prior_folder = None
         if not test_only and previous_bundle is None:
             feed_repo = f"{OWNER}/k2-unlocked-package-feed"
-            prefix = f"platform-{platform_version}-feed-"
+            pattern = re.compile(rf"platform-{major}\.[0-9]+\.[0-9]+(?:-[a-z]+\.?[0-9]*)?-feed-([1-9][0-9]*)")
             prior_releases = [item for item in releases(feed_repo)
-                              if not item["draft"] and item["tag_name"].startswith(prefix)]
+                              if not item["draft"] and pattern.fullmatch(item["tag_name"])]
             if prior_releases:
-                prior_release = max(prior_releases, key=lambda item: item["published_at"])
+                prior_release = max(prior_releases, key=lambda item: int(pattern.fullmatch(item["tag_name"])[1]))
                 previous_bundle = download(feed_repo, prior_release, "apk-feed.tar.gz", work / "previous")
         if previous_bundle:
             with tarfile.open(previous_bundle) as stream:
                 stream.extractall(work / "prior", filter="data")
             prior_manifest = json.loads((work / "prior/manifest.json").read_text())
             if (not prior_manifest.get("signed") or prior_manifest.get("test_only")
-                    or prior_manifest["platform_version"] != platform_version
-                    or prior_manifest["platform_rootfs_sha256"] != digest(work / "platform/rootfs.tar")):
-                raise ValueError("Previous feed belongs to another Platform build")
+                    or prior_manifest["platform_version"].split(".", 1)[0] != major):
+                raise ValueError("Previous feed belongs to another Platform major")
+            prior_compatible = prior_manifest.get("compatible_platforms", {
+                prior_manifest["platform_version"]: prior_manifest["platform_rootfs_sha256"]
+            })
+            if any(version not in platforms or platforms[version]["rootfs_sha256"] != sha
+                   for version, sha in prior_compatible.items()):
+                raise ValueError("Candidate drops or changes a previously validated Platform base")
             prior_packages = prior_manifest["packages"]
             prior_folder = work / "prior" / ARCH
             if digest(prior_folder / "Packages.adb") != prior_manifest["index_sha256"]:
                 raise ValueError("Previous feed index checksum mismatch")
-            if set(prior_packages) != set(services):
-                raise ValueError("Previous feed package inventory differs from the pilot")
+            if not set(prior_packages) <= set(services):
+                raise ValueError("Candidate cannot remove previously published packages")
+            (work / "prior-names.txt").write_text(" ".join(sorted(prior_packages)))
             for entry in prior_packages.values():
                 if Path(entry["asset"]).name != entry["asset"] or digest(prior_folder / entry["asset"]) != entry["sha256"]:
                     raise ValueError("Previous feed package checksum mismatch")
         for name, service in services.items():
             version = apk_version(service["version"])
+            repo = service["repository"]
             inputs = {"source_sha256": service["sha256"], "dependencies": dependencies[name],
+                      "architecture": service["architecture"], "license": service["license"],
+                      "source_repository": repo,
                       "version": version, "recipe": digest(Path(__file__)), "builder": image,
                       "layout": layouts[name]}
             prior = prior_packages.get(name, {})
@@ -438,16 +547,22 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
             payload.parent.mkdir(exist_ok=True)
             install_payload(archive, payload, layouts[name])
             build_package(work, image, name, package_version, payload, dependencies[name], folder / asset,
-                          layouts[name].get("restart_services", []))
+                          layouts[name].get("restart_services", []),
+                          architecture=service["architecture"], license=service["license"],
+                          origin=repo.split("/")[-1])
             packages[name] = {"version": package_version, "asset": asset,
                               "sha256": digest(folder / asset), "inputs": inputs,
-                              "source_release": service["release_tag"], "source_commit": service["source_commit"]}
-        index_and_validate(work, image, folder, packages)
-        if prior_folder:
-            index_and_validate(work, image, folder, packages, prior_folder)
+                              "source_repository": repo, "source_release": service["release_tag"],
+                              "source_commit": service["source_commit"],
+                              "reboot_required": layouts[name].get("reboot_required", False)}
+        for database in ([entry["database"] for entry in platforms.values()] or [work / "platform-db"]):
+            index_and_validate(work, image, folder, packages, database=database)
+            if prior_folder:
+                index_and_validate(work, image, folder, packages, prior_folder, database=database)
         manifest = {"schema_version": 1, "platform_version": platform_version, "architecture": ARCH,
                     "alpine_version": alpine, "builder_image": image,
-                    "component_release": component["tag_name"], "packages": packages,
+                    "component_releases": component_releases, "component_release": component_releases[SERVICES],
+                    "packages": packages,
                     "index_sha256": digest(folder / "Packages.adb")}
         if test_only:
             for name, entry in sorted(packages.items()):
@@ -468,7 +583,10 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
             print(f"Test-only feed: {len(packages)} APKs installed; Platform compatibility not evaluated.", flush=True)
         else:
             manifest.update(platform_release=platform["tag_name"],
-                            platform_rootfs_sha256=digest(work / "platform/rootfs.tar"))
+                            platform_rootfs_sha256=digest(work / "platform/rootfs.tar"),
+                            platform_major=int(major),
+                            compatible_platforms={version: entry["rootfs_sha256"]
+                                                  for version, entry in platforms.items()})
         (work / "bundle/manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
         with tarfile.open(output, "w:gz") as stream:
             stream.add(work / "bundle/manifest.json", arcname="manifest.json")
@@ -481,7 +599,10 @@ if __name__ == "__main__":
     mode.add_argument("--platform-version")
     mode.add_argument("--test-alpine", help="Build a test-only bundle using an isolated empty APK database")
     parser.add_argument("--service-tag")
+    parser.add_argument("--component-tags", type=json.loads, default={}, help="JSON project-to-tag overrides")
+    parser.add_argument("--projects", nargs="+", help="Test-only project inventory")
     parser.add_argument("--previous-bundle", type=Path)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    build_feed(args.platform_version, args.service_tag, args.output, args.previous_bundle, test_alpine=args.test_alpine)
+    build_feed(args.platform_version, args.service_tag, args.output, args.previous_bundle,
+               test_alpine=args.test_alpine, component_tags=args.component_tags, selected_projects=args.projects)

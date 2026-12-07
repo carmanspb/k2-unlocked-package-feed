@@ -15,6 +15,14 @@ on:
         description: Platform Services release tag (blank selects latest stable)
         required: false
         type: string
+      component-tags:
+        description: JSON map of project names to explicit release tags (optional)
+        type: string
+        default: '{}'
+      test-projects:
+        description: Space-separated project names for a test-only feed (blank uses default)
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -55,9 +63,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PLATFORM_VERSION: ${{ inputs.platform-version }}
           SERVICE_TAG: ${{ inputs.service-tag }}
+          COMPONENT_TAGS: ${{ inputs.component-tags }}
+          TEST_PROJECTS: ${{ inputs.test-projects }}
           TEST_ONLY: ${{ inputs.test-only }}
         run: |
-          args=()
+          args=(--component-tags "$COMPONENT_TAGS")
+          if [[ -n "$TEST_PROJECTS" ]]; then
+            [[ "$TEST_ONLY" == true ]]
+            read -ra projects <<< "$TEST_PROJECTS"
+            args+=(--projects "${projects[@]}")
+          fi
           if [[ -n "$SERVICE_TAG" ]]; then args+=(--service-tag "$SERVICE_TAG"); fi
           if [[ "$TEST_ONLY" == true ]]; then
             args+=(--test-alpine 3.24.4)

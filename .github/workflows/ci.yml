@@ -2,7 +2,7 @@ name: Package Feed CI
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'repo/**']
   push:
     branches: [main]
 
