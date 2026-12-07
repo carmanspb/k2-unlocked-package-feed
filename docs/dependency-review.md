@@ -1,0 +1,55 @@
+# Review package dependencies
+
+The reusable **Review package dependencies** workflow resolves dependencies
+before APK generation. The release coordinator supplies the complete package
+selection, including unchanged packages, as a `package-sources.json` artifact.
+It supplies the same pinned Alpine builder image used for APK preparation.
+
+Configure the Package Feed environment `release-dependencies` with at least one
+required reviewer before enabling the workflow. The planning job checks that
+protection exists and fails if the environment or required reviewers are absent.
+The owner reviews this one-time environment setup with the repository protection
+changes.
+
+## Package source contract
+
+The source document has schema version 1 and these fields.
+
+| Field | Contents |
+| --- | --- |
+| `platform` | Selected Platform `version`, full `source_commit`, and rootfs `sha256` |
+| `packages` | Every configured package mapped to its version, repository, source commit, and payload SHA-256 |
+| `requires` | Cumulative cross-repository PR requirements from component metadata |
+| `history` | Optional prior provider versions and source commits, keyed by package name |
+
+Build artifact retrieval must verify the recorded checksums and provenance before
+producing this document. The planner validates the complete configured package
+inventory and repository identities. It checks merged provider PR ancestry using
+the existing feed resolver and uses Alpine to compare package versions. Historical
+provider versions preserve an earlier sufficient minimum when one is available.
+
+## Approve a selection
+
+1. Open the planning job summary and inspect the Platform, package versions,
+   source identities, and resolved dependency map.
+2. Approve the waiting `release-dependencies` environment job when the selection
+   is compatible. Reject it when requirements or selected artifacts need changes.
+3. Let APK preparation consume the workflow's returned artifact ID and plan
+   digest. The caller must wait for this workflow to succeed before building.
+
+APK preparation must call `plan_dependencies.verify` with the downloaded plan,
+the selected sources, and the approved digest before consuming its dependency
+map. Altering a source artifact, selected version, or dependency map invalidates
+that approval and requires a fresh run. The workflow generates a dependency plan
+artifact and publishes its canonical digest in the summary.
+
+## Verify changes locally
+
+Run the host tests from the Package Feed root.
+
+```sh
+python3 -B -m unittest discover -s tests
+```
+
+The dependency-plan tests cover missing provider changes, incomplete package
+selections, earlier sufficient provider versions, and invalidated approvals.

@@ -57,8 +57,9 @@ def plan(sources, projects, defaults, compare):
             if (feed.contains(repo, required_commit, commit)
                     and feed.contains(repo, commit, selected["source_commit"])):
                 versions.add(feed.apk_version(entry["version"]) + "-r0")
-        minimum = next(iter(versions))
-        for version in sorted(versions):
+        ordered = sorted(versions)
+        minimum = ordered[0]
+        for version in ordered[1:]:
             if compare(version, minimum) == "<":
                 minimum = version
         return minimum
