@@ -1,0 +1,156 @@
+"""Verify component payloads transported through GitHub Actions artifacts."""
+
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+import stat
+import subprocess
+import tempfile
+import zipfile
+
+SHA = re.compile(r'[0-9a-f]{40}')
+DIGEST = re.compile(r'[0-9a-f]{64}')
+MAX_FILE_SIZE = 1024 * 1024 * 1024
+
+
+def github_json(repository, endpoint):
+    return json.loads(subprocess.check_output(['gh', 'api', f'repos/{repository}/{endpoint}'], text=True))
+
+
+def digest(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def validate_source(source, project):
+    repository = source['repository']
+    if repository != project['repository']:
+        raise ValueError('Candidate repository differs from project configuration')
+    if not SHA.fullmatch(source['source_commit']) or not DIGEST.fullmatch(source['sha256']):
+        raise ValueError('Candidate needs exact source and artifact SHA-256 values')
+    if source['branch'] not in {'main', 'develop'}:
+        raise ValueError('Candidate must come from main or develop')
+    if not source['workflow'].startswith('.github/workflows/') or '..' in source['workflow']:
+        raise ValueError('Invalid candidate workflow path')
+    for key in ('run_id', 'artifact_id'):
+        if type(source[key]) is not int or source[key] < 1:
+            raise ValueError(f'Invalid candidate {key}')
+    run = github_json(repository, f"actions/runs/{source['run_id']}")
+    if (run['status'] != 'completed' or run['conclusion'] != 'success'
+            or run['event'] not in {'push', 'workflow_dispatch'}
+            or run['head_repository']['full_name'] != repository
+            or run['head_sha'] != source['source_commit'] or run['head_branch'] != source['branch']
+            or run['path'] != source['workflow']):
+        raise ValueError('Candidate is not a successful trusted source build')
+    artifact = github_json(repository, f"actions/artifacts/{source['artifact_id']}")
+    if (artifact['expired'] or artifact['workflow_run']['id'] != source['run_id']
+            or artifact['workflow_run']['head_sha'] != source['source_commit']
+            or artifact['digest'] != f"sha256:{source['sha256']}"):
+        raise ValueError('Candidate artifact does not match the selected build')
+
+
+def download_candidate(source, project, destination):
+    validate_source(source, project)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=destination.parent) as work:
+        downloaded = Path(work) / 'artifact.zip'
+        with downloaded.open('xb') as output:
+            subprocess.run(['gh', 'api', '-H', 'Accept: application/vnd.github+json',
+                            f"repos/{source['repository']}/actions/artifacts/{source['artifact_id']}/zip"],
+                           stdout=output, check=True)
+        if digest(downloaded) != source['sha256']:
+            raise ValueError('Downloaded candidate artifact checksum mismatch')
+        os.link(downloaded, destination)
+    return destination
+
+
+def members(archive):
+    result = {}
+    for info in archive.infolist():
+        name = PurePosixPath(info.filename)
+        mode = info.external_attr >> 16
+        if (name.is_absolute() or '..' in name.parts or '\\' in info.filename
+                or stat.S_ISLNK(mode) or info.file_size > MAX_FILE_SIZE):
+            raise ValueError('Unsafe candidate artifact member')
+        if info.is_dir():
+            continue
+        normalized = str(name)
+        if normalized in result:
+            raise ValueError('Duplicate candidate artifact member')
+        result[normalized] = info
+    return result
+
+
+def read_json(archive, files, name):
+    info = files.get(name)
+    if info is None or info.file_size > 4 * 1024 * 1024:
+        raise ValueError(f'Missing or oversized candidate manifest: {name}')
+    return json.loads(archive.read(info))
+
+
+def source_contains(repository, base, head):
+    return base == head or github_json(repository, f'compare/{base}...{head}')['status'] in {'ahead', 'identical'}
+
+
+def validate_manifest(source, project, manifest, metadata):
+    if (manifest['schema_version'] != 1 or metadata['schema_version'] != 1
+            or manifest['source_commit'] != source['source_commit']
+            or metadata['commit'] != source['source_commit']
+            or metadata['repository'] != source['repository']
+            or manifest['release_tag'] != metadata['release_tag']):
+        raise ValueError('Candidate manifests differ from the selected source')
+    packages = manifest['services' if 'services' in project else 'packages']
+    expected = set(project['services'] if 'services' in project else [project['package']])
+    if set(packages) != expected:
+        raise ValueError('Candidate package inventory differs from project configuration')
+    for name, entry in packages.items():
+        if 'services' not in project and (
+                entry['source_commit'] != source['source_commit']
+                or entry['architecture'] != project['architecture']
+                or entry['release_tag'] != manifest['release_tag']
+                or entry['version'].removeprefix('v') != manifest['release_tag'].removeprefix('v')):
+            raise ValueError(f'Candidate package identity differs for {name}')
+        if (not SHA.fullmatch(entry['source_commit']) or not DIGEST.fullmatch(entry['sha256'])
+                or not source_contains(source['repository'], entry['source_commit'], source['source_commit'])):
+            raise ValueError(f'Candidate payload source differs for {name}')
+        entry.update(repository=source['repository'],
+                     architecture=project.get('service_architectures', {}).get(name, project.get('architecture', 'armv7')),
+                     license=project.get('license', 'GPL-3.0-only'), candidate_source=dict(source))
+    return packages
+
+
+def unpack_component(artifact, source, project, destination):
+    """Materialize only declared payloads after validating manifests and checksums."""
+    if digest(artifact) != source['sha256']:
+        raise ValueError('Candidate archive checksum mismatch')
+    if destination.exists():
+        raise ValueError('Use a new candidate payload directory')
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=destination.parent) as work, zipfile.ZipFile(artifact) as archive:
+        files = members(archive)
+        manifest_name = 'services-manifest.json' if 'services' in project else 'component-manifest.json'
+        manifest = read_json(archive, files, manifest_name)
+        metadata = read_json(archive, files, 'release-metadata.json')
+        packages = validate_manifest(source, project, manifest, metadata)
+        staging = Path(work) / 'payloads'
+        staging.mkdir()
+        for entry in packages.values():
+            asset = entry['asset']
+            if not isinstance(asset, str) or Path(asset).name != asset or asset not in files:
+                raise ValueError('Missing or unsafe candidate payload asset')
+            target = staging / asset
+            with archive.open(files[asset]) as incoming, target.open('xb') as output:
+                shutil.copyfileobj(incoming, output)
+            if digest(target) != entry['sha256']:
+                raise ValueError('Candidate payload checksum mismatch')
+        staging.rename(destination)
+    return packages, metadata['requires']
+
+
+def load_component(source, project, destination):
+    with tempfile.TemporaryDirectory() as work:
+        artifact = download_candidate(source, project, Path(work) / 'candidate.zip')
+        return unpack_component(artifact, source, project, destination)
