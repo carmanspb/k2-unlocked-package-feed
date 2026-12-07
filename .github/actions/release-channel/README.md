@@ -28,12 +28,12 @@ and `exists`. The release coordinator uses `draft=true` for alpha/beta and
 release. Use the returned tag and source provenance consistently in build
 artifacts, notes, APK preparation, and release publication.
 
-The default token uses the caller job's permissions. GitHub includes draft
-releases only for tokens with push access. Give the allocation job
-`contents: write` and keep artifact build jobs in separate jobs with read
-permissions. Pass `repository` and a token authorized for that repository
-when calculating against another repository. The local checkout must contain
-that repository's tags. Pin this shared action to a reviewed commit. See
+The default token uses the caller job's permissions and must be authorized to
+list draft releases. Verify draft visibility for the chosen token before
+allocating candidate numbers. Pass `repository` and a token authorized for
+that repository when calculating against another repository. The local
+checkout must contain that repository's tags. Pin this shared action to a
+reviewed commit. See
 [GitHub's release listing permissions](https://docs.github.com/en/rest/releases/releases#list-releases).
 
 The release coordinator must serialize preparations for a repository and
