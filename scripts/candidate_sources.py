@@ -17,8 +17,13 @@ DIGEST = re.compile(r'[0-9a-f]{64}')
 MAX_FILE_SIZE = 1024 * 1024 * 1024
 
 
+class CandidateUnavailable(ValueError):
+    """The verified run's temporary artifact expired or was removed."""
+
+
 def github_json(repository, endpoint):
-    return json.loads(subprocess.check_output(['gh', 'api', f'repos/{repository}/{endpoint}'], text=True))
+    return json.loads(subprocess.check_output(['gh', 'api', f'repos/{repository}/{endpoint}'],
+                                               text=True, stderr=subprocess.PIPE))
 
 
 def digest(path):
@@ -33,6 +38,15 @@ def stable_source(repository, workflow_commit):
     spec.loader.exec_module(resolver)
     return resolver.resolve(repository, workflow_commit, 'stable', 'refs/heads/main',
                             request=github_json)['source-sha']
+
+
+def artifact_record(repository, artifact_id):
+    try:
+        return github_json(repository, f'actions/artifacts/{artifact_id}')
+    except subprocess.CalledProcessError as error:
+        if re.search(r'\(HTTP (?:404|410)\)', error.stderr or ''):
+            raise CandidateUnavailable('Candidate artifact is no longer available') from error
+        raise
 
 
 def validate_source(source, project):
@@ -69,11 +83,13 @@ def validate_source(source, project):
         raise ValueError('Stable candidate source differs from the verified promotion source')
     if not source_contains(repository, source['source_commit'], workflow_commit):
         raise ValueError('Effective source is not on the trusted workflow history')
-    artifact = github_json(repository, f"actions/artifacts/{source['artifact_id']}")
-    if (artifact['expired'] or artifact['workflow_run']['id'] != source['run_id']
+    artifact = artifact_record(repository, source['artifact_id'])
+    if (artifact['workflow_run']['id'] != source['run_id']
             or artifact['workflow_run']['head_sha'] != workflow_commit
             or artifact['digest'] != f"sha256:{source['sha256']}"):
         raise ValueError('Candidate artifact does not match the selected build')
+    if artifact['expired']:
+        raise CandidateUnavailable('Candidate artifact has expired')
 
 
 def download_candidate(source, project, destination):

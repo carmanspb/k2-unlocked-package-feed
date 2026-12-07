@@ -125,7 +125,7 @@ class CandidateFeedTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'rootfs checksum'):
                     FEED.candidate_platform(selection, root / 'tampered')
 
-    def run_candidate(self, root, *, tamper=False, reuse=False, compatible=False):
+    def run_candidate(self, root, *, tamper=False, reuse=False, compatible=False, baseline_tamper=False):
         project = {FEED.SERVICES: {'repository': 'owner/services', 'services': ['k2-system']}}
         layout = {'k2-system': {'files': {'payload': '/usr/bin/k2-system'}}}
         payload = root / 'payload'
@@ -168,6 +168,8 @@ class CandidateFeedTests(unittest.TestCase):
             sources['previous_feed'] = {'release_tag': 'platform-1.0.0-alpha.1-feed-1',
                                         'sha256': FEED.digest(previous)}
         plan, approved = approval(copy.deepcopy(sources))
+        if baseline_tamper:
+            previous.write_bytes(b'changed prior bundle')
         if tamper:
             sources['packages']['k2-system']['version'] = '1.0.0-alpha.2'
 
@@ -213,28 +215,23 @@ class CandidateFeedTests(unittest.TestCase):
                        'platform': {'version': '1.0.0-alpha.1'}, 'components': {FEED.SERVICES: {}}}
             if reuse:
                 request['previous_feed'] = sources['previous_feed']
-            if tamper:
-                with self.assertRaisesRegex(ValueError, 'approval differs'):
-                    FEED.build_feed('1.0.0-alpha.1', None, root / 'feed.tar.gz',
+            if tamper or baseline_tamper:
+                with self.assertRaisesRegex(ValueError, 'prior feed checksum' if baseline_tamper else 'approval differs'):
+                    FEED.build_feed('1.0.0-alpha.1', None, root / 'feed.tar.gz', previous if reuse else None,
                                     candidate_selection=request, approved_plan=plan, approved_digest=approved)
                 builder.assert_not_called()
             else:
-                FEED.build_feed('1.0.0-alpha.1', None, root / 'feed.tar.gz',
+                FEED.build_feed('1.0.0-alpha.1', None, root / 'feed.tar.gz', previous if reuse else None,
                                 candidate_selection=request, approved_plan=plan, approved_digest=approved)
                 if reuse:
                     builder.assert_not_called()
                 else:
                     builder.assert_called_once()
-            if reuse:
-                published.assert_called_once_with('carmanspb/k2-unlocked-package-feed',
-                                                  sources['previous_feed']['release_tag'])
-                self.assertEqual(download.call_args.args[-1], sources['previous_feed']['sha256'])
+            published.assert_not_called()
+            if compatible:
+                download.assert_called_once()
             else:
-                published.assert_not_called()
-                if compatible:
-                    download.assert_called_once()
-                else:
-                    download.assert_not_called()
+                download.assert_not_called()
             if compatible:
                 resolver.assert_called_once()
             else:
@@ -250,6 +247,10 @@ class CandidateFeedTests(unittest.TestCase):
             self.assertEqual(manifest['candidate_channel'], 'alpha')
             self.assertEqual(manifest['approved_dependencies_sha256'], approved)
             self.assertEqual(manifest['packages']['k2-system']['version'], '1.0.0_alpha1-r0')
+
+    def test_local_prior_bundle_must_match_the_approved_baseline_before_apk_generation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            self.run_candidate(Path(temp), reuse=True, baseline_tamper=True)
 
     def test_other_supported_platforms_use_verified_provider_promotion_ancestry(self):
         with tempfile.TemporaryDirectory() as temp:

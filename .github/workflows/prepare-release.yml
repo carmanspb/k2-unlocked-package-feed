@@ -85,9 +85,39 @@ jobs:
       sources-artifact: candidate-package-sources
       builder-image: ${{ needs.sources.outputs.builder-image }}
     secrets: inherit
+  previous:
+    name: Retrieve the exact approved prior signed feed
+    needs: sources
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    outputs:
+      present: ${{ steps.previous.outputs.present }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: candidate-package-sources
+      - name: Read the selected CI artifact or its exact durable release fallback
+        id: previous
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/read_previous_feed.py --selection candidate-selection.json \
+            --output previous/apk-feed.tar.gz
+      - uses: actions/upload-artifact@v6
+        if: steps.previous.outputs.present == 'true'
+        with:
+          name: previous-signed-feed
+          path: previous/apk-feed.tar.gz
+          if-no-files-found: error
   build:
     name: Reverify approved inputs and build affected APKs
-    needs: [sources, review]
+    needs: [sources, review, previous]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -97,6 +127,11 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           name: candidate-package-sources
+      - uses: actions/download-artifact@v7
+        if: needs.previous.outputs.present == 'true'
+        with:
+          name: previous-signed-feed
+          path: previous
       - name: Download the exact approved dependency plan
         uses: actions/download-artifact@v7
         with:
@@ -135,12 +170,15 @@ jobs:
           GH_TOKEN: ${{ steps.access.outputs.token }}
           APPROVED_DIGEST: ${{ needs.review.outputs.digest }}
           BUILDER_IMAGE: ${{ needs.sources.outputs.builder-image }}
+          PREVIOUS_PRESENT: ${{ needs.previous.outputs.present }}
         run: |
+          args=()
+          if [[ "$PREVIOUS_PRESENT" == true ]]; then args+=(--previous-bundle previous/apk-feed.tar.gz); fi
           version=$(python3 -c 'import json; print(json.load(open("candidate-selection.json"))["platform"]["version"])')
           python3 scripts/build_feed.py --platform-version "$version" \
             --candidate-selection candidate-selection.json --approved-plan approved/dependency-plan.json \
             --approved-digest "$APPROVED_DIGEST" --builder-image "$BUILDER_IMAGE" \
-            --output unsigned-apk-feed.tar.gz
+            --output unsigned-apk-feed.tar.gz "${args[@]}"
       - uses: actions/upload-artifact@v6
         with:
           name: unsigned-candidate-apk-feed
