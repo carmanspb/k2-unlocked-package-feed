@@ -7,6 +7,7 @@ from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import tempfile
+import importlib.util
 import zipfile
 
 SHA = re.compile(r'[0-9a-f]{40}')
@@ -89,6 +90,22 @@ def read_payload(archive, package, expected):
         return manifest, entry, payload
 
 
+def build_source(entry, source, version, package, architecture, identity):
+    original = entry.get('build_source_commit', source)
+    if (not SHA.fullmatch(original) or subprocess.run(
+            ['git', 'merge-base', '--is-ancestor', original, source], capture_output=True).returncode
+            or fingerprint(original, version, package, architecture) != identity):
+        raise ValueError('Original build source does not match verified payload inputs')
+    return original
+
+
+def normalize_payloads(destination):
+    spec = importlib.util.spec_from_file_location('candidate_normalization', Path(__file__).with_name('normalize.py'))
+    normalizer = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(normalizer)
+    normalizer.normalize_payloads(destination)
+
+
 def unchanged_release(repository, source, channel, package, architecture, request=api):
     identity = fingerprint(source, '', package, architecture)
     pattern = re.compile(r'v[0-9]+\.[0-9]+\.[0-9]+' +
@@ -157,6 +174,7 @@ def restore_release(repository, source, version, package, architecture, identity
             raise ValueError('Published source does not match its canonical tag history')
         if fingerprint(original, version, package, architecture) != identity:
             raise ValueError('Published payload inputs differ')
+        original_build = build_source(entry, original, version, package, architecture, identity)
         name = entry['asset']
         if not isinstance(name, str) or PurePosixPath(name).name != name or not name.endswith('.tar.gz'):
             raise ValueError('Invalid published payload asset')
@@ -174,7 +192,7 @@ def restore_release(repository, source, version, package, architecture, identity
                 raise ValueError('Additional published payload checksum mismatch')
             (staging / extra).write_bytes(extra_path.read_bytes())
         install_assets(staging, destination)
-    return {'build_source_commit': entry.get('build_source_commit', original),
+    return {'build_source_commit': original_build,
             'expected_payload_sha256': entry['sha256'],
             'expected_additional_assets': additional_assets(manifest),
             'reused_from': {'repository': repository, 'release_id': release['id'],
@@ -228,12 +246,13 @@ def restore_artifact(repository, selected_source, run, artifact, package, identi
             return None
         if fingerprint(source, manifest['release_tag'], package, entry['architecture']) != identity:
             raise ValueError('Recorded inputs differ from the actual source tree')
+        original_build = build_source(entry, source, manifest['release_tag'], package, entry['architecture'], identity)
         staging = Path(work) / 'payloads'
         staging.mkdir()
         restore_extra_zip_assets(archive, manifest, staging)
         (staging / entry['asset']).write_bytes(payload)
         install_assets(staging, destination)
-    return {'build_source_commit': entry.get('build_source_commit', source),
+    return {'build_source_commit': original_build,
             'expected_payload_sha256': entry['sha256'],
             'expected_additional_assets': additional_assets(manifest),
             'reused_from': {'repository': repository, 'run_id': run['id'],
@@ -241,12 +260,15 @@ def restore_artifact(repository, selected_source, run, artifact, package, identi
                             'source_commit': source}}
 
 
-def finalize(destination, repository, source, version, package, architecture, identity, provenance, changed=True):
+def finalize(destination, repository, source, version, package, architecture, identity, provenance, changed=True, normalize=False):
+    if normalize:
+        normalize_payloads(destination)
     assets = [p for p in destination.iterdir() if p.is_file() and p.name.endswith('.tar.gz')]
     if len(assets) != 1:
         raise ValueError('Expected exactly one component payload tar.gz')
     asset = assets[0]
     provenance = dict(provenance)
+    provenance.pop('rebuilt', None)
     expected = provenance.pop('expected_payload_sha256', None)
     expected_extra = provenance.pop('expected_additional_assets', None)
     extra = {p.name: digest(p) for p in destination.glob('*.zip')}
@@ -284,6 +306,7 @@ def restore_selected(repository, source, version, package, architecture, identit
         if len(assets) != 1:
             raise ValueError('Expected one reusable payload before forced rebuild')
         provenance['expected_payload_sha256'] = digest(assets[0])
+        provenance['rebuilt'] = True
         provenance['expected_additional_assets'] = {p.name: digest(p) for p in destination.glob('*.zip')}
         for path in [assets[0], *destination.glob('*.zip')]:
             path.unlink()
@@ -315,8 +338,10 @@ def main():
             reused = provenance is not None and os.environ['CANDIDATE_FORCE'] != 'true'
             output.write(f'reused={str(reused).lower()}\ninput-sha256={identity}\n')
     elif os.environ['CANDIDATE_MODE'] == 'finalize':
+        provenance = json.loads(state.read_text())
+        rebuilt = provenance.pop('rebuilt', not provenance)
         finalize(destination, repository, source, version, package, architecture, identity,
-                 json.loads(state.read_text()), changed)
+                 provenance, changed, normalize=rebuilt)
     else:
         raise ValueError('Expected restore or finalize mode')
 
