@@ -613,11 +613,17 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
         def compare(left, right):
             return docker(work, image, "apk", "version", "--test", left, right)
 
+        candidate_ancestry = None
+        if candidate:
+            from candidate_sources import release_source_contains
+            candidate_ancestry = release_source_contains
+
         def provider_versions(provider, commit):
             repo = services[provider]["repository"]
             candidates = {
                 apk_version(item[provider]["version"]) + "-r0"
-                for item in history[repo] if provider in item and contains(repo, commit, item[provider]["source_commit"])
+                for item in history[repo] if provider in item
+                and (candidate_ancestry or contains)(repo, commit, item[provider]["source_commit"])
             }
             if not candidates:
                 raise ValueError(f"No published provider version for {provider}")
@@ -661,10 +667,6 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
             })
         compatible = {} if test_only else compatible_platforms(
             releases(platform_repo), platform_version, platform, prior_compatible)
-        candidate_ancestry = None
-        if candidate:
-            from candidate_sources import release_source_contains
-            candidate_ancestry = release_source_contains
         for version, release in compatible.items():
             if version == platform_version:
                 continue

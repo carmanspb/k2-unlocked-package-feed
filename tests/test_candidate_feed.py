@@ -125,7 +125,7 @@ class CandidateFeedTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'rootfs checksum'):
                     FEED.candidate_platform(selection, root / 'tampered')
 
-    def run_candidate(self, root, *, tamper=False, reuse=False):
+    def run_candidate(self, root, *, tamper=False, reuse=False, compatible=False):
         project = {FEED.SERVICES: {'repository': 'owner/services', 'services': ['k2-system']}}
         layout = {'k2-system': {'files': {'payload': '/usr/bin/k2-system'}}}
         payload = root / 'payload'
@@ -187,16 +187,26 @@ class CandidateFeedTests(unittest.TestCase):
             self.assertEqual((tree / 'usr/bin/k2-system').read_bytes(), b'service payload')
             destination.write_bytes(b'APK bytes')
 
+        older_platform = root / 'older-rootfs.tar'
+        older_platform.write_bytes(b'older base')
+        available = [{'tag_name': 'v1.0.0', 'draft': False, 'prerelease': False,
+                      'assets': [{'name': 'rootfs.tar'}]}] if compatible else []
+        def resolve(*args, **kwargs):
+            self.assertEqual(args[4]('k2-system', 'c' * 40), '1.0.0_alpha1-r0')
+            return {}
         configs = [{'projects': project}, {'requires': {}}, {'packages': layout}]
         with patch.object(sys, 'path', [str(SCRIPT.parent), *sys.path]), \
                 patch.object(FEED.tomllib, 'loads', side_effect=configs), \
                 patch.object(FEED, 'prepare_candidate_inputs', side_effect=prepare), \
                 patch.object(FEED, 'platform_database', return_value='3.24.4'), \
                 patch.object(FEED, 'run', return_value='alpine@sha256:' + 'c' * 64), \
-                patch.object(FEED, 'releases', return_value=[]), \
+                patch.object(FEED, 'releases', return_value=available), \
+                patch.object(FEED, 'release_commit', return_value='d' * 40), \
+                patch.object(FEED, 'contains', return_value=False), \
+                patch('candidate_sources.release_source_contains', return_value=True), \
                 patch.object(FEED, 'published') as published, \
-                patch.object(FEED, 'download', return_value=previous) as download, \
-                patch.object(FEED, 'resolve_dependencies') as resolver, \
+                patch.object(FEED, 'download', return_value=older_platform if compatible else previous) as download, \
+                patch.object(FEED, 'resolve_dependencies', side_effect=resolve if compatible else None) as resolver, \
                 patch.object(FEED, 'index_and_validate', side_effect=index), \
                 patch.object(FEED, 'build_package', side_effect=build) as builder:
             request = {'schema_version': 1, 'channel': 'alpha',
@@ -221,8 +231,14 @@ class CandidateFeedTests(unittest.TestCase):
                 self.assertEqual(download.call_args.args[-1], sources['previous_feed']['sha256'])
             else:
                 published.assert_not_called()
-                download.assert_not_called()
-            resolver.assert_not_called()
+                if compatible:
+                    download.assert_called_once()
+                else:
+                    download.assert_not_called()
+            if compatible:
+                resolver.assert_called_once()
+            else:
+                resolver.assert_not_called()
         return approved
 
     def test_feed_uses_approved_unpublished_payloads_and_records_provenance(self):
@@ -234,6 +250,10 @@ class CandidateFeedTests(unittest.TestCase):
             self.assertEqual(manifest['candidate_channel'], 'alpha')
             self.assertEqual(manifest['approved_dependencies_sha256'], approved)
             self.assertEqual(manifest['packages']['k2-system']['version'], '1.0.0_alpha1-r0')
+
+    def test_other_supported_platforms_use_verified_provider_promotion_ancestry(self):
+        with tempfile.TemporaryDirectory() as temp:
+            self.run_candidate(Path(temp), compatible=True)
 
     def test_unchanged_candidate_apk_is_reused_with_its_original_signature(self):
         with tempfile.TemporaryDirectory() as temp:
