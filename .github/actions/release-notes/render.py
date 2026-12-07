@@ -21,6 +21,7 @@ CATEGORIES = {
 EXCLUDED = {"documentation", "repository", "ci", "testing", "refactoring",
             "dependencies", "maintenance", "skip-changelog"}
 HEADING = re.compile(r"^## (.+?)\s*$")
+COMMIT_PREFIX = re.compile(r"^[a-z]+(?:\([^\r\n]+\))?!?:\s+")
 
 
 def run(*args):
@@ -61,7 +62,8 @@ def render(template, pulls, repository, tag, starting_tag, highlights=""):
             continue
         for category, heading in CATEGORIES.items():
             if category in labels:
-                sections[heading].append("- " + " ".join(pr["title"].splitlines()))
+                title = " ".join(pr["title"].splitlines())
+                sections[heading].append("- " + COMMIT_PREFIX.sub("", title, count=1))
                 break
     parts = [f"## {heading}\n\n" + "\n".join(lines)
              for heading, lines in sections.items() if lines]
