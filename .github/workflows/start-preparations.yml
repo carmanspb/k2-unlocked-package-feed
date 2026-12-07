@@ -1,0 +1,100 @@
+name: Start selected component preparations
+on:
+  workflow_call:
+    inputs:
+      request-json:
+        description: Versioned release request containing exact selected project names
+        type: string
+        required: true
+      tooling-ref:
+        description: Immutable shared preparation implementation
+        type: string
+        default: b0098b5fb5a46f18590cd8ac61602fbd337dd795
+    secrets:
+      K2_RELEASE_APP_PRIVATE_KEY:
+        required: true
+    outputs:
+      artifact-id:
+        description: Checkpoint artifact containing exact preparation workflow run IDs
+        value: ${{ jobs.start.outputs.artifact-id }}
+      repositories:
+        description: Selected repository names for scoped status reads
+        value: ${{ jobs.start.outputs.repositories }}
+permissions:
+  contents: read
+  actions: read
+jobs:
+  start:
+    name: Start or resume selected preparation runs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      artifact-id: ${{ steps.checkpoint.outputs.artifact-id }}
+      repositories: ${{ steps.selection.outputs.repositories }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: carmanspb/k2-unlocked-package-feed
+          ref: ${{ inputs.tooling-ref }}
+          persist-credentials: false
+      - name: Validate the selected preparations and find previous checkpoints
+        id: selection
+        env:
+          REQUEST_JSON: ${{ inputs.request-json }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, sys, tomllib
+          from pathlib import Path
+          sys.path.insert(0, 'scripts')
+          from preparation_batch import requests
+          plan = json.loads(os.environ['REQUEST_JSON'])
+          if plan['request_id'] != int(os.environ['GITHUB_RUN_ID']):
+              raise ValueError('The request must identify this coordinator run')
+          projects = tomllib.loads(Path('config/projects.toml').read_text())['projects']
+          selected = requests(plan, projects)
+          names = []
+          for request in selected:
+              owner, name = request['repository'].split('/')
+              if owner != os.environ['GITHUB_REPOSITORY_OWNER']:
+                  raise ValueError('Use repositories owned by the release organization')
+              names.append(name)
+          Path('release-request.json').write_text(json.dumps(plan))
+          artifacts = subprocess.check_output(['gh', 'api', '--paginate',
+              f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}/artifacts",
+              '--jq', '.artifacts[].name'], text=True).splitlines()
+          previous = any(name.startswith('component-preparation-checkpoint-') for name in artifacts)
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write('repositories=' + ','.join(names) + '\n')
+              output.write('resume=' + str(previous).lower() + '\n')
+          PY
+      - name: Restore checkpoints from earlier attempts of this request
+        if: steps.selection.outputs.resume == 'true'
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: component-preparation-checkpoint-*
+          path: previous-checkpoints
+      - name: Authorize dispatches only in selected source repositories
+        id: access
+        if: steps.selection.outputs.repositories != ''
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ vars.K2_RELEASE_APP_ID }}
+          private-key: ${{ secrets.K2_RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ steps.selection.outputs.repositories }}
+          permission-actions: write
+      - name: Preserve dispatch intent and each accepted native run ID
+        env:
+          GH_TOKEN: ${{ steps.access.outputs.token || github.token }}
+        run: |
+          python3 -B scripts/preparation_batch.py start --plan release-request.json \
+            --previous previous-checkpoints --output current-checkpoint
+      - name: Retain accepted handles even when observation fails
+        if: always()
+        id: checkpoint
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: component-preparation-checkpoint-${{ github.run_attempt }}
+          path: current-checkpoint
+          if-no-files-found: ignore

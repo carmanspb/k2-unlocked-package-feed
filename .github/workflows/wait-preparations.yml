@@ -1,0 +1,61 @@
+name: Wait for selected component preparations
+on:
+  workflow_call:
+    inputs:
+      artifact-id:
+        description: Exact preparation checkpoint artifact ID from this coordinator run
+        type: string
+        required: true
+      repositories:
+        description: Selected repository names for Actions read access
+        type: string
+        required: true
+      tooling-ref:
+        description: Immutable shared preparation implementation
+        type: string
+        default: b0098b5fb5a46f18590cd8ac61602fbd337dd795
+    secrets:
+      K2_RELEASE_APP_PRIVATE_KEY:
+        required: true
+    outputs:
+      ready:
+        description: Whether every exact preparation run completed successfully
+        value: ${{ jobs.wait.outputs.ready }}
+permissions:
+  contents: read
+  actions: read
+jobs:
+  wait:
+    name: Wait for the same preparation runs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      ready: ${{ steps.status.outputs.ready }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: carmanspb/k2-unlocked-package-feed
+          ref: ${{ inputs.tooling-ref }}
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          artifact-ids: ${{ inputs.artifact-id }}
+          path: preparation
+          merge-multiple: true
+      - name: Authorize status reads for this bounded wait
+        id: access
+        if: inputs.repositories != ''
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ vars.K2_RELEASE_APP_ID }}
+          private-key: ${{ secrets.K2_RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ inputs.repositories }}
+          permission-actions: read
+      - name: Observe exact run IDs without starting another build
+        id: status
+        env:
+          GH_TOKEN: ${{ steps.access.outputs.token || github.token }}
+        run: |
+          python3 -B scripts/preparation_batch.py wait \
+            --receipts preparation/preparation-receipts.json --seconds 2400
