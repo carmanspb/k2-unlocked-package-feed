@@ -80,7 +80,7 @@ jobs:
   review:
     name: Resolve and approve complete dependencies
     needs: sources
-    uses: carmanspb/k2-unlocked-package-feed/.github/workflows/review-dependencies.yml@6d991521b872be9f1ec31371c1705915666212c9
+    uses: carmanspb/k2-unlocked-package-feed/.github/workflows/review-dependencies.yml@7f86e0ee731c9e4facbfdb6cba40c7f56123524a
     with:
       sources-artifact: candidate-package-sources
       builder-image: ${{ needs.sources.outputs.builder-image }}

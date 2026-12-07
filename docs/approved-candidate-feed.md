@@ -31,7 +31,7 @@ The selection JSON uses these fields:
 | `channel` | `alpha`, `beta`, or `stable` |
 | `platform.version` | Exact Platform version without `v` |
 | `platform.source` | Verified Platform candidate descriptor |
-| `platform.release_tag` | Exact published stable tag, instead of `platform.source` |
+| `platform.release_tag` | Exact published tag, instead of `platform.source`; prerelease baselines are accepted for alpha/beta feeds |
 | `components` | Every project from `config/projects.toml` |
 | `components.PROJECT` | Candidate descriptor, or an object containing `release_tag` for an unchanged published stable component |
 | `previous_feed` | Optional object with `release_tag` and the signed bundle's `sha256` |

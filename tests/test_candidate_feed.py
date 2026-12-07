@@ -56,6 +56,27 @@ class CandidateFeedTests(unittest.TestCase):
                         FEED.candidate_components(selection, project, Path('unused'))
                     loader.assert_not_called()
 
+    def test_explicit_published_prerelease_platform_can_remain_unchanged(self):
+        for channel in ('alpha', 'beta'):
+            selection = {'channel': channel, 'platform': {'version': '1.0.0-alpha.1', 'release_tag': 'v1.0.0-alpha.1'}}
+            release = {'prerelease': True, 'tag_name': 'v1.0.0-alpha.1'}
+            with self.subTest(channel=channel), tempfile.TemporaryDirectory() as temp, \
+                    patch.object(sys, 'path', [str(SCRIPT.parent), *sys.path]), \
+                    patch.object(FEED, 'published', return_value=release) as published, \
+                    patch.object(FEED, 'download', return_value=Path(temp) / 'rootfs.tar'), \
+                    patch.object(FEED, 'release_commit', return_value='a' * 40):
+                result, commit, _ = FEED.candidate_platform(selection, Path(temp))
+                self.assertIs(result, release)
+                self.assertEqual(commit, 'a' * 40)
+                published.assert_called_once_with('carmanspb/k2-unlocked-platform', 'v1.0.0-alpha.1')
+        selection['channel'] = 'stable'
+        with tempfile.TemporaryDirectory() as temp, \
+                patch.object(FEED, 'published', return_value=release), \
+                patch.object(FEED, 'download') as download:
+            with self.assertRaisesRegex(ValueError, 'baseline must be stable'):
+                FEED.candidate_platform(selection, Path(temp))
+            download.assert_not_called()
+
     def test_platform_candidate_verifies_distribution_rootfs_before_use(self):
         with tempfile.TemporaryDirectory() as temp, \
                 patch.object(sys, 'path', [str(SCRIPT.parent), *sys.path]):
@@ -146,7 +167,8 @@ class CandidateFeedTests(unittest.TestCase):
             destination.write_bytes(b'APK bytes')
 
         configs = [{'projects': project}, {'requires': {}}, {'packages': layout}]
-        with patch.object(FEED.tomllib, 'loads', side_effect=configs), \
+        with patch.object(sys, 'path', [str(SCRIPT.parent), *sys.path]), \
+                patch.object(FEED.tomllib, 'loads', side_effect=configs), \
                 patch.object(FEED, 'prepare_candidate_inputs', side_effect=prepare), \
                 patch.object(FEED, 'platform_database', return_value='3.24.4'), \
                 patch.object(FEED, 'run', return_value='alpine@sha256:' + 'c' * 64), \

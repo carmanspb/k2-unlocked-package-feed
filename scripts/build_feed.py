@@ -400,8 +400,8 @@ def candidate_platform(selection, work):
         if platform.get('release_tag') != f'v{version}':
             raise ValueError('Select the exact published Platform tag')
         release = published(repo, platform['release_tag'])
-        if release['prerelease']:
-            raise ValueError('Baseline Platform must be stable')
+        if release['prerelease'] and selection['channel'] == 'stable':
+            raise ValueError('Stable feed Platform baseline must be stable')
         archive = download(repo, release, 'rootfs.tar', folder)
         return release, release_commit(repo, release['tag_name']), archive
     source = platform['source']
@@ -661,13 +661,18 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
             })
         compatible = {} if test_only else compatible_platforms(
             releases(platform_repo), platform_version, platform, prior_compatible)
+        candidate_ancestry = None
+        if candidate:
+            from candidate_sources import release_source_contains
+            candidate_ancestry = release_source_contains
         for version, release in compatible.items():
             if version == platform_version:
                 continue
             # A major-channel update is installable on every supported published base.
             resolve_dependencies(defaults, services, requirements,
                                  release_commit(platform_repo, release["tag_name"]),
-                                 provider_versions, compare)
+                                 provider_versions, compare,
+                                 contains_source=candidate_ancestry)
             other = download(platform_repo, release, "rootfs.tar", work / "platforms" / version)
             database = work / "platform-dbs" / version
             database.parent.mkdir(exist_ok=True)
