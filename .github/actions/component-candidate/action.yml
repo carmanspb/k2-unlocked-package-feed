@@ -16,6 +16,9 @@ inputs:
   architecture:
     description: Package target architecture
     required: true
+  changed:
+    description: Whether this candidate requires a new release
+    default: 'true'
   force-rebuild:
     description: Ignore previous successful candidate payloads
     default: 'false'
@@ -41,6 +44,7 @@ runs:
         CANDIDATE_VERSION: ${{ inputs.version }}
         CANDIDATE_PACKAGE: ${{ inputs.package }}
         CANDIDATE_ARCHITECTURE: ${{ inputs.architecture }}
+        CANDIDATE_CHANGED: ${{ inputs.changed }}
         CANDIDATE_FORCE: ${{ inputs.force-rebuild }}
         CANDIDATE_DIRECTORY: ${{ inputs.directory }}
         CANDIDATE_REPOSITORY: ${{ github.repository }}

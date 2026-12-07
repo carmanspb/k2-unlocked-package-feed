@@ -62,6 +62,55 @@ def read_payload(archive, package, expected):
         return manifest, entry, payload
 
 
+def release_asset(repository, assets, name, destination):
+    selected = [asset for asset in assets if asset['name'] == name]
+    if len(selected) != 1:
+        raise ValueError(f'Missing unique published asset: {name}')
+    asset = selected[0]
+    with destination.open('xb') as stream:
+        subprocess.run(['gh', 'api', '-H', 'Accept: application/octet-stream',
+                        f"repos/{repository}/releases/assets/{asset['id']}"], stdout=stream, check=True)
+    checksum = asset.get('digest')
+    if checksum and checksum != 'sha256:' + digest(destination):
+        raise ValueError('Published asset transport checksum mismatch')
+    return asset
+
+
+def restore_release(repository, source, version, package, architecture, identity, destination, request=api):
+    release = request(repository, f'releases/tags/{version}')
+    if release['draft'] or release['tag_name'] != version:
+        raise ValueError('Expected an already published exact-version release')
+    with tempfile.TemporaryDirectory() as work:
+        manifest_path = Path(work) / 'component-manifest.json'
+        release_asset(repository, release['assets'], manifest_path.name, manifest_path)
+        manifest = json.loads(manifest_path.read_text())
+        entry = manifest['packages'][package]
+        original = manifest['source_commit']
+        if (manifest['release_tag'] != version or not SHA.fullmatch(original)
+                or entry['source_commit'] != original or entry['release_tag'] != version
+                or entry['architecture'] != architecture or not DIGEST.fullmatch(entry['sha256'])):
+            raise ValueError('Published payload identity differs')
+        tagged = subprocess.check_output(['git', 'rev-parse', f'{version}^{{commit}}'], text=True).strip()
+        if tagged != original or subprocess.run(['git', 'merge-base', '--is-ancestor', original, source],
+                                               capture_output=True).returncode:
+            raise ValueError('Published source does not match its canonical tag history')
+        if fingerprint(original, version, package, architecture) != identity:
+            raise ValueError('Published payload inputs differ')
+        name = entry['asset']
+        if not isinstance(name, str) or PurePosixPath(name).name != name or not name.endswith('.tar.gz'):
+            raise ValueError('Invalid published payload asset')
+        payload = Path(work) / name
+        asset = release_asset(repository, release['assets'], name, payload)
+        if digest(payload) != entry['sha256']:
+            raise ValueError('Published payload checksum mismatch')
+        destination.mkdir(parents=True, exist_ok=True)
+        (destination / name).write_bytes(payload.read_bytes())
+    return {'build_source_commit': entry.get('build_source_commit', original),
+            'expected_payload_sha256': entry['sha256'],
+            'reused_from': {'repository': repository, 'release_id': release['id'],
+                            'artifact_id': asset['id'], 'sha256': entry['sha256'], 'source_commit': original}}
+
+
 def restore(repository, source, package, identity, destination, request=api):
     runs = request(repository, 'actions/workflows/prepare-release.yml/runs?status=success&per_page=100')
     for run in runs['workflow_runs']:
@@ -117,17 +166,46 @@ def restore_artifact(repository, selected_source, run, artifact, package, identi
                             'source_commit': source}}
 
 
-def finalize(destination, repository, source, version, package, architecture, identity, provenance):
+def finalize(destination, repository, source, version, package, architecture, identity, provenance, changed=True):
     assets = [p for p in destination.iterdir() if p.is_file() and p.name.endswith('.tar.gz')]
     if len(assets) != 1:
         raise ValueError('Expected exactly one component payload tar.gz')
     asset = assets[0]
+    provenance = dict(provenance)
+    expected = provenance.pop('expected_payload_sha256', None)
+    if expected and digest(asset) != expected:
+        raise ValueError('Rebuilt bytes differ from the previously verified payload')
     entry = {'asset': asset.name, 'sha256': digest(asset), 'version': version.removeprefix('v'),
              'release_tag': version, 'source_commit': source, 'architecture': architecture,
              'build_source_commit': source, **provenance}
     manifest = {'schema_version': 1, 'repository': repository, 'source_commit': source,
-                'release_tag': version, 'input_sha256': identity, 'packages': {package: entry}}
+                'release_tag': version, 'input_sha256': identity, 'release_required': changed,
+                'packages': {package: entry}}
     (destination / 'component-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+
+
+def restore_selected(repository, source, version, package, architecture, identity, destination, changed, force):
+    if force and changed:
+        return None
+    provenance = None
+    try:
+        provenance = restore_release(repository, source, version, package, architecture, identity, destination)
+    except (subprocess.CalledProcessError, ValueError, KeyError) as error:
+        print(f'Published payload unavailable: {error}')
+    if provenance is None:
+        try:
+            provenance = restore(repository, source, package, identity, destination)
+        except (subprocess.CalledProcessError, ValueError, KeyError, zipfile.BadZipFile) as error:
+            print(f'Candidate reuse unavailable: {error}')
+    if provenance is None and not changed:
+        raise ValueError('Unchanged version needs a prior verified payload; no compatible artifact remains')
+    if force and provenance is not None:
+        assets = list(destination.glob('*.tar.gz'))
+        if len(assets) != 1:
+            raise ValueError('Expected one reusable payload before forced rebuild')
+        provenance['expected_payload_sha256'] = digest(assets[0])
+        assets[0].unlink()
+    return provenance
 
 
 def main():
@@ -138,20 +216,18 @@ def main():
     destination = Path(os.environ['CANDIDATE_DIRECTORY'])
     identity = fingerprint(source, version, package, architecture)
     state = Path(os.environ['RUNNER_TEMP']) / 'component-candidate-provenance.json'
+    changed = os.environ.get('CANDIDATE_CHANGED', 'true') == 'true'
     if os.environ['CANDIDATE_MODE'] == 'restore':
-        provenance = None
-        if os.environ['CANDIDATE_FORCE'] != 'true':
-            try:
-                provenance = restore(repository, source, package, identity, destination)
-            except (subprocess.CalledProcessError, ValueError, KeyError, zipfile.BadZipFile) as error:
-                print(f'::warning::Candidate reuse unavailable; building from source: {error}')
+        provenance = restore_selected(repository, source, version, package, architecture, identity,
+                                      destination, changed, os.environ['CANDIDATE_FORCE'] == 'true')
         destination.mkdir(parents=True, exist_ok=True)
         state.write_text(json.dumps(provenance or {}))
         with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-            output.write(f'reused={str(provenance is not None).lower()}\ninput-sha256={identity}\n')
+            reused = provenance is not None and os.environ['CANDIDATE_FORCE'] != 'true'
+            output.write(f'reused={str(reused).lower()}\ninput-sha256={identity}\n')
     elif os.environ['CANDIDATE_MODE'] == 'finalize':
         finalize(destination, repository, source, version, package, architecture, identity,
-                 json.loads(state.read_text()))
+                 json.loads(state.read_text()), changed)
     else:
         raise ValueError('Expected restore or finalize mode')
 

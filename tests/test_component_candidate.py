@@ -51,7 +51,8 @@ class CandidateTests(unittest.TestCase):
 
     def artifact(self, identity=None, payload=b'original payload', recorded_digest=None):
         entry = {'asset': 'component.tar.gz', 'sha256': recorded_digest or hashlib.sha256(payload).hexdigest(),
-                 'architecture': 'noarch', 'build_source_commit': self.source}
+                 'architecture': 'noarch', 'build_source_commit': self.source,
+                 'source_commit': self.source, 'release_tag': 'v1.0.0', 'version': '1.0.0'}
         manifest = {'schema_version': 1, 'input_sha256': identity or self.identity,
                     'source_commit': self.source, 'release_tag': 'v1.0.0', 'packages': {'example': entry}}
         archive = self.root / 'artifact.zip'
@@ -152,6 +153,51 @@ class CandidateTests(unittest.TestCase):
             bundle.writestr('../escape', 'bad')
         with self.assertRaisesRegex(ValueError, 'Unsafe'):
             candidate.read_payload(archive, 'example', self.identity)
+
+    def test_published_exact_version_is_preferred_for_unchanged_source(self):
+        archive, run, artifact = self.artifact()
+        with zipfile.ZipFile(archive) as bundle:
+            manifest = bundle.read('component-manifest.json')
+            payload = bundle.read('component.tar.gz')
+        self.git('tag', 'v1.0.0', self.source)
+        self.write('README.md', 'updated guide')
+        source = self.commit()
+        release = {'draft': False, 'tag_name': 'v1.0.0', 'id': 77, 'assets': []}
+        def download(repo, assets, name, destination):
+            destination.write_bytes(manifest if name == 'component-manifest.json' else payload)
+            return {'id': 88}
+        with patch.object(candidate, 'release_asset', side_effect=download):
+            result = candidate.restore_release('owner/repo', source, 'v1.0.0', 'example', 'noarch',
+                self.identity, self.root / 'restored', lambda *args: release)
+        self.assertEqual(result['reused_from']['release_id'], 77)
+        self.assertEqual(result['expected_payload_sha256'], hashlib.sha256(payload).hexdigest())
+
+    def test_unchanged_source_fails_if_no_verified_payload_survives(self):
+        with patch.object(candidate, 'restore_release', return_value=None), \
+                patch.object(candidate, 'restore', return_value=None):
+            with self.assertRaisesRegex(ValueError, 'prior verified payload'):
+                candidate.restore_selected('owner/repo', self.source, 'v1.0.0', 'example', 'noarch',
+                    self.identity, self.root / 'restored', False, False)
+            self.assertIsNone(candidate.restore_selected('owner/repo', self.source, 'v1.0.0', 'example',
+                'noarch', self.identity, self.root / 'restored', True, False))
+
+    def test_forced_rebuild_keeps_and_checks_original_payload_checksum(self):
+        destination = self.root / 'restored'
+        destination.mkdir()
+        (destination / 'component.tar.gz').write_bytes(b'original payload')
+        with patch.object(candidate, 'restore_release', return_value={'build_source_commit': self.source}):
+            provenance = candidate.restore_selected('owner/repo', self.source, 'v1.0.0', 'example',
+                'noarch', self.identity, destination, False, True)
+        self.assertFalse((destination / 'component.tar.gz').exists())
+        (destination / 'component.tar.gz').write_bytes(b'different rebuild')
+        with self.assertRaisesRegex(ValueError, 'Rebuilt bytes differ'):
+            candidate.finalize(destination, 'owner/repo', self.source, 'v1.0.0', 'example', 'noarch',
+                               self.identity, provenance, False)
+        (destination / 'component.tar.gz').write_bytes(b'original payload')
+        candidate.finalize(destination, 'owner/repo', self.source, 'v1.0.0', 'example', 'noarch',
+                           self.identity, provenance, False)
+        manifest = json.loads((destination / 'component-manifest.json').read_text())
+        self.assertFalse(manifest['release_required'])
 
     def test_untrusted_runs_are_never_downloaded(self):
         runs = [{'status': 'completed', 'conclusion': 'success', 'event': 'pull_request',
