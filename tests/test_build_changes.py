@@ -1,0 +1,80 @@
+"""Verify that build selection skips only complete documentation diffs."""
+
+import importlib.util
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location(
+    'build_changes', ROOT / '.github/actions/build-changes/detect.py'
+)
+build_changes = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(build_changes)
+
+
+class BuildChangesTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.git('init', '-q')
+        self.git('config', 'user.name', 'CI test')
+        self.git('config', 'user.email', 'ci-test@example.com')
+        self.commit('src/app.c')
+        self.base = self.git('rev-parse', 'HEAD')
+
+    def git(self, *args):
+        return subprocess.check_output(['git', '-C', str(self.root), *args], text=True).strip()
+
+    def commit(self, name):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('changed\n')
+        self.git('add', '.')
+        self.git('commit', '-qm', 'change')
+
+    def test_documentation_only_and_mixed_changes(self):
+        self.commit('docs/guide.txt')
+        self.commit('.agents/ci.md')
+        self.commit('README.md')
+        event = {'before': self.base}
+        self.assertFalse(build_changes.needs_build(self.root, 'push', event))
+        self.commit('CMakeLists.txt')
+        self.assertTrue(build_changes.needs_build(self.root, 'push', event))
+
+    def test_source_rename_into_docs_still_builds(self):
+        (self.root / 'docs').mkdir()
+        self.git('mv', 'src/app.c', 'docs/app.c')
+        self.git('commit', '-qm', 'move')
+        self.assertTrue(build_changes.needs_build(self.root, 'push', {'before': self.base}))
+
+    def test_pr_uses_complete_range(self):
+        self.commit('src/new.c')
+        self.commit('README.md')
+        self.assertTrue(build_changes.needs_build(
+            self.root, 'pull_request', {'pull_request': {'base': {'sha': self.base}}}
+        ))
+
+    def test_missing_history_and_manual_runs_build(self):
+        for event_name, event in [('push', {'before': '0' * 40}),
+                                  ('push', {'before': 'a' * 40}),
+                                  ('push', {}), ('workflow_dispatch', {}), ('unknown', {})]:
+            with self.subTest(event=event_name, payload=event):
+                self.assertTrue(build_changes.needs_build(self.root, event_name, event))
+
+    def test_force_and_merge_group(self):
+        self.commit('README.md')
+        self.assertTrue(build_changes.needs_build(self.root, 'push', {'before': self.base}, True))
+        self.assertFalse(build_changes.needs_build(
+            self.root, 'merge_group', {'merge_group': {'base_sha': self.base}}
+        ))
+
+    def test_newline_in_source_filename(self):
+        self.commit('src/new\nfile.c')
+        self.assertTrue(build_changes.needs_build(self.root, 'push', {'before': self.base}))
+
+
+if __name__ == '__main__':
+    unittest.main()

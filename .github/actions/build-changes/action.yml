@@ -1,0 +1,22 @@
+name: Check build inputs
+description: Skip expensive checks only when the complete change range contains documentation changes
+inputs:
+  repository-path:
+    description: Checkout directory with full history
+    default: '.'
+  force:
+    description: Force a build regardless of changed paths
+    default: 'false'
+outputs:
+  build:
+    description: Whether application checks or builds are needed
+    value: ${{ steps.changes.outputs.build }}
+runs:
+  using: composite
+  steps:
+    - id: changes
+      shell: bash
+      env:
+        CHECKOUT_PATH: ${{ inputs.repository-path }}
+        FORCE_BUILD: ${{ inputs.force }}
+      run: python3 "$GITHUB_ACTION_PATH/detect.py"
