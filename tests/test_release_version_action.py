@@ -119,3 +119,9 @@ class ReleaseVersionActionTests(unittest.TestCase):
 
     def test_current_stable_tag_is_recognized(self):
         self.assertEqual(self.calculate()["is_tagged"], "true")
+
+    def test_shipped_nested_markdown_remains_a_release_input(self):
+        self.commit("fix: correct runtime prompt", "src/prompts/default.md")
+        result = self.calculate()
+        self.assertEqual(result["version_tag"], "v1.2.4")
+        self.assertEqual(result["changed"], "true")
