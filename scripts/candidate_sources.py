@@ -164,6 +164,9 @@ def unpack_component(artifact, source, project, destination):
                 shutil.copyfileobj(incoming, output)
             if digest(target) != entry['sha256']:
                 raise ValueError('Candidate payload checksum mismatch')
+        for name in (manifest_name, 'release-metadata.json'):
+            with (staging / name).open('xb') as output:
+                output.write(archive.read(files[name]))
         staging.rename(destination)
     return packages, requires
 

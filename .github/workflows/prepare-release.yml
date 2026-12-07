@@ -1,0 +1,107 @@
+name: Prepare candidate APK feed
+run-name: Prepare approved candidate APK feed
+on:
+  workflow_dispatch:
+    inputs:
+      selection-json:
+        description: Complete candidate selection JSON, including unchanged components
+        type: string
+        required: true
+      approved-plan-json:
+        description: Reviewed complete dependency plan JSON
+        type: string
+        required: true
+      approved-digest:
+        description: Approved canonical dependency plan SHA-256
+        type: string
+        required: true
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: prepare-candidate-apk-feed
+  cancel-in-progress: false
+jobs:
+  build:
+    name: Verify approved inputs and build affected APKs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Read approved candidate request
+        env:
+          SELECTION_JSON: ${{ inputs.selection-json }}
+          APPROVED_PLAN_JSON: ${{ inputs.approved-plan-json }}
+          APPROVED_DIGEST: ${{ inputs.approved-digest }}
+        run: |
+          [[ "$GITHUB_REF" == refs/heads/main ]]
+          python3 - <<'PYCODE'
+          import json, os, sys
+          from pathlib import Path
+          sys.path.insert(0, 'scripts')
+          from build_feed import approved_candidate_dependencies
+          selection = json.loads(os.environ['SELECTION_JSON'])
+          plan = json.loads(os.environ['APPROVED_PLAN_JSON'])
+          approved_candidate_dependencies(plan, plan['sources'], os.environ['APPROVED_DIGEST'])
+          Path('candidate-selection.json').write_text(json.dumps(selection))
+          Path('approved-plan.json').write_text(json.dumps(plan))
+          PYCODE
+      - name: Verify selected payloads and prepare APK repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVED_DIGEST: ${{ inputs.approved-digest }}
+        run: |
+          version=$(python3 -c 'import json; print(json.load(open("candidate-selection.json"))["platform"]["version"])')
+          python3 scripts/build_feed.py --platform-version "$version" \
+            --candidate-selection candidate-selection.json --approved-plan approved-plan.json \
+            --approved-digest "$APPROVED_DIGEST" --output unsigned-apk-feed.tar.gz
+      - uses: actions/upload-artifact@v6
+        with:
+          name: unsigned-candidate-apk-feed
+          path: unsigned-apk-feed.tar.gz
+          if-no-files-found: error
+  sign:
+    name: Sign and verify candidate APK repository
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: package-signing
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: unsigned-candidate-apk-feed
+      - name: Sign candidate repository
+        env:
+          APK_SIGNING_PRIVATE_KEY: ${{ secrets.APK_SIGNING_PRIVATE_KEY }}
+        run: |
+          key="$RUNNER_TEMP/k2-apk-signing.pem"
+          trap 'rm -f "$key"' EXIT
+          umask 077
+          [[ -n "$APK_SIGNING_PRIVATE_KEY" ]]
+          printf '%s\n' "$APK_SIGNING_PRIVATE_KEY" > "$key"
+          unset APK_SIGNING_PRIVATE_KEY
+          umask 022
+          python3 scripts/sign_feed.py --bundle unsigned-apk-feed.tar.gz \
+            --private-key "$key" --output apk-feed.tar.gz
+          sha256sum apk-feed.tar.gz > apk-feed.tar.gz.sha256
+      - uses: actions/upload-artifact@v6
+        id: upload
+        with:
+          name: candidate-apk-feed
+          path: |
+            apk-feed.tar.gz
+            apk-feed.tar.gz.sha256
+          if-no-files-found: error
+      - name: Record immutable signed artifact identity
+        env:
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.upload.outputs.artifact-digest }}
+          APPROVED_DIGEST: ${{ inputs.approved-digest }}
+        run: |
+          printf 'Signed candidate artifact `%s`, SHA-256 `%s`\n' "$ARTIFACT_ID" "$ARTIFACT_DIGEST" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Approved dependency plan SHA-256 `%s`\n' "$APPROVED_DIGEST" >> "$GITHUB_STEP_SUMMARY"

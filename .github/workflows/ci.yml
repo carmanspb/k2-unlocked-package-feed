@@ -39,6 +39,8 @@ jobs:
           persist-credentials: false
       - name: Test service restart on APK upgrade
         run: K2_TEST_APK_TRANSACTION=1 python3 -B -m unittest discover -s tests -p test_build_feed.py
+      - name: Test approved unpublished candidate APKs
+        run: K2_TEST_APK_TRANSACTION=1 python3 -B -m unittest discover -s tests -p test_candidate_feed.py
       - name: Build and install published service test APKs
         env:
           GH_TOKEN: ${{ github.token }}
