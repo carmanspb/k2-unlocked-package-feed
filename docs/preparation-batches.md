@@ -35,7 +35,8 @@ workflow checkout and its own checkpoint artifacts.
 
 ## Resume and wait
 
-The dispatcher saves each intent before its POST and each accepted run ID
+The dispatcher compares the complete saved batch selection before resuming.
+Removing every selected component cannot bypass that check. It saves each intent before its POST and each accepted run ID
 before its first status read. It uploads these files even if observation fails.
 Rerunning the coordinator restores checkpoints from earlier attempts of the
 same run. Matching receipts resume their original runs; conflicting run IDs or

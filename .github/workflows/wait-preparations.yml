@@ -13,7 +13,7 @@ on:
       tooling-ref:
         description: Immutable shared preparation implementation
         type: string
-        default: b0098b5fb5a46f18590cd8ac61602fbd337dd795
+        default: 56ab77280294747da1341def64d5ca66c0c66171
     secrets:
       K2_RELEASE_APP_PRIVATE_KEY:
         required: true
