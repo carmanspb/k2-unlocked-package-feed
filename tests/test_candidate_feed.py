@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import runpy
 import sys
 import zipfile
 from pathlib import Path
@@ -280,11 +281,18 @@ class CandidateFeedDockerTests(unittest.TestCase):
             return artifacts[descriptor['repository'].split('/')[-1]]
         with patch.object(candidate_sources, 'download_candidate', side_effect=download), \
                 patch.object(FEED, 'published') as published, patch.object(FEED, 'releases', return_value=[]):
-            prepared = FEED.prepare_candidate_inputs(selection, projects, root / 'collected')
-            plan, approved = approval(prepared['sources'])
+            selection_file = root / 'candidate-selection.json'
+            selection_file.write_text(json.dumps(selection))
+            sources_file, builder_file = root / 'package-sources.json', root / 'builder-image.txt'
+            argv = [str(SCRIPT.with_name('collect_candidate_sources.py')), '--selection', str(selection_file),
+                    '--output', str(sources_file), '--builder-image-output', str(builder_file)]
+            with patch.object(sys, 'argv', argv), patch.object(FEED.tomllib, 'loads', return_value={'projects': projects}):
+                runpy.run_path(str(SCRIPT.with_name('collect_candidate_sources.py')), run_name='__main__')
+            plan, approved = approval(json.loads(sources_file.read_text()))
             with patch.object(FEED.tomllib, 'loads', side_effect=[{'projects': projects}, {'requires': {}}, {'packages': layout}]):
                 FEED.build_feed(version, None, root / 'feed.tar.gz', candidate_selection=selection,
-                                approved_plan=plan, approved_digest=approved)
+                                approved_plan=plan, approved_digest=approved,
+                                builder_image=builder_file.read_text().strip())
             published.assert_not_called()
         if channel == 'stable':
             key = root / 'temporary-signing.pem'

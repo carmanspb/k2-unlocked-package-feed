@@ -8,9 +8,14 @@ and signs the complete repository for firmware assembly.
 ## Before you begin
 
 Configure `APK_SIGNING_PRIVATE_KEY` in the existing `package-signing` environment.
-The workflow reads source history and Actions artifacts using `github.token`;
-component repositories must be publicly readable or the caller must supply
-appropriate repository access through the release orchestration setup.
+For cross-repository source and artifact access,
+configure `K2_RELEASE_APP_ID` as a repository variable and
+`K2_RELEASE_APP_PRIVATE_KEY` as a repository secret. Install the App on Package
+Feed, Platform, and every configured component repository, with Actions,
+Contents, Pull requests, and Environments read access. The workflow mints
+separate scoped tokens for source verification, dependency planning, and APK
+preparation. GitHub's workflow token alone cannot download other repositories'
+Actions artifacts, including public artifacts.
 
 Obtain a verified candidate descriptor for each changed component and Platform
 from its preparation workflow. See [candidate build inputs](candidate-build-inputs.md)
@@ -52,18 +57,23 @@ and approving the sources.
 
 ## Approve the dependency plan
 
-Pass `candidate-sources.json` to the centralized dependency planner. Review its
-complete plan, including package versions, sources, checksums, and resolved
-runtime dependencies. Record the planner's canonical JSON SHA-256 after review.
-The plan contains `schema_version`, `sources`, `sources_sha256`, and
-`dependencies`.
+Send the complete selection to **Prepare candidate APK feed** on Package
+Feed's `main` branch as `selection-json`. The workflow collects the verified
+sources and pins the Alpine builder, then calls the centralized dependency
+planner. It displays the complete package versions, sources, checksums, and
+resolved runtime dependencies before the `release-dependencies` environment
+approval. Configure that environment with at least one required reviewer;
+preparation fails if the reviewer requirement is absent.
 
-The release coordinator sends the exact selection, reviewed plan, and approved
-digest to **Prepare candidate APK feed** on Package Feed's `main` branch as
-`selection-json`, `approved-plan-json`, and `approved-digest`.
-The workflow verifies the plan digest, fetches and verifies the selected sources
-again, and requires their complete source map to match the approved plan before
-building any APK. Changed inputs require a fresh dependency review.
+Approve the displayed dependency plan in that environment. The protected job
+returns the exact plan artifact ID and its canonical JSON SHA-256 to APK
+preparation. Dispatch callers cannot supply an approval claim or skip the gate.
+There is one dependency review per preparation run.
+
+After approval, the workflow downloads that exact plan artifact, fetches and
+verifies the selected sources again, and requires their complete source map to
+match the approved plan before building any APK. Changed inputs require a
+fresh preparation run and dependency review.
 
 For local verification with an already approved plan, run:
 

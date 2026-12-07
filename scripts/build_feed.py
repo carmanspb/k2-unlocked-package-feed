@@ -496,7 +496,7 @@ def approved_candidate_dependencies(plan_record, sources, approved_digest):
 
 def build_feed(platform_version, service_tag, output, previous_bundle=None, *, test_alpine=None,
                component_tags=None, selected_projects=None, candidate_selection=None,
-               approved_plan=None, approved_digest=None):
+               approved_plan=None, approved_digest=None, builder_image=None):
     candidate = candidate_selection is not None
     if candidate and (test_alpine or service_tag or component_tags or selected_projects or previous_bundle):
         raise ValueError('Candidate mode uses the complete explicit selection and its approved baseline')
@@ -504,6 +504,8 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
         raise ValueError('Dependency approval options require candidate mode')
     if candidate and (approved_plan is None or not approved_digest):
         raise ValueError('Candidate APK preparation requires dependency approval')
+    if builder_image and not re.fullmatch(r'(?:docker.io/library/)?alpine@sha256:[0-9a-f]{64}', builder_image):
+        raise ValueError('Select a pinned Alpine builder image')
     test_only = test_alpine is not None
     if test_only:
         if platform_version or previous_bundle or not re.fullmatch(r"3\.\d+\.\d+", test_alpine):
@@ -555,7 +557,7 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
         platforms = {} if test_only else {
             platform_version: {"database": work / "platform-db", "rootfs_sha256": digest(archive)}
         }
-        image = f"alpine:{alpine}"
+        image = builder_image or f"alpine:{alpine}"
         run("docker", "pull", image)
         image = run("docker", "image", "inspect", "--format", "{{index .RepoDigests 0}}", image)
         if not re.fullmatch(r"(?:docker.io/library/)?alpine@sha256:[0-9a-f]{64}", image):
@@ -791,10 +793,11 @@ if __name__ == "__main__":
     parser.add_argument('--candidate-selection', type=Path)
     parser.add_argument('--approved-plan', type=Path)
     parser.add_argument('--approved-digest')
+    parser.add_argument('--builder-image', help='Pinned Alpine image selected before dependency review')
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     build_feed(args.platform_version, args.service_tag, args.output, args.previous_bundle,
                test_alpine=args.test_alpine, component_tags=args.component_tags, selected_projects=args.projects,
                candidate_selection=json.loads(args.candidate_selection.read_text()) if args.candidate_selection else None,
                approved_plan=json.loads(args.approved_plan.read_text()) if args.approved_plan else None,
-               approved_digest=args.approved_digest)
+               approved_digest=args.approved_digest, builder_image=args.builder_image)
