@@ -92,7 +92,7 @@ def merged_commit(repo, number):
     return pr["merge_commit_sha"]
 
 
-def read_component(repo, release, path, project):
+def read_component(repo, release, path, project, *, historical=False):
     service_bundle = "services" in project
     manifest_name = "services-manifest.json" if service_bundle else "component-manifest.json"
     manifest = json.loads(download(repo, release, manifest_name, path).read_text())
@@ -107,7 +107,8 @@ def read_component(repo, release, path, project):
         raise ValueError(f"Release manifests do not match the published source: {repo}")
     packages = manifest["services" if service_bundle else "packages"]
     expected = set(project["services"] if service_bundle else [project["package"]])
-    if set(packages) != expected:
+    optional = set(project.get("historical_optional_services", [])) if historical and service_bundle else set()
+    if set(packages) - expected or expected - set(packages) - optional:
         raise ValueError(f"Release package inventory differs from configuration: {repo}")
     for name, entry in packages.items():
         if not service_bundle and (entry["architecture"] != project["architecture"]
@@ -116,7 +117,7 @@ def read_component(repo, release, path, project):
                                    or apk_version(entry["version"]) != apk_version(release["tag_name"])):
             raise ValueError(f"Component release details differ for {name}")
         entry["repository"] = repo
-        entry["architecture"] = project.get("architecture", ARCH)
+        entry["architecture"] = project.get("service_architectures", {}).get(name, project.get("architecture", ARCH))
         entry["license"] = project.get("license", "GPL-3.0-only")
     return packages, metadata["requires"]
 
@@ -125,7 +126,7 @@ def read_services(repo, release, path):
     # Compatibility with the original Platform Services release format.
     project = tomllib.loads((Path(__file__).resolve().parents[1] /
                              "config/projects.toml").read_text())["projects"][SERVICES]
-    return read_component(repo, release, path, project)
+    return read_component(repo, release, path, project, historical=True)
 
 
 def install_payload(archive, destination, layout):
@@ -432,7 +433,8 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
             manifest_name = "services-manifest.json" if "services" in project else "component-manifest.json"
             component = published(repo, component_tags.get(project_name))
             component_releases[project_name] = component["tag_name"]
-            entries, current_requirements = read_component(repo, component, work / "component" / project_name, project)
+            entries, current_requirements = read_component(repo, component, work / "component" / project_name, project,
+                                                           historical=test_only)
             if entries.keys() & services.keys():
                 raise ValueError(f"Duplicate package name in {project_name}")
             services.update(entries)
@@ -450,7 +452,7 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
                 if not contains(repo, release_commit(repo, tag), selected_source):
                     continue
                 prior_entries, _ = read_component(
-                    repo, prior, work / "history" / project_name / tag, project)
+                    repo, prior, work / "history" / project_name / tag, project, historical=True)
                 history[repo].append(prior_entries)
         if not set(services) <= layouts.keys():
             raise ValueError("Missing package installation layout")

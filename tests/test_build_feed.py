@@ -196,6 +196,39 @@ EOF
             with self.assertRaises(ValueError):
                 FEED.restart_hook(Path(temp), "k2-system", "1.0.0-r0", Path(temp), ["bad;command"])
 
+    def test_nginx_inventory_is_required_for_production_but_legacy_history_is_valid(self):
+        import json
+        import tomllib
+
+        projects = tomllib.loads((SCRIPT.parents[1] / "config/projects.toml").read_text())
+        project = projects["projects"][FEED.SERVICES]
+        name = "k2-unlocked-ngnix-config"
+        repo = project["repository"]
+        commit = "a" * 40
+        release = {"tag_name": "v1.0.0"}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            metadata = root / "release-metadata.json"
+            metadata.write_text(json.dumps({"schema_version": 1, "repository": repo,
+                                            "release_tag": "v1.0.0", "commit": commit, "requires": []}))
+            manifest = root / "services-manifest.json"
+
+            def write_manifest(names):
+                manifest.write_text(json.dumps({"schema_version": 1, "release_tag": "v1.0.0",
+                                                "source_commit": commit,
+                                                "services": {n: {} for n in names}}))
+            with (patch.object(FEED, "download", side_effect=lambda *args: root / args[2]),
+                  patch.object(FEED, "release_commit", return_value=commit),
+                  patch.object(FEED, "contains", return_value=True)):
+                old = set(project["services"]) - {name}
+                write_manifest(old)
+                with self.assertRaisesRegex(ValueError, "inventory differs"):
+                    FEED.read_component(repo, release, root, project)
+                self.assertEqual(set(FEED.read_component(repo, release, root, project, historical=True)[0]), old)
+                write_manifest(project["services"])
+                entries, _ = FEED.read_component(repo, release, root, project)
+                self.assertEqual(entries[name]["architecture"], "noarch")
+
     def test_apk_versions(self):
         self.assertEqual(FEED.apk_version("0.1.0-alpha.1"), "0.1.0_alpha1")
         self.assertEqual(FEED.apk_version("v1.2.3"), "1.2.3")
