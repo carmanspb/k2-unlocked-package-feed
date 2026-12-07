@@ -16,6 +16,17 @@ SPEC.loader.exec_module(FEED)
 
 
 class FeedTests(unittest.TestCase):
+    def test_published_alpha_platform_can_start_production_build(self):
+        alpha = {"tag_name": "v0.1.0-alpha.1", "draft": False, "prerelease": True,
+                 "published_at": "2026-12-07", "assets": [{"name": "rootfs.tar"}]}
+        with tempfile.TemporaryDirectory() as temp:
+            with (patch.object(FEED, "releases", return_value=[alpha]),
+                  patch.object(FEED, "download", side_effect=RuntimeError("rootfs requested")) as download):
+                with self.assertRaisesRegex(RuntimeError, "rootfs requested"):
+                    FEED.build_feed("0.1.0-alpha.1", None, Path(temp) / "feed.tar.gz")
+            self.assertEqual(download.call_args.args[1], alpha)
+            self.assertEqual(download.call_args.args[2], "rootfs.tar")
+
     def test_restart_hook_is_private_and_ignores_stopped_services(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
