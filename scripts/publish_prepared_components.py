@@ -1,0 +1,272 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
+# Source: https://github.com/carmanspb/k2-unlocked-platform
+# Adapted for shared prepared release publication, 2026-12-07.
+"""Publish exact prepared component and Services assets after firmware validation."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tomllib
+import zipfile
+
+import assembly_gate as gate
+import candidate_sources as candidates
+
+ROOT = Path(__file__).resolve().parents[1]
+VERSION = r'(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)'
+
+
+def projects(selected):
+    configured = tomllib.loads((ROOT / 'config/projects.toml').read_text())['projects']
+    if (not isinstance(selected, list) or not selected or any(not isinstance(name, str) for name in selected)
+            or len(selected) != len(set(selected)) or set(selected) - configured.keys()):
+        raise ValueError('Select a nonempty unique list of configured component project names')
+    return {name: configured[name] for name in selected}
+
+
+def channel_tag(tag, channel, namespace=''):
+    suffix = '' if channel == 'stable' else rf'-{channel}\.[1-9][0-9]*'
+    if not re.fullmatch(rf'v{VERSION}{suffix}{re.escape(namespace)}', tag):
+        raise ValueError('Prepared version differs from the assembled release channel')
+
+
+def service_tags(source, manifest, build, plan, metadata):
+    if type(build.get('release_required')) is not bool:
+        raise ValueError('Services preparation must record release_required explicitly')
+    fields = ('repository', 'source_commit', 'workflow_commit', 'run_id', 'branch', 'workflow')
+    expected = dict(source, workflow_commit=source.get('workflow_commit', source['source_commit']))
+    if any(build.get(key) != expected[key] for key in fields):
+        raise ValueError('Services build identity differs from the selected workflow')
+    services = manifest['services']
+    if (not isinstance(plan, list) or len(plan) != len(services)
+            or {row['service'] for row in plan} != set(services)):
+        raise ValueError('Services version plan differs from the complete payload inventory')
+    if metadata['service_versions'] != {name: entry['version'] for name, entry in services.items()}:
+        raise ValueError('Services dependency metadata differs from the payload versions')
+    tags = {}
+    for row in plan:
+        entry = services[row['service']]
+        if type(row['changed']) is not bool or row['version'] != entry['version']:
+            raise ValueError('Services version plan differs from the prepared payload')
+        if row['changed'] and build['release_required']:
+            if row['source_commit'] != source['source_commit'] or entry['source_commit'] != source['source_commit']:
+                raise ValueError('Changed service tags must identify the canonical payload source')
+            if row['tag'] != f"v{row['version']}-{row['service']}":
+                raise ValueError('Independent service tag differs from the prepared version')
+            tags[row['tag']] = row['source_commit']
+    return build['release_required'], tags
+
+
+def inventory(bundle, files, source, project, manifest, metadata):
+    services = 'services' in project
+    packages = candidates.validate_manifest(source, project, manifest, metadata)
+    checksums = {entry['asset']: entry['sha256'] for entry in packages.values()}
+    required = {'release-metadata.json', 'release-notes.md'}
+    if services:
+        build = candidates.read_json(bundle, files, 'candidate-build.json')
+        plan = candidates.read_json(bundle, files, 'service-version-plan.json')
+        release_required, tags = service_tags(source, manifest, build, plan, metadata)
+        aggregate = 'k2-platform-services-linux-armv7.tar.gz'
+        checksum_file = aggregate + '.sha256'
+        if files[checksum_file].file_size > 1024:
+            raise ValueError('Oversized aggregate Services checksum record')
+        checksum = bundle.read(files[checksum_file]).decode().strip().split()
+        if len(checksum) != 2 or checksum[1] != aggregate or not candidates.DIGEST.fullmatch(checksum[0]):
+            raise ValueError('Invalid aggregate Services checksum record')
+        checksums[aggregate] = checksum[0]
+        required |= {'services-manifest.json', 'candidate-build.json', 'service-version-plan.json', checksum_file}
+    else:
+        if type(manifest.get('release_required')) is not bool:
+            raise ValueError('Component preparation must record release_required explicitly')
+        release_required, tags = manifest['release_required'], {}
+        checksums.update(manifest.get('additional_assets', {}))
+        required.add('component-manifest.json')
+    if required & checksums.keys() or set(files) != required | checksums.keys():
+        raise ValueError('Unexpected or incomplete prepared release asset set')
+    return packages, checksums, release_required, tags
+
+
+def extract_assets(bundle, files, checksums, destination):
+    destination.mkdir()
+    for name, info in files.items():
+        if Path(name).name != name:
+            raise ValueError('Prepared release assets must use flat filenames')
+        with bundle.open(info) as incoming, (destination / name).open('xb') as output:
+            shutil.copyfileobj(incoming, output)
+    actual = {path.name: candidates.digest(path) for path in destination.iterdir()}
+    if any(not isinstance(value, str) or not candidates.DIGEST.fullmatch(value)
+           or actual[name] != value for name, value in checksums.items()):
+        raise ValueError('Prepared release payload checksum mismatch')
+    notes = destination / 'release-notes.md'
+    if notes.stat().st_size > 4 * 1024 * 1024 or not notes.read_text().strip():
+        raise ValueError('Missing or oversized prepared release notes')
+    return actual
+
+
+def prepare_project(name, project, selection, feed, work):
+    source = selection['components'][name]
+    if 'release_tag' in source:
+        return None
+    expected_branch = 'main' if selection['channel'] == 'stable' else 'develop'
+    if source['branch'] != expected_branch or source['workflow'] != gate.PREPARE:
+        raise ValueError('Component source differs from the release channel preparation workflow')
+    folder = work / name
+    folder.mkdir()
+    archive = candidates.download_candidate(source, project, folder / 'candidate.zip')
+    artifact = candidates.github_json(source['repository'], f"actions/artifacts/{source['artifact_id']}")
+    artifact_name = 'service-release-assets' if 'services' in project else 'component-candidate'
+    if artifact['name'] != artifact_name:
+        raise ValueError('Incorrect prepared component artifact name')
+    with zipfile.ZipFile(archive) as bundle:
+        files = candidates.members(bundle)
+        manifest_name = 'services-manifest.json' if 'services' in project else 'component-manifest.json'
+        manifest = candidates.read_json(bundle, files, manifest_name)
+        metadata = candidates.read_json(bundle, files, 'release-metadata.json')
+        packages, checksums, required, tags = inventory(bundle, files, source, project, manifest, metadata)
+        gate.verify_package_sources(selection, feed, name, packages)
+        if required:
+            channel_tag(manifest['release_tag'], selection['channel'])
+            for tag in tags:
+                service = next(row for row in project['services'] if tag.endswith('-' + row))
+                channel_tag(tag, selection['channel'], '-' + service)
+            tags[manifest['release_tag']] = source['source_commit']
+        actual = extract_assets(bundle, files, checksums, folder / 'assets')
+    return {'repository': source['repository'], 'source': source, 'tag': manifest['release_tag'],
+            'release_required': required, 'tags': tags, 'checksums': actual,
+            'assets': str(folder / 'assets'), 'channel': selection['channel']}
+
+
+def verify(run_id, selected, destination):
+    chosen = projects(selected)
+    selection, _, feed = gate.verify_assembly(run_id, destination / 'assembly')
+    releases = [prepare_project(name, project, selection, feed, destination)
+                for name, project in chosen.items()]
+    receipt = {'schema_version': 1, 'assembly_run_id': run_id,
+               'releases': [record for record in releases if record is not None]}
+    (destination / 'verified.json').write_text(json.dumps(receipt, indent=2) + '\n')
+    return receipt
+
+
+def existing_release(repository, tag):
+    pages = json.loads(subprocess.check_output(['gh', 'api', '--paginate', '--slurp',
+                                              f'repos/{repository}/releases?per_page=100']))
+    matches = [release for page in pages for release in page if release['tag_name'] == tag]
+    if len(matches) > 1:
+        raise ValueError('Multiple releases use the selected component version')
+    return matches[0] if matches else None
+
+
+def existing_tag(repository, tag):
+    refs = candidates.github_json(repository, 'git/matching-refs/tags/' + tag)
+    matches = [ref for ref in refs if ref['ref'] == 'refs/tags/' + tag]
+    if not matches:
+        return None
+    if len(matches) != 1:
+        raise ValueError('Multiple refs use the selected tag')
+    obj = matches[0]['object']
+    for _ in range(10):
+        if obj['type'] == 'commit':
+            return obj['sha']
+        if obj['type'] != 'tag':
+            break
+        obj = candidates.github_json(repository, 'git/tags/' + obj['sha'])['object']
+    raise ValueError('Invalid or excessively nested release tag')
+
+
+def release_notes(record):
+    notes = Path(record['assets']) / 'release-notes.md'
+    marker = f"<!-- k2-prepared-artifact sha256:{record['source']['sha256']} -->"
+    return notes.read_text() + '\n' + marker + '\n'
+
+
+def preflight(record):
+    assets = Path(record['assets'])
+    actual = {path.name: candidates.digest(path) for path in assets.iterdir()}
+    if actual != record['checksums']:
+        raise ValueError('Verified prepared assets changed before publication')
+    for tag, source in record['tags'].items():
+        previous = existing_tag(record['repository'], tag)
+        if previous is not None and previous != source:
+            raise ValueError('Existing tag identifies another canonical source')
+    release = existing_release(record['repository'], record['tag'])
+    if release is not None:
+        prerelease = record['channel'] != 'stable'
+        if (release['body'] != release_notes(record) or release['prerelease'] != prerelease
+                or (prerelease and not release['draft'])):
+            raise ValueError('Existing release differs from the approved prepared candidate')
+        remote = {asset['name']: asset.get('digest') for asset in release['assets']}
+        expected = {name: 'sha256:' + checksum for name, checksum in actual.items()}
+        if any(expected.get(name) != checksum for name, checksum in remote.items()):
+            raise ValueError('Existing release assets differ from the approved prepared bytes')
+        if not release['draft'] and remote != expected:
+            raise ValueError('Published release lacks approved prepared assets')
+    return release
+
+
+def ensure_tags(record):
+    for tag, source in record['tags'].items():
+        if existing_tag(record['repository'], tag) is None:
+            subprocess.run(['gh', 'api', '--method', 'POST', f"repos/{record['repository']}/git/refs",
+                            '-f', 'ref=refs/tags/' + tag, '-f', 'sha=' + source, '--silent'], check=True)
+
+
+def publish_one(record, release):
+    repository, tag = record['repository'], record['tag']
+    ensure_tags(record)
+    if release is None:
+        notes = Path(record['assets']).parent / 'publication-notes.md'
+        notes.write_text(release_notes(record))
+        flags = ['--prerelease'] if record['channel'] != 'stable' else []
+        subprocess.run(['gh', 'release', 'create', tag, '--repo', repository, '--verify-tag', '--draft',
+                        '--title', tag, '--notes-file', str(notes), *flags], check=True)
+        release = existing_release(repository, tag)
+    remote = {asset['name'] for asset in release['assets']}
+    missing = sorted(record['checksums'].keys() - remote)
+    if missing:
+        subprocess.run(['gh', 'release', 'upload', tag, '--repo', repository,
+                        *(str(Path(record['assets']) / name) for name in missing)], check=True)
+    checked = preflight(record)
+    expected = {name: 'sha256:' + checksum for name, checksum in record['checksums'].items()}
+    if {asset['name']: asset['digest'] for asset in checked['assets']} != expected:
+        raise ValueError('Uploaded release does not contain the exact prepared asset set')
+    if record['channel'] == 'stable' and checked['draft']:
+        subprocess.run(['gh', 'release', 'edit', tag, '--repo', repository, '--draft=false'], check=True)
+
+
+def publish(receipt):
+    if receipt.get('schema_version') != 1:
+        raise ValueError('Unsupported verified publication receipt')
+    required = [record for record in receipt['releases'] if record['release_required']]
+    ready = [(record, preflight(record)) for record in required]
+    for record, release in ready:
+        publish_one(record, release)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('mode', choices=('verify', 'publish', 'repositories'))
+    parser.add_argument('--assembly-run-id')
+    parser.add_argument('--projects-json', default='[]')
+    parser.add_argument('--work', type=Path, default=Path('work/publication'))
+    args = parser.parse_args()
+    if args.mode == 'repositories':
+        chosen = projects(json.loads(args.projects_json))
+        names = sorted(project['repository'].split('/')[1] for project in chosen.values())
+        if any(project['repository'].split('/')[0] != 'carmanspb' for project in chosen.values()):
+            raise ValueError('Publication repositories must belong to the release owner')
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+            output.write('write=' + ','.join(names) + '\n')
+            output.write('read=' + ','.join(sorted(set(names) | {'k2-unlocked', 'k2-unlocked-package-feed'})) + '\n')
+    elif args.mode == 'verify':
+        verify(args.assembly_run_id, json.loads(args.projects_json), args.work.resolve())
+    else:
+        publish(json.loads((args.work / 'verified.json').read_text()))
+
+
+if __name__ == '__main__':
+    main()

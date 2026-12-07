@@ -1,0 +1,135 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 219259732+carmanspb@users.noreply.github.com
+# Source: https://github.com/carmanspb/k2-unlocked-platform
+# Adapted for shared prepared release publication, 2026-12-07.
+"""Verify firmware assembly receipts before publishing their selected inputs."""
+
+import json
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+import tarfile
+import zipfile
+
+import candidate_sources as candidates
+
+DISTRIBUTION = 'carmanspb/k2-unlocked'
+FEED = 'carmanspb/k2-unlocked-package-feed'
+ASSEMBLE = '.github/workflows/assemble-candidate.yml'
+PREPARE = '.github/workflows/prepare-release.yml'
+
+
+def artifact_source(repository, run_id, workflow, name):
+    if not re.fullmatch('[1-9][0-9]*', str(run_id)):
+        raise ValueError('Expected a positive workflow run ID')
+    run = candidates.github_json(repository, f'actions/runs/{run_id}')
+    matches = candidates.github_json(repository, f'actions/runs/{run_id}/artifacts?name={name}')
+    assets = [item for item in matches['artifacts'] if item['name'] == name]
+    if len(assets) != 1:
+        raise ValueError(f'Expected exactly one {name} artifact')
+    asset, = assets
+    source = run['head_sha']
+    if run['head_branch'] == 'main' and repository != FEED:
+        source = candidates.stable_source(repository, source)
+    return {'repository': repository, 'workflow': workflow, 'run_id': int(run_id),
+            'artifact_id': asset['id'], 'sha256': asset['digest'].removeprefix('sha256:'),
+            'source_commit': source, 'workflow_commit': run['head_sha'], 'branch': run['head_branch']}
+
+
+def documentation_path(value):
+    path = PurePosixPath(value)
+    return (path.parts[0] in {'docs', '.agents'} or
+            (len(path.parts) == 1 and path.suffix.lower() == '.md'))
+
+
+def verify_promotion(firmware, channel):
+    if channel in {'alpha', 'beta'}:
+        if firmware['branch'] != 'develop':
+            raise ValueError('Candidate releases require distribution assembly on develop')
+        target = candidates.github_json(DISTRIBUTION, 'branches/develop')['commit']['sha']
+        if not candidates.source_contains(DISTRIBUTION, firmware['source_commit'], target):
+            raise ValueError('Assembly source no longer belongs to distribution develop')
+        return
+    main = candidates.github_json(DISTRIBUTION, 'branches/main')['commit']['sha']
+    promoted = candidates.stable_source(DISTRIBUTION, main)
+    comparison = candidates.github_json(DISTRIBUTION, f"compare/{firmware['source_commit']}...{promoted}")
+    if comparison['status'] not in {'ahead', 'identical'} or len(comparison['files']) >= 300:
+        raise ValueError('Stable assembly must belong to the approved promotion history')
+    for item in comparison['files']:
+        paths = [item['filename'], item.get('previous_filename', item['filename'])]
+        if not all(documentation_path(path) for path in paths):
+            raise ValueError('Assembly inputs changed after the validated firmware run')
+
+
+def read_receipt(run_id, destination):
+    firmware = artifact_source(DISTRIBUTION, run_id, ASSEMBLE, 'firmware-candidate')
+    archive = candidates.download_candidate(firmware, {'repository': DISTRIBUTION}, destination / 'firmware.zip')
+    with zipfile.ZipFile(archive) as bundle:
+        files = candidates.members(bundle)
+        selection = candidates.read_json(bundle, files, 'candidate-selection.json')
+        inputs = candidates.read_json(bundle, files, 'assembly-inputs.json')
+    if selection.get('schema_version') != 1 or inputs.get('schema') != 2:
+        raise ValueError('Expected candidate schema 1 and assembly schema 2 receipts')
+    if selection.get('channel') not in {'alpha', 'beta', 'stable'}:
+        raise ValueError('Invalid assembled release channel')
+    verify_promotion(firmware, selection['channel'])
+    return selection, inputs
+
+
+def signed_manifest(bundle):
+    with tarfile.open(bundle, 'r:gz') as archive:
+        members = [item for item in archive.getmembers() if item.name == 'manifest.json']
+        if len(members) != 1 or not members[0].isfile() or members[0].size > 4 * 1024 * 1024:
+            raise ValueError('Missing or unsafe signed feed manifest')
+        return json.load(archive.extractfile(members[0]))
+
+
+def verify_feed(selection, inputs, destination):
+    selected = selection['feed']
+    source = selected['source']
+    if source['workflow'] != PREPARE:
+        raise ValueError('Feed requires the preparation workflow')
+    archive = candidates.download_candidate(source, {'repository': FEED}, destination / 'feed.zip')
+    artifact = candidates.github_json(FEED, f"actions/artifacts/{source['artifact_id']}")
+    if artifact['name'] != 'candidate-apk-feed':
+        raise ValueError('Incorrect signed feed artifact name')
+    with zipfile.ZipFile(archive) as bundle:
+        files = candidates.members(bundle)
+        target = destination / 'apk-feed.tar.gz'
+        with bundle.open(files['apk-feed.tar.gz']) as incoming, target.open('xb') as output:
+            shutil.copyfileobj(incoming, output)
+    checksum = candidates.digest(target)
+    required = {'repository': FEED, 'branch': source['branch'], 'revision': source['source_commit'],
+                'filename': target.name, 'sha256': checksum}
+    if selected['bundle_sha256'] != checksum or any(
+            inputs['artifacts']['apk-feed'].get(key) != value for key, value in required.items()):
+        raise ValueError('Assembled APK feed differs from the approved signed candidate')
+    manifest = signed_manifest(target)
+    if (manifest.get('schema_version') != 1 or manifest.get('signed') is not True
+            or manifest.get('candidate_channel') != selection['channel']):
+        raise ValueError('Expected the signed feed for the assembled release channel')
+    platform = inputs['artifacts']['platform']
+    recorded = manifest['candidate_sources']['platform']
+    if (manifest['platform_rootfs_sha256'] != platform['sha256']
+            or recorded['sha256'] != platform['sha256'] or recorded['source_commit'] != platform['revision']
+            or recorded['version'] != selection['platform']['version']):
+        raise ValueError('Signed feed Platform differs from the actual assembly input')
+    return manifest
+
+
+def verify_assembly(run_id, destination):
+    destination.mkdir(parents=True)
+    selection, inputs = read_receipt(run_id, destination)
+    return selection, inputs, verify_feed(selection, inputs, destination)
+
+
+def verify_package_sources(selection, feed, project_name, packages):
+    source = selection['components'][project_name]
+    selected = feed['candidate_sources']['packages']
+    for name, package in packages.items():
+        record = selected[name]
+        if record.get('candidate_source') != source:
+            raise ValueError(f'Assembled feed used another candidate for {name}')
+        fields = ('asset', 'sha256', 'version', 'release_tag', 'source_commit')
+        if any(record.get(key) != package[key] for key in fields):
+            raise ValueError(f'Assembled feed payload identity differs for {name}')
