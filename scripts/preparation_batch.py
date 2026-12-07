@@ -46,6 +46,13 @@ def requests(plan, projects):
 def start(selected, allowed, destination, previous):
     """Keep a dispatch intent and returned handle before observing remote execution."""
     destination.mkdir(parents=True, exist_ok=False)
+    saved_batches = list(previous.rglob('batch-request.json'))
+    for path in saved_batches:
+        if json.loads(path.read_text()) != selected:
+            raise ValueError('The complete preparation selection differs from the original batch')
+    if not saved_batches and (any(previous.rglob('*.intent.json')) or any(previous.rglob('*.receipt.json'))):
+        raise ValueError('Checkpoint lacks the complete original batch selection; inspect it before resuming')
+    (destination / 'batch-request.json').write_text(json.dumps(selected, indent=2, sort_keys=True) + '\n')
     all_receipts = {}
     for request in selected:
         repository = request['repository']

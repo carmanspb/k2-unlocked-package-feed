@@ -62,6 +62,7 @@ class PreparationBatchTests(unittest.TestCase):
             root = Path(directory)
             prior = root / 'previous'
             prior.mkdir()
+            (prior / 'batch-request.json').write_text(json.dumps([REQUEST]))
             (prior / f'{PROJECT}.receipt.json').write_text(json.dumps(RECEIPT))
             with patch.object(BATCH, 'dispatch', wraps=BATCH.dispatch), \
                     patch.object(BATCH, 'observe', return_value=RECEIPT), \
@@ -75,6 +76,7 @@ class PreparationBatchTests(unittest.TestCase):
             root = Path(directory)
             prior = root / 'previous'
             prior.mkdir()
+            (prior / 'batch-request.json').write_text(json.dumps([REQUEST]))
             (prior / f'{PROJECT}.intent.json').write_text(json.dumps(REQUEST))
             with patch.object(BATCH, 'dispatch') as post, self.assertRaisesRegex(ValueError, 'response.*unknown'):
                 BATCH.start([REQUEST], {REPOSITORY}, root / 'new', prior)
@@ -86,6 +88,7 @@ class PreparationBatchTests(unittest.TestCase):
             for attempt, run_id in [(1, 456), (2, 789)]:
                 path = root / 'previous' / str(attempt)
                 path.mkdir(parents=True)
+                (path / 'batch-request.json').write_text(json.dumps([REQUEST]))
                 (path / f'{PROJECT}.receipt.json').write_text(json.dumps({**RECEIPT, 'run_id': run_id}))
             with patch.object(BATCH, 'dispatch') as post, self.assertRaisesRegex(ValueError, 'Multiple preparation runs'):
                 BATCH.start([REQUEST], {REPOSITORY}, root / 'new', root / 'previous')
@@ -123,3 +126,24 @@ class PreparationBatchTests(unittest.TestCase):
                 patch.object(BATCH, 'dispatch') as post, self.assertRaisesRegex(ValueError, 'cancelled'):
             BATCH.poll({REPOSITORY: RECEIPT}, deadline_seconds=40)
         post.assert_not_called()
+
+    def test_removed_or_empty_selection_cannot_abandon_prior_runs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            previous = root / 'previous'
+            previous.mkdir()
+            (previous / 'batch-request.json').write_text(json.dumps([REQUEST]))
+            (previous / f'{PROJECT}.intent.json').write_text(json.dumps(REQUEST))
+            with patch.object(BATCH, 'dispatch') as post, self.assertRaisesRegex(ValueError, 'complete preparation selection'):
+                BATCH.start([], {REPOSITORY}, root / 'new', previous)
+            post.assert_not_called()
+
+    def test_changed_batch_is_rejected_before_any_current_project_dispatch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            previous = root / 'previous'
+            previous.mkdir()
+            (previous / 'batch-request.json').write_text(json.dumps([]))
+            with patch.object(BATCH, 'dispatch') as post, self.assertRaisesRegex(ValueError, 'complete preparation selection'):
+                BATCH.start([REQUEST], {REPOSITORY}, root / 'new', previous)
+            post.assert_not_called()
