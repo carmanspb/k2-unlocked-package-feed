@@ -1,6 +1,7 @@
 """Identify documentation-only change ranges without running checkout code."""
 
 import json
+from fnmatch import fnmatchcase
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -18,7 +19,7 @@ def documentation(path):
     return name.parts[0] in {'docs', '.agents', 'agent_docs'} or (len(name.parts) == 1 and name.suffix == '.md')
 
 
-def needs_build(checkout, event_name, event, force=False):
+def needs_build(checkout, event_name, event, force=False, ignored_paths=()):
     if force or event_name == 'workflow_dispatch':
         return True
     try:
@@ -36,7 +37,10 @@ def needs_build(checkout, event_name, event, force=False):
         if event_name == 'pull_request':
             base = git(checkout, 'merge-base', base, 'HEAD').strip().decode()
         paths = git(checkout, 'diff', '--name-only', '--no-renames', '-z', base, 'HEAD')
-        return any(not documentation(os.fsdecode(path)) for path in paths.split(b'\0') if path)
+        def relevant(path):
+            name = os.fsdecode(path)
+            return not documentation(name) and not any(fnmatchcase(name, pattern) for pattern in ignored_paths)
+        return any(relevant(path) for path in paths.split(b'\0') if path)
     except (KeyError, TypeError, subprocess.CalledProcessError):
         # Missing history must not suppress required builds.
         return True
@@ -47,6 +51,7 @@ def main():
     build = needs_build(
         os.environ.get('CHECKOUT_PATH', '.'), os.environ['GITHUB_EVENT_NAME'],
         event, os.environ.get('FORCE_BUILD', 'false').lower() == 'true',
+        tuple(line for line in os.environ.get('IGNORED_PATHS', '').splitlines() if line),
     )
     with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
         output.write(f'build={str(build).lower()}\n')

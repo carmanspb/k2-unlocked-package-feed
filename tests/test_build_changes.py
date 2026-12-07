@@ -79,6 +79,22 @@ class BuildChangesTests(unittest.TestCase):
         self.commit('runtime/UPDATER.md')
         self.assertTrue(build_changes.needs_build(self.root, 'push', {'before': self.base}))
 
+    def test_explicit_orchestration_paths_skip_but_unknown_inputs_still_build(self):
+        ignored = ('scripts/workflow_dispatch.py', '.github/actions/release-version/*')
+        self.commit('scripts/workflow_dispatch.py')
+        self.commit('.github/actions/release-version/action.yml')
+        self.assertTrue(build_changes.needs_build(self.root, 'push', {'before': self.base}))
+        self.assertFalse(build_changes.needs_build(self.root, 'push', {'before': self.base}, ignored_paths=ignored))
+        self.commit('scripts/build_feed.py')
+        self.assertTrue(build_changes.needs_build(self.root, 'push', {'before': self.base}, ignored_paths=ignored))
+
+    def test_ignored_path_rename_does_not_hide_original_runtime_input(self):
+        (self.root / 'scripts').mkdir()
+        self.git('mv', 'src/app.c', 'scripts/workflow_dispatch.py')
+        self.git('commit', '-qm', 'move')
+        self.assertTrue(build_changes.needs_build(self.root, 'push', {'before': self.base},
+            ignored_paths=('scripts/workflow_dispatch.py',)))
+
     def test_newline_in_source_filename(self):
         self.commit('src/new\nfile.c')
         self.assertTrue(build_changes.needs_build(self.root, 'push', {'before': self.base}))
