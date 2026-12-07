@@ -98,6 +98,32 @@ class FeedTests(unittest.TestCase):
             self.assertEqual(result.stdout.splitlines(), layout["restart_services"])
 
     @unittest.skipUnless(os.environ.get("K2_TEST_APK_TRANSACTION"), "requires Docker")
+    def test_apk_payload_is_root_owned_without_changing_source_permissions(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            payload = root / "payload"
+            executable = payload / "usr/sbin/k2-fixture"
+            executable.parent.mkdir(parents=True)
+            executable.write_text("#!/bin/sh\n")
+            executable.chmod(0o755)
+            data = payload / "etc/k2-fixture.conf"
+            data.parent.mkdir()
+            data.write_text("fixture\n")
+            data.chmod(0o640)
+            owner = (executable.stat().st_uid, executable.stat().st_gid)
+            image = "alpine:3.24.4"
+            architecture = FEED.docker(root, image, "apk", "--print-arch")
+            FEED.build_package(root, image, "k2-fixture", "1.0.0-r0", payload, [],
+                               root / "fixture.apk", architecture=architecture)
+            self.assertEqual((executable.stat().st_uid, executable.stat().st_gid), owner)
+            FEED.docker(root, image, "sh", "-ec", """
+                apk --repositories-file /dev/null --no-network --allow-untrusted add /work/fixture.apk
+                test "$(stat -c '%u:%g:%a' /usr/sbin/k2-fixture)" = 0:0:755
+                test "$(stat -c '%u:%g:%a' /etc/k2-fixture.conf)" = 0:0:640
+                test "$(stat -c '%u:%g' /etc)" = 0:0
+            """)
+
+    @unittest.skipUnless(os.environ.get("K2_TEST_APK_TRANSACTION"), "requires Docker")
     def test_config_apk_upgrade_exposes_new_marker_before_restarting(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
