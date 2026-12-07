@@ -51,3 +51,10 @@ Run the regression suite from Package Feed:
 ```sh
 python3 -B -m unittest discover -s tests -p test_component_candidate.py -v
 ```
+
+Fresh or rebuilt archives normalize timestamps, ownership, and entry ordering.
+Reused immutable bytes retain their original archive metadata. Forced recovery
+checks out the verified original build source and sets `SOURCE_DATE_EPOCH` so
+embedded source hashes and build timestamps remain stable. Unchanged existing
+versions retain verified dependency metadata and release notes without invoking
+the new-release-only metadata collector.

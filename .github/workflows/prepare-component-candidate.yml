@@ -87,7 +87,7 @@ jobs:
           change-path: '. :(exclude)docs/** :(exclude).agents/** :(top,exclude)README.md :(top,exclude)AGENTS.md :(top,exclude)CONTRIBUTING.md :(top,exclude)CHANGELOG.md :(top,exclude)CODE_OF_CONDUCT.md'
       - name: Detect unchanged same-channel release inputs
         id: baseline
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@b2719e5f704ea3646e78ed7006d51995f99af8a5
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@fc9b29c4bbaa50cd4295b52674f35ba5b0b52eec
         with:
           mode: baseline
           source-sha: ${{ steps.source.outputs.source-sha }}
@@ -128,7 +128,7 @@ jobs:
           fi
       - name: Reuse verified identical payload bytes
         id: reuse
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@b2719e5f704ea3646e78ed7006d51995f99af8a5
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@fc9b29c4bbaa50cd4295b52674f35ba5b0b52eec
         with:
           mode: restore
           source-sha: ${{ steps.source.outputs.source-sha }}
@@ -218,7 +218,7 @@ jobs:
         with:
           version: ${{ needs.resolve.outputs.tag }}
       - name: Record candidate identity, dependencies, and release notes
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@b2719e5f704ea3646e78ed7006d51995f99af8a5
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@fc9b29c4bbaa50cd4295b52674f35ba5b0b52eec
         with:
           mode: finalize
           source-sha: ${{ needs.resolve.outputs.source-sha }}
