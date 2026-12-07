@@ -2,7 +2,7 @@ name: Package Feed CI
 
 on:
   pull_request:
-    branches: [main, 'repo/**']
+    branches: [main, 'repo/**', feat/conventional-release-notes]
   push:
     branches: [main]
 

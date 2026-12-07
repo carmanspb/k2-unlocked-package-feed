@@ -5,6 +5,10 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from release_history import baseline_commit
 
 NAME = r"k2-unlocked(?:-[a-z0-9]+)*"
 PACKAGE = r"[a-z0-9]+(?:-[a-z0-9]+)*"
@@ -89,12 +93,11 @@ def release_baseline(checkout, repository, commit, starting_tag, target_tag):
         base = subprocess.check_output(
             ["git", "-C", str(checkout), "rev-parse", f"refs/tags/{tag}^{{commit}}"], text=True
         ).strip()
-        if subprocess.run(
-            ["git", "-C", str(checkout), "merge-base", "--is-ancestor", base, commit],
-            check=False,
-        ).returncode != 0:
+        released = base
+        base = baseline_commit(checkout, released, commit)
+        if base is None:
             if starting_tag:
-                raise ValueError(f"{tag} is not an ancestor of {commit}")
+                raise ValueError(f"{tag} has no equivalent released baseline in {commit}")
             continue
         previous = None
         if any(asset["name"] == "release-metadata.json" for asset in release["assets"]):
@@ -105,7 +108,7 @@ def release_baseline(checkout, repository, commit, starting_tag, target_tag):
             if previous["release_tag"] != tag:
                 raise ValueError(f"Invalid prior metadata for {tag}")
             subprocess.run(
-                ["git", "-C", str(checkout), "merge-base", "--is-ancestor", previous["commit"], base],
+                ["git", "-C", str(checkout), "merge-base", "--is-ancestor", previous["commit"], released],
                 check=True,
             )
         return tag, base, previous

@@ -5,7 +5,11 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 from urllib.parse import quote
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+from release_history import baseline_commit
 
 TEMPLATE = Path(__file__).with_name("template.md")
 CATEGORIES = {
@@ -17,6 +21,7 @@ CATEGORIES = {
 EXCLUDED = {"documentation", "repository", "ci", "testing", "refactoring",
             "dependencies", "maintenance", "skip-changelog"}
 HEADING = re.compile(r"^## (.+?)\s*$")
+COMMIT_PREFIX = re.compile(r"^[a-z]+(?:\([^\r\n]+\))?!?:\s+")
 
 
 def run(*args):
@@ -33,8 +38,7 @@ def ancestor(tag, source):
         commit = run("git", "rev-parse", f"refs/tags/{tag}^{{commit}}")
     except subprocess.CalledProcessError:
         return False
-    return subprocess.run(["git", "merge-base", "--is-ancestor", commit, source],
-                          check=False).returncode == 0
+    return baseline_commit(Path.cwd(), commit, source) is not None
 
 
 def previous_tag(repository, source):
@@ -58,7 +62,8 @@ def render(template, pulls, repository, tag, starting_tag, highlights=""):
             continue
         for category, heading in CATEGORIES.items():
             if category in labels:
-                sections[heading].append("- " + " ".join(pr["title"].splitlines()))
+                title = " ".join(pr["title"].splitlines())
+                sections[heading].append("- " + COMMIT_PREFIX.sub("", title, count=1))
                 break
     parts = [f"## {heading}\n\n" + "\n".join(lines)
              for heading, lines in sections.items() if lines]
@@ -74,7 +79,7 @@ def generate(repository, source, tag, starting_tag, highlights):
         raise ValueError("Expected exact source commit SHA")
     starting_tag = starting_tag or previous_tag(repository, source)
     if starting_tag and not ancestor(starting_tag, source):
-        raise ValueError(f"Previous release {starting_tag} is not an ancestor of the release source")
+        raise ValueError(f"Previous release {starting_tag} has no equivalent released baseline in the release source")
     revision = f"refs/tags/{starting_tag}..{source}" if starting_tag else source
     commits = set(run("git", "rev-list", revision).splitlines())
     pulls = [pr for pr in github_rows(f"repos/{repository}/pulls?state=closed&per_page=100")
