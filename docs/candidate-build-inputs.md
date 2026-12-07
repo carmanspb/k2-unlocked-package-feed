@@ -22,19 +22,20 @@ run, artifact, and source identity.
 ```
 
 Replace the example IDs and digests with the selected run's actual values.
-By default, the source commit is the run's `head_sha`. If a preparation
-workflow explicitly checks out an earlier source commit, also record
-`workflow_commit` with the run's actual `head_sha`. The effective
-`source_commit` must be an ancestor of that trusted workflow commit, and the
-payload manifests must identify the effective source. The artifact SHA-256 is the GitHub
-artifact API's `digest` without its `sha256:` prefix. The caller token needs
-read access to the repository's Actions artifacts and source history.
+For development component and Platform builds, `source_commit` must equal the
+run's `head_sha`. Stable builds also record `workflow_commit` as the main merge
+commit. The shared release-source resolver verifies that `source_commit` is
+the develop parent of a same-repository promotion merge with identical trees
+and reachable branch histories.
 
-For a `main` build, the shared release-source resolver must identify the selected
-source as the develop parent of a verified same-repository promotion merge.
-It verifies the merged PR, complete tree identity, and both branch histories.
-This preserves a single canonical stable source without creating additional
-development tags.
+Package Feed is a control workflow: its signed candidate runs on `main` through
+`.github/workflows/prepare-release.yml` and must identify that exact workflow
+commit as its source. Component identities remain recorded inside the approved
+feed manifest. Feed candidates do not undergo component promotion normalization.
+
+The artifact SHA-256 is the GitHub artifact API's `digest` without its
+`sha256:` prefix. The caller token needs read access to the repository's Actions
+artifacts and source history.
 
 The loader accepts successful `push` or `workflow_dispatch` runs from the
 configured repository's `main` or `develop` branch. It verifies the expected

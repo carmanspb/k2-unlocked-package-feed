@@ -58,7 +58,14 @@ def validate_source(source, project):
             or run['head_sha'] != workflow_commit or run['head_branch'] != source['branch']
             or run['path'] != source['workflow']):
         raise ValueError('Candidate is not a successful trusted source build')
-    if source['branch'] == 'main' and stable_source(repository, workflow_commit) != source['source_commit']:
+    if repository == 'carmanspb/k2-unlocked-package-feed':
+        if (source['branch'] != 'main' or source['workflow'] != '.github/workflows/prepare-release.yml'
+                or source['source_commit'] != workflow_commit):
+            raise ValueError('Feed candidate must identify its exact trusted main control workflow')
+    elif source['branch'] == 'develop':
+        if source['source_commit'] != workflow_commit:
+            raise ValueError('Development candidate must identify its exact workflow source')
+    elif stable_source(repository, workflow_commit) != source['source_commit']:
         raise ValueError('Stable candidate source differs from the verified promotion source')
     if not source_contains(repository, source['source_commit'], workflow_commit):
         raise ValueError('Effective source is not on the trusted workflow history')

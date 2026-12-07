@@ -123,21 +123,36 @@ class CandidateTests(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, 'verified promotion source'):
             MODULE.validate_source(source, PROJECT)
 
-    def test_effective_source_override_requires_workflow_ancestry(self):
+    def test_develop_candidate_rejects_an_earlier_workflow_source(self):
         source = dict(SOURCE, workflow_commit='c' * 40)
         run = {'status': 'completed', 'conclusion': 'success', 'event': 'workflow_dispatch',
                'head_repository': {'full_name': SOURCE['repository']},
                'head_sha': 'c' * 40, 'head_branch': 'develop', 'path': SOURCE['workflow']}
-        artifact_record = {'expired': False, 'workflow_run': {'id': 123, 'head_sha': 'c' * 40},
-                           'digest': 'sha256:' + SOURCE['sha256']}
-        with patch.object(MODULE, 'github_json', side_effect=[run, {'status': 'ahead'}, artifact_record]):
-            MODULE.validate_source(source, PROJECT)
-        with patch.object(MODULE, 'github_json', side_effect=[run, {'status': 'diverged'}]), \
-                self.assertRaisesRegex(ValueError, 'trusted workflow history'):
-            MODULE.validate_source(source, PROJECT)
         with patch.object(MODULE, 'github_json', return_value=run), \
-                self.assertRaisesRegex(ValueError, 'trusted source build'):
-            MODULE.validate_source(SOURCE, PROJECT)
+                self.assertRaisesRegex(ValueError, 'exact workflow source'):
+            MODULE.validate_source(source, PROJECT)
+
+    def test_feed_candidate_uses_main_control_source_without_promotion_normalization(self):
+        repository = 'carmanspb/k2-unlocked-package-feed'
+        source = dict(SOURCE, repository=repository, branch='main', workflow='.github/workflows/prepare-release.yml')
+        run = {'status': 'completed', 'conclusion': 'success', 'event': 'workflow_dispatch',
+               'head_repository': {'full_name': repository}, 'head_sha': 'a' * 40,
+               'head_branch': 'main', 'path': source['workflow']}
+        record = {'expired': False, 'workflow_run': {'id': 123, 'head_sha': 'a' * 40},
+                  'digest': 'sha256:' + source['sha256']}
+        with patch.object(MODULE, 'github_json', side_effect=[run, record]), \
+                patch.object(MODULE, 'stable_source') as normalize:
+            MODULE.validate_source(source, {'repository': repository})
+            normalize.assert_not_called()
+        run['head_sha'] = 'c' * 40
+        with patch.object(MODULE, 'github_json', return_value=run), \
+                self.assertRaisesRegex(ValueError, 'exact trusted main control'):
+            MODULE.validate_source(dict(source, workflow_commit='c' * 40), {'repository': repository})
+        source = dict(source, branch='develop')
+        run.update(head_branch='develop', head_sha='a' * 40)
+        with patch.object(MODULE, 'github_json', return_value=run), \
+                self.assertRaisesRegex(ValueError, 'exact trusted main control'):
+            MODULE.validate_source(source, {'repository': repository})
 
     def test_outer_archive_digest_is_checked_before_unpacking(self):
         with tempfile.TemporaryDirectory() as temp:
