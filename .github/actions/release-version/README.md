@@ -1,0 +1,58 @@
+# Calculate a release version
+
+Use this action in a component build workflow to calculate its next base
+version. It executes Git Semantic Version v6.0.7 at a fixed commit. Check out
+the component repository with `fetch-depth: 0` and
+`persist-credentials: false` before invoking the action. Run it from the
+repository root with read access to its contents.
+
+Pin the reference to this shared action to a reviewed Package Feed commit.
+Pass `change-path` with all shipped source, packaging, shared libraries, and
+build recipe paths that affect the payload. Use `namespace` for an independently
+versioned service. Its stable baseline tags have the form
+`v1.2.3-network` for namespace `network`. A repository-wide baseline uses
+`v1.2.3`. The owner establishes each initial baseline during migration.
+
+## Version rules
+
+Conventional Commit messages determine the highest bump since the stable
+baseline. `feat:` selects minor. A `!` after the type or scope, or a
+`BREAKING CHANGE:` footer, selects major. Other included commits select patch.
+Documentation, CI, test, and style commits without a breaking marker are
+excluded from version calculation by their prefixes. Keep payload changes in
+release-bearing commits such as `fix:`, `feat:`, `perf:`, or `build:`.
+
+The action examines commit bodies so breaking footers work. Configure squash
+merges to retain the Conventional Commit title and relevant description.
+Promotion merges must preserve the original commits in the release branch.
+Changes outside `change-path` do not change an independent service version.
+Include shared paths for every service that depends on them.
+
+## Outputs and release integration
+
+The action metadata lists all outputs. Use `version` as the base numeric
+version and `tag` as its stable tag. Inspect `changed` and `is-tagged` before
+requesting another release. Record `source-sha`, `previous-sha`, and
+`previous-version` with the build provenance.
+
+Alpha and beta tags are excluded from the stable baseline. Allocate candidate
+suffixes in the release coordinator for the calculated base version. The
+`increment` output from upstream counts commits and is unsuitable as a release
+sequence number. Platform publication must require explicit owner selection
+when `change` is `major`.
+
+## Verify the integration
+
+The **Verify shared version calculation** workflow executes the pinned
+calculator against real Git histories covering patch, minor, major, ignored
+documentation, independent service paths, and alpha/beta baseline selection.
+To run those tests locally, check out the pinned upstream commit and install
+Node.js 24 and PyYAML 6.0.3. Set `K2_SEMANTIC_VERSION_SOURCE` to that checkout
+and run the following command from Package Feed.
+
+```sh
+python3 -B -m unittest discover -s tests -p test_release_version_action.py -v
+```
+
+All eight integration tests must pass. The ordinary unit suite skips these
+external-calculator tests when the environment variable is absent.

@@ -1,0 +1,55 @@
+name: Calculate release version
+description: Calculate a semantic version from the checked-out repository
+inputs:
+  change-path:
+    description: Space-separated payload and shared build paths, relative to the repository root
+    required: false
+    default: '.'
+  namespace:
+    description: Optional independently versioned service suffix for stable tags
+    required: false
+    default: ''
+outputs:
+  version:
+    description: Calculated major.minor.patch base version
+    value: ${{ steps.version.outputs.version }}
+  tag:
+    description: Calculated stable tag, including the optional service namespace
+    value: ${{ steps.version.outputs.version_tag }}
+  change:
+    description: Semantic change type (major, minor, patch, or none)
+    value: ${{ steps.version.outputs.version_type }}
+  changed:
+    description: Whether relevant changes occurred since the stable baseline
+    value: ${{ steps.version.outputs.changed }}
+  is-tagged:
+    description: Whether HEAD already has the calculated stable tag
+    value: ${{ steps.version.outputs.is_tagged }}
+  source-sha:
+    description: Source commit used for calculation
+    value: ${{ steps.version.outputs.current_commit }}
+  previous-sha:
+    description: Previous stable baseline commit
+    value: ${{ steps.version.outputs.previous_commit }}
+  previous-version:
+    description: Previous stable baseline version
+    value: ${{ steps.version.outputs.previous_version }}
+runs:
+  using: composite
+  steps:
+    - name: Calculate semantic version
+      id: version
+      uses: PaulHatch/semantic-version@5ae1354e589c5a67345fb2c6e65b025ff676d7c7 # v6.0.7
+      with:
+        tag_prefix: v
+        change_path: ${{ inputs.change-path }}
+        namespace: ${{ inputs.namespace }}
+        major_pattern: '/^[a-z]+(\([^\r\n]+\))?!:|^BREAKING[ -]CHANGE:/'
+        major_regexp_flags: m
+        minor_pattern: '/^feat(\([^\r\n]+\))?:/'
+        minor_regexp_flags: m
+        search_commit_body: true
+        ignore_commits_pattern: '/^(docs|ci|test|style)(\([^\r\n]+\))?:/'
+        enable_prerelease_mode: false
+        bump_each_commit: false
+        version_format: '${major}.${minor}.${patch}'

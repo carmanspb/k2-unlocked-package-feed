@@ -1,0 +1,34 @@
+name: Verify shared version calculation
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/actions/release-version/**
+      - .github/workflows/release-version-checks.yml
+      - tests/test_release_version_action.py
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  version:
+    name: Test version calculation against Git histories
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: PaulHatch/semantic-version
+          ref: 5ae1354e589c5a67345fb2c6e65b025ff676d7c7 # v6.0.7
+          path: .version-calculator
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - name: Install test YAML parser
+        run: python3 -m pip install PyYAML==6.0.3
+      - name: Test independent versions and candidate baselines
+        env:
+          K2_SEMANTIC_VERSION_SOURCE: .version-calculator
+        run: python3 -B -m unittest discover -s tests -p test_release_version_action.py -v
