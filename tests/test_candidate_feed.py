@@ -77,6 +77,27 @@ class CandidateFeedTests(unittest.TestCase):
                 FEED.candidate_platform(selection, Path(temp))
             download.assert_not_called()
 
+    def test_explicit_published_prerelease_component_baseline_is_allowed_for_alpha_beta(self):
+        projects = {'component': {'repository': 'owner/component'}}
+        selected = {'release_tag': 'v1.0.0-alpha.1'}
+        release = {'prerelease': True, 'tag_name': 'v1.0.0-alpha.1'}
+        entries = {'component': {'version': '1.0.0-alpha.1'}}
+        for channel in ('alpha', 'beta'):
+            selection = {'channel': channel, 'components': {'component': selected}}
+            with self.subTest(channel=channel), patch.object(sys, 'path', [str(SCRIPT.parent), *sys.path]), \
+                    patch.object(FEED, 'published', return_value=release) as published, \
+                    patch.object(FEED, 'read_component', return_value=(entries, [])):
+                packages, requires, releases, payloads = FEED.candidate_components(selection, projects, Path('unused'))
+                self.assertEqual(packages, entries)
+                self.assertEqual(releases, {'component': 'v1.0.0-alpha.1'})
+                self.assertEqual(payloads, {})
+                published.assert_called_once_with('owner/component', 'v1.0.0-alpha.1')
+        selection['channel'] = 'stable'
+        with patch.object(FEED, 'published', return_value=release), patch.object(FEED, 'read_component') as read:
+            with self.assertRaisesRegex(ValueError, 'baseline must be stable'):
+                FEED.candidate_components(selection, projects, Path('unused'))
+            read.assert_not_called()
+
     def test_platform_candidate_verifies_distribution_rootfs_before_use(self):
         with tempfile.TemporaryDirectory() as temp, \
                 patch.object(sys, 'path', [str(SCRIPT.parent), *sys.path]):

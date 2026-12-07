@@ -433,8 +433,8 @@ def candidate_components(selection, projects, work):
         repo = project['repository']
         if 'release_tag' in selected:
             release = published(repo, selected['release_tag'])
-            if release['prerelease']:
-                raise ValueError('Unchanged component baseline must be stable')
+            if release['prerelease'] and selection['channel'] == 'stable':
+                raise ValueError('Stable feed component baseline must be stable')
             entries, requires = read_component(repo, release, folder, project)
             tag = release['tag_name']
         else:
