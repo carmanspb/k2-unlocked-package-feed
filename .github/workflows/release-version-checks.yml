@@ -1,7 +1,6 @@
 name: Verify shared version calculation
 on:
   pull_request:
-    branches: [main, feat/shared-release-version]
     paths:
       - .github/actions/release-version/**
       - .github/actions/release-source/**

@@ -1,0 +1,67 @@
+name: Start component preparation
+description: Start or resume an exact native GitHub workflow run and preserve its receipt
+inputs:
+  repository:
+    description: Configured K2 Unlocked repository
+    required: true
+  workflow:
+    description: Source workflow filename
+    required: false
+    default: prepare-release.yml
+  ref:
+    description: Source workflow branch (main or develop)
+    required: true
+  inputs-json:
+    description: JSON object with source workflow inputs
+    required: false
+    default: '{}'
+  existing-receipt-json:
+    description: Verified previous dispatch receipt JSON when resuming
+    required: false
+    default: ''
+  token:
+    description: Short-lived token with Actions write on the selected source repository
+    required: false
+    default: ${{ github.token }}
+outputs:
+  receipt-artifact-id:
+    description: Immutable artifact ID containing the dispatch receipt
+    value: ${{ steps.receipt.outputs.artifact-id }}
+  run-id:
+    description: Exact dispatched or resumed run ID
+    value: ${{ steps.dispatch.outputs.run-id }}
+  url:
+    description: Source workflow run URL
+    value: ${{ steps.dispatch.outputs.url }}
+runs:
+  using: composite
+  steps:
+    - name: Dispatch or resume the selected source workflow
+      id: dispatch
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        TARGET_REPOSITORY: ${{ inputs.repository }}
+        WORKFLOW: ${{ inputs.workflow }}
+        SOURCE_REF: ${{ inputs.ref }}
+        WORKFLOW_INPUTS: ${{ inputs.inputs-json }}
+        EXISTING_RECEIPT: ${{ inputs.existing-receipt-json }}
+      run: |
+        directory=$(mktemp -d "$RUNNER_TEMP/workflow-dispatch.XXXXXX")
+        printf '%s\n' "$WORKFLOW_INPUTS" > "$directory/inputs.json"
+        args=(--repository "$TARGET_REPOSITORY" --workflow "$WORKFLOW" --ref "$SOURCE_REF"
+              --inputs "$directory/inputs.json" --receipt "$directory/dispatched-workflow.json")
+        if [[ -n "$EXISTING_RECEIPT" ]]; then
+          printf '%s\n' "$EXISTING_RECEIPT" > "$directory/previous.json"
+          args+=(--existing-receipt "$directory/previous.json")
+        fi
+        printf 'receipt=%s\n' "$directory/dispatched-workflow.json" >> "$GITHUB_OUTPUT"
+        python3 -B "$GITHUB_ACTION_PATH/../../../scripts/workflow_dispatch.py" "${args[@]}"
+    - name: Retain the dispatch receipt
+      id: receipt
+      if: always() && steps.dispatch.outputs.run-id != ''
+      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      with:
+        name: workflow-dispatch-${{ steps.dispatch.outputs.run-id }}-${{ github.run_attempt }}
+        path: ${{ steps.dispatch.outputs.receipt }}
+        if-no-files-found: error
