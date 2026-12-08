@@ -267,8 +267,8 @@ class PreparedPublicationTests(unittest.TestCase):
         self.fixture()
         original = gate.read_receipt
 
-        def altered(run_id, destination, promotion_sha=None, artifact_id=None):
-            selection, inputs = original(run_id, destination, promotion_sha, artifact_id)
+        def altered(run_id, destination, promotion_sha=None, artifact_id=None, run_attempt=None):
+            selection, inputs = original(run_id, destination, promotion_sha, artifact_id, run_attempt)
             selection['feed']['bundle_sha256'] = '0' * 64
             return selection, inputs
 
@@ -281,8 +281,8 @@ class PreparedPublicationTests(unittest.TestCase):
         self.fixture()
         original = gate.read_receipt
 
-        def altered(run_id, destination, promotion_sha=None, artifact_id=None):
-            selection, inputs = original(run_id, destination, promotion_sha, artifact_id)
+        def altered(run_id, destination, promotion_sha=None, artifact_id=None, run_attempt=None):
+            selection, inputs = original(run_id, destination, promotion_sha, artifact_id, run_attempt)
             inputs['artifacts']['platform']['sha256'] = '0' * 64
             return selection, inputs
 
@@ -342,8 +342,8 @@ class PreparedPublicationTests(unittest.TestCase):
         shutil.copyfile(self.root / '201.zip', self.root / '205.zip')
         original = gate.read_receipt
 
-        def altered(run_id, destination, promotion_sha=None, artifact_id=None):
-            selection, inputs = original(run_id, destination, promotion_sha, artifact_id)
+        def altered(run_id, destination, promotion_sha=None, artifact_id=None, run_attempt=None):
+            selection, inputs = original(run_id, destination, promotion_sha, artifact_id, run_attempt)
             selection['components'][CAMERA]['artifact_id'] = 205
             return selection, inputs
 

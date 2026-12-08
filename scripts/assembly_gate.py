@@ -13,6 +13,7 @@ import tarfile
 import zipfile
 
 import candidate_sources as candidates
+from candidate_artifacts import select_artifact
 
 DISTRIBUTION = 'carmanspb/k2-unlocked'
 FEED = 'carmanspb/k2-unlocked-package-feed'
@@ -20,15 +21,27 @@ ASSEMBLE = '.github/workflows/assemble-candidate.yml'
 PREPARE = '.github/workflows/prepare-release.yml'
 
 
-def artifact_source(repository, run_id, workflow, name, artifact_id=None):
+def artifact_source(repository, run_id, workflow, name, artifact_id=None, run_attempt=None):
     if not re.fullmatch('[1-9][0-9]*', str(run_id)):
         raise ValueError('Expected a positive workflow run ID')
-    run = candidates.github_json(repository, f'actions/runs/{run_id}')
+    endpoint = f'actions/runs/{run_id}'
+    if run_attempt is not None:
+        if not re.fullmatch('[1-9][0-9]*', str(run_attempt)):
+            raise ValueError('Expected a positive saved assembly run attempt')
+        endpoint += f'/attempts/{run_attempt}'
+    run = candidates.github_json(repository, endpoint)
+    if run_attempt is not None and (run.get('id') != int(run_id) or run.get('run_attempt') != int(run_attempt)):
+        raise ValueError('Assembly run differs from the saved attempt')
     if artifact_id is not None:
         if not re.fullmatch('[1-9][0-9]*', str(artifact_id)):
             raise ValueError('Expected a positive persisted artifact ID')
         asset = candidates.artifact_record(repository, int(artifact_id))
         assets = [asset] if (asset['name'] == name and asset['workflow_run']['id'] == int(run_id)) else []
+    elif 'run_attempt' in run:
+        if (repository, workflow, name) != (DISTRIBUTION, ASSEMBLE, 'firmware-candidate'):
+            raise ValueError('Unknown trusted assembly artifact emitter')
+        assets = [select_artifact(repository, run, name,
+            'Validate the selected feed and assemble requested firmware', request=candidates.github_json)]
     else:
         matches = candidates.github_json(repository, f'actions/runs/{run_id}/artifacts?name={name}')
         assets = [item for item in matches['artifacts'] if item['name'] == name]
@@ -38,9 +51,12 @@ def artifact_source(repository, run_id, workflow, name, artifact_id=None):
     source = run['head_sha']
     if run['head_branch'] == 'main' and repository != FEED:
         source = candidates.stable_source(repository, source)
-    return {'repository': repository, 'workflow': workflow, 'run_id': int(run_id),
+    result = {'repository': repository, 'workflow': workflow, 'run_id': int(run_id),
             'artifact_id': asset['id'], 'sha256': asset['digest'].removeprefix('sha256:'),
             'source_commit': source, 'workflow_commit': run['head_sha'], 'branch': run['head_branch']}
+    if 'run_attempt' in run:
+        result['run_attempt'] = run['run_attempt']
+    return result
 
 
 def documentation_path(value):
@@ -103,8 +119,8 @@ def verify_identity(firmware, selection, identity, candidate_sha256):
         raise ValueError('Firmware release tag or legacy version assertion differs from its identity')
 
 
-def read_receipt(run_id, destination, promotion_sha=None, artifact_id=None):
-    firmware = artifact_source(DISTRIBUTION, run_id, ASSEMBLE, 'firmware-candidate', artifact_id)
+def read_receipt(run_id, destination, promotion_sha=None, artifact_id=None, run_attempt=None):
+    firmware = artifact_source(DISTRIBUTION, run_id, ASSEMBLE, 'firmware-candidate', artifact_id, run_attempt)
     archive = candidates.download_candidate(firmware, {'repository': DISTRIBUTION}, destination / 'firmware.zip')
     with zipfile.ZipFile(archive) as bundle:
         files = candidates.members(bundle)
@@ -215,9 +231,9 @@ def verify_feed(selection, inputs, destination):
     return manifest
 
 
-def verify_assembly(run_id, destination, promotion_sha=None, artifact_id=None):
+def verify_assembly(run_id, destination, promotion_sha=None, artifact_id=None, run_attempt=None):
     destination.mkdir(parents=True)
-    selection, inputs = read_receipt(run_id, destination, promotion_sha, artifact_id)
+    selection, inputs = read_receipt(run_id, destination, promotion_sha, artifact_id, run_attempt)
     return selection, inputs, verify_feed(selection, inputs, destination)
 
 

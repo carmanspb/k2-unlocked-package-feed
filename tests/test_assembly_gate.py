@@ -184,3 +184,27 @@ class ArtifactCheckpointTests(unittest.TestCase):
         with (patch.object(gate.candidates, 'github_json', side_effect=[self.run, {'artifacts': [self.artifact, dict(self.artifact, id=9)]}]),
               self.assertRaisesRegex(ValueError, 'exactly one')):
             gate.artifact_source(gate.DISTRIBUTION, 7, gate.ASSEMBLE, 'firmware-candidate')
+
+
+class AssemblyAttemptTests(unittest.TestCase):
+    def test_new_selection_uses_successful_job_and_retains_attempt(self):
+        run = {'id': 7, 'run_attempt': 2, 'head_branch': 'develop', 'head_sha': 'a' * 40}
+        artifact = {'id': 8, 'digest': 'sha256:' + 'b' * 64}
+        with (patch.object(gate.candidates, 'github_json', return_value=run),
+              patch.object(gate, 'select_artifact', return_value=artifact) as select):
+            source = gate.artifact_source(gate.DISTRIBUTION, 7, gate.ASSEMBLE, 'firmware-candidate')
+            self.assertEqual(source['run_attempt'], 2)
+            select.assert_called_once_with(gate.DISTRIBUTION, run, 'firmware-candidate',
+                'Validate the selected feed and assemble requested firmware', request=gate.candidates.github_json)
+
+    def test_saved_attempt_and_artifact_are_read_directly_after_a_later_failed_rerun(self):
+        run = {'id': 7, 'run_attempt': 1, 'head_branch': 'develop', 'head_sha': 'a' * 40}
+        artifact = {'id': 8, 'name': 'firmware-candidate', 'digest': 'sha256:' + 'b' * 64,
+                    'workflow_run': {'id': 7}}
+        with (patch.object(gate.candidates, 'github_json', return_value=run) as request,
+              patch.object(gate.candidates, 'artifact_record', return_value=artifact),
+              patch.object(gate, 'select_artifact') as select):
+            source = gate.artifact_source(gate.DISTRIBUTION, 7, gate.ASSEMBLE, 'firmware-candidate', 8, 1)
+            self.assertEqual((source['artifact_id'], source['run_attempt']), (8, 1))
+            request.assert_called_once_with(gate.DISTRIBUTION, 'actions/runs/7/attempts/1')
+            select.assert_not_called()

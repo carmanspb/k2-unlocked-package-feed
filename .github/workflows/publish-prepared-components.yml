@@ -10,6 +10,10 @@ on:
         description: Persisted approved main promotion snapshot for stable retries
         type: string
         default: ''
+      assembly-run-attempt:
+        description: Persisted successful assembly workflow attempt
+        type: string
+        default: ''
       assembly-artifact-id:
         description: Persisted exact firmware candidate artifact ID
         type: string
@@ -87,11 +91,13 @@ jobs:
           ASSEMBLY_RUN_ID: ${{ inputs.assembly-run-id }}
           PROJECTS_JSON: ${{ inputs.projects-json }}
           PROMOTION_SHA: ${{ inputs.promotion-sha }}
+          ASSEMBLY_RUN_ATTEMPT: ${{ inputs.assembly-run-attempt }}
           ASSEMBLY_ARTIFACT_ID: ${{ inputs.assembly-artifact-id }}
         run: |
           python3 scripts/publish_prepared_components.py verify \
             --assembly-run-id "$ASSEMBLY_RUN_ID" --projects-json "$PROJECTS_JSON" \
-            --promotion-sha "$PROMOTION_SHA" --assembly-artifact-id "$ASSEMBLY_ARTIFACT_ID"
+            --promotion-sha "$PROMOTION_SHA" --assembly-artifact-id "$ASSEMBLY_ARTIFACT_ID" \
+            --assembly-run-attempt "$ASSEMBLY_RUN_ATTEMPT"
       - name: Get standalone write access only for selected component repositories
         if: env.HAS_RELEASE_TOKEN != 'true'
         id: write

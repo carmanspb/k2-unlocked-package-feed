@@ -145,9 +145,9 @@ def prepare_project(name, project, selection, feed, work):
             'assets': str(folder / 'assets'), 'channel': selection['channel']}
 
 
-def verify(run_id, selected, destination, promotion_sha=None, artifact_id=None):
+def verify(run_id, selected, destination, promotion_sha=None, artifact_id=None, run_attempt=None):
     chosen = projects(selected)
-    selection, _, feed = gate.verify_assembly(run_id, destination / 'assembly', promotion_sha, artifact_id)
+    selection, _, feed = gate.verify_assembly(run_id, destination / 'assembly', promotion_sha, artifact_id, run_attempt)
     releases = [prepare_project(name, project, selection, feed, destination)
                 for name, project in chosen.items()]
     receipt = {'schema_version': 1, 'assembly_run_id': run_id,
@@ -257,6 +257,7 @@ def main():
     parser.add_argument('--assembly-run-id')
     parser.add_argument('--promotion-sha', default='')
     parser.add_argument('--assembly-artifact-id', default='')
+    parser.add_argument('--assembly-run-attempt', default='')
     parser.add_argument('--projects-json', default='[]')
     parser.add_argument('--work', type=Path, default=Path('work/publication'))
     args = parser.parse_args()
@@ -270,7 +271,7 @@ def main():
             output.write('read=' + ','.join(sorted(set(names) | {'k2-unlocked', 'k2-unlocked-package-feed'})) + '\n')
     elif args.mode == 'verify':
         verify(args.assembly_run_id, json.loads(args.projects_json), args.work.resolve(),
-               args.promotion_sha or None, args.assembly_artifact_id or None)
+               args.promotion_sha or None, args.assembly_artifact_id or None, args.assembly_run_attempt or None)
     else:
         publish(json.loads((args.work / 'verified.json').read_text()))
 
