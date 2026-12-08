@@ -149,7 +149,7 @@ def validate_payload(repository, name, actual, expected, project, collection_sou
         raise ValueError(f'Durable payload source is outside its collection history: {name}')
 
 
-def validate_release(manifest, metadata, release, commit, project, expected, requires):
+def validate_release(manifest, metadata, release, commit, project, expected):
     repository = project['repository']
     if (manifest['schema_version'] != 1 or metadata['schema_version'] != 1
             or manifest['release_tag'] != release['tag_name'] or metadata['release_tag'] != release['tag_name']
@@ -160,10 +160,10 @@ def validate_release(manifest, metadata, release, commit, project, expected, req
     if set(packages) != set(expected):
         raise ValueError('Durable component package inventory differs from signed Feed')
     actual_requires = metadata.get('requires')
-    if (not isinstance(actual_requires, list) or any(not isinstance(item, dict) for item in actual_requires)
-            or sorted(json.dumps(item, sort_keys=True) for item in actual_requires)
-            != sorted(json.dumps(item, sort_keys=True) for item in requires)):
-        raise ValueError('Durable component requirements differ from signed Feed consumers')
+    if (not isinstance(actual_requires, list) or any(not isinstance(item, dict)
+            or not isinstance(item.get('consumer'), str) or not isinstance(item.get('provider'), str)
+            or type(item.get('pull_request')) is not int or item['pull_request'] < 1 for item in actual_requires)):
+        raise ValueError('Durable component requirements are invalid')
     for name, entry in packages.items():
         validate_payload(repository, name, entry, expected[name], project, commit)
     return packages
@@ -178,7 +178,7 @@ def restore_release(source, project, previous, destination, projects):
         work = Path(directory)
         metadata = manifest_file(repository, release, 'release-metadata.json', work / 'metadata')
         manifest = manifest_file(repository, release, manifest_name, work / 'manifest')
-        entries = validate_release(manifest, metadata, release, commit, project, expected, requires)
+        entries = validate_release(manifest, metadata, release, commit, project, expected)
         staging = work / 'payloads'
         staging.mkdir()
         for name, entry in entries.items():
@@ -189,7 +189,9 @@ def restore_release(source, project, previous, destination, projects):
                         durable_source={'repository': repository, 'release_tag': tag, 'release_id': release['id'],
                                         'source_commit': commit})
         manifest['services' if 'services' in project else 'packages'] = copy.deepcopy(expected)
-        metadata.update(source_metadata_commit=metadata['commit'], commit=source['source_commit'], requires=requires)
+        metadata.update(source_metadata_commit=metadata['commit'],
+                        source_metadata_requires=copy.deepcopy(metadata['requires']),
+                        commit=source['source_commit'], requires=requires)
         (staging / manifest_name).write_text(json.dumps(manifest, indent=2) + '\n')
         (staging / 'release-metadata.json').write_text(json.dumps(metadata, indent=2) + '\n')
         (staging / 'release-notes.md').write_text(release.get('body') or '')
