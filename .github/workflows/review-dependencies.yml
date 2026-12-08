@@ -32,6 +32,7 @@ permissions:
 jobs:
   plan:
     name: Resolve and display complete package dependencies
+    environment: release-orchestration
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
