@@ -59,3 +59,12 @@ python3 -B -m unittest discover -s tests -p test_release_version_action.py -v
 
 All integration tests must pass. The ordinary unit suite skips these
 external-calculator tests when the environment variable is absent.
+
+## Fork tag ownership
+
+Pass `tag-prefix: k2-v` for a fork that retains upstream `v` tags. The pinned
+native calculator then uses only `k2-v` stable tags as its baseline. Upstream
+tags stay visible and cannot silently select the first K2 version. An absent
+baseline is exposed as an empty `previous-version`, even though the native
+calculator reports its internal `0.0.0` sentinel. A real tagged `0.0.0` remains
+a baseline. Set the owner-selected initial version in the channel allocator.

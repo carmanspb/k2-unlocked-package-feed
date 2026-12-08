@@ -22,7 +22,7 @@ class ReleaseVersionActionTests(unittest.TestCase):
         self.upstream = Path(UPSTREAM).resolve()
         action = yaml.safe_load(ACTION.read_text())
         self.default_path = action["inputs"]["change-path"]["default"]
-        self.config = action["runs"]["steps"][0]
+        self.config = next(step for step in action["runs"]["steps"] if step.get("id") == "version")
         pin = self.config["uses"].split("@")[1]
         actual = subprocess.check_output(
             ["git", "-C", str(self.upstream), "rev-parse", "HEAD"], text=True
@@ -49,9 +49,9 @@ class ReleaseVersionActionTests(unittest.TestCase):
         self.git("add", path)
         self.git("commit", "-qm", message)
 
-    def calculate(self, path=None, namespace=""):
+    def calculate(self, path=None, namespace="", prefix="v"):
         inputs = {**self.defaults, **self.config["with"],
-                  "change_path": self.default_path if path is None else path, "namespace": namespace, "branch": "HEAD"}
+                  "change_path": self.default_path if path is None else path, "namespace": namespace, "branch": "HEAD", "tag_prefix": prefix}
         output = self.root / "action-output"
         output.write_text("")
         env = {key: value for key, value in os.environ.items() if not key.startswith("INPUT_")}
@@ -125,3 +125,18 @@ class ReleaseVersionActionTests(unittest.TestCase):
         result = self.calculate()
         self.assertEqual(result["version_tag"], "v1.2.4")
         self.assertEqual(result["changed"], "true")
+
+    def test_fork_prefix_ignores_reachable_upstream_stable_tags(self):
+        self.git("tag", "v99.0.0")
+        result = self.calculate(prefix="k2-v")
+        self.assertEqual(result["previous_commit"], "")
+        self.assertEqual(result["previous_version"], "0.0.0")
+        self.assertNotEqual(result["version_tag"], "k2-v99.0.0")
+
+    def test_fork_prefix_uses_only_its_own_stable_baseline(self):
+        self.git("tag", "k2-v0.4.0")
+        self.git("tag", "v99.0.0")
+        self.commit("fix: repair K2 runtime", "src/service")
+        result = self.calculate(prefix="k2-v")
+        self.assertEqual(result["previous_version"], "0.4.0")
+        self.assertEqual(result["version_tag"], "k2-v0.4.1")

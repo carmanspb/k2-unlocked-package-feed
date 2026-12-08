@@ -5,6 +5,13 @@ inputs:
     description: Space-separated payload and shared build paths, relative to the repository root
     required: false
     default: '. :(top,exclude,glob)*.md :(exclude)docs/** :(exclude).agents/**'
+  source-sha:
+    description: Verified source commit (HEAD or a full lowercase commit SHA)
+    required: false
+    default: HEAD
+  tag-prefix:
+    description: Stable tag prefix owned by this project
+    default: v
   namespace:
     description: Optional independently versioned service suffix for stable tags
     required: false
@@ -33,15 +40,21 @@ outputs:
     value: ${{ steps.version.outputs.previous_commit }}
   previous-version:
     description: Previous stable baseline version
-    value: ${{ steps.version.outputs.previous_version }}
+    value: ${{ steps.version.outputs.previous_commit != '' && steps.version.outputs.previous_version || '' }}
 runs:
   using: composite
   steps:
+    - name: Validate version source
+      shell: bash
+      env:
+        VERSION_SOURCE: ${{ inputs.source-sha }}
+      run: '[[ "$VERSION_SOURCE" == HEAD || "$VERSION_SOURCE" =~ ^[0-9a-f]{40}$ ]]'
     - name: Calculate semantic version
       id: version
       uses: PaulHatch/semantic-version@5ae1354e589c5a67345fb2c6e65b025ff676d7c7 # v6.0.7
       with:
-        tag_prefix: v
+        branch: ${{ inputs.source-sha }}
+        tag_prefix: ${{ inputs.tag-prefix }}
         change_path: ${{ inputs.change-path }}
         namespace: ${{ inputs.namespace }}
         major_pattern: '/^[a-z]+(\([^\r\n]+\))?!:|^BREAKING[ -]CHANGE:/'
