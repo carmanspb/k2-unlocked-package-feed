@@ -261,7 +261,7 @@ def restart_hook(work, name, version, payload, services, *, fail_fast=False):
 
 
 def build_package(work, image, name, version, payload, dependencies, output, services=(),
-                  *, architecture=None, license="GPL-3.0-only", origin=SERVICES, fail_fast=False):
+                  *, architecture=None, license="GPL-3.0-only", origin=SERVICES, fail_fast=False, replaces=()):
     args = ["apk", "mkpkg", "--compat", "3.0.0",
             "--info", f"name:{name}", "--info", f"version:{version}",
             "--info", f"arch:{architecture or ARCH}", "--info", f"license:{license}",
@@ -270,6 +270,8 @@ def build_package(work, image, name, version, payload, dependencies, output, ser
             "--output", f"/work/{output.relative_to(work)}"]
     if dependencies:
         args += ["--info", f"depends:{' '.join(dependencies)}"]
+    if replaces:
+        args += ["--info", f"replaces:{' '.join(replaces)}"]
     args += restart_hook(work, name, version, payload, services, fail_fast=fail_fast)
     # Copy into the container so matching root ownership is encoded in the APK,
     # independently of the CI user's UID. Preserve executable and data modes.
@@ -824,7 +826,8 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
                           layouts[name].get("restart_services", []),
                           architecture=service["architecture"], license=service["license"],
                           origin=repo.split("/")[-1],
-                          fail_fast=layouts[name].get("restart_fail_fast", False))
+                          fail_fast=layouts[name].get("restart_fail_fast", False),
+                          replaces=layouts[name].get("replaces", []))
             packages[name] = {"version": package_version, "asset": asset,
                               "sha256": digest(folder / asset), "inputs": inputs,
                               "source_repository": repo, "source_release": service["release_tag"],
