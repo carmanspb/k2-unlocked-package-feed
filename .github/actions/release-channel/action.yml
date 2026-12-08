@@ -13,6 +13,9 @@ inputs:
   channel:
     description: alpha, beta, or stable
     required: true
+  tag-prefix:
+    description: Tag prefix owned by this project (defaults to v)
+    default: v
   namespace:
     description: Optional independently versioned service tag suffix
     default: ''
@@ -58,6 +61,7 @@ runs:
         RELEASE_REPOSITORY: ${{ inputs.repository }}
         BASE_VERSION: ${{ inputs.base-version }}
         RELEASE_CHANNEL: ${{ inputs.channel }}
+        TAG_PREFIX: ${{ inputs.tag-prefix }}
         SERVICE_NAMESPACE: ${{ inputs.namespace }}
         PREVIOUS_VERSION: ${{ inputs.previous-version }}
         INITIAL_VERSION: ${{ inputs.initial-version }}

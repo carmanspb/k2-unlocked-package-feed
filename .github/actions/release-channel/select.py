@@ -17,7 +17,9 @@ def stable_version(value):
 
 
 def select(base, channel, tags, releases, *, namespace="", previous="", initial="",
-           platform=False, manual=""):
+           platform=False, manual="", tag_prefix="v"):
+    if not isinstance(tag_prefix, str) or not re.fullmatch(r"[a-z][a-z0-9-]*v", tag_prefix) and tag_prefix != "v":
+        raise ValueError("Invalid release tag prefix")
     if channel not in {"alpha", "beta", "stable"}:
         raise ValueError("Select alpha, beta, or stable")
     if namespace and not NAMESPACE.fullmatch(namespace):
@@ -43,15 +45,18 @@ def select(base, channel, tags, releases, *, namespace="", previous="", initial=
     elif platform and major:
         raise ValueError("Platform major release requires explicit manual version selection")
     names = set(tags)
-    for release in releases:
-        names.add(release['tag_name'])
+    release_names = {release['tag_name'] for release in releases}
+    names.update(release_names)
     suffix = f'-{namespace}' if namespace else ''
     version = base
     if channel != 'stable':
-        pattern = re.compile(rf"v{re.escape(base)}-{channel}\.([1-9][0-9]*){re.escape(suffix)}")
+        pattern = re.compile(rf"{re.escape(tag_prefix)}{re.escape(base)}-{channel}\.([1-9][0-9]*){re.escape(suffix)}")
         numbers = [int(match[1]) for name in names if (match := pattern.fullmatch(name))]
+        if tag_prefix != 'v':
+            legacy = re.compile(rf"v{re.escape(base)}-{channel}\.([1-9][0-9]*){re.escape(suffix)}")
+            numbers.extend(int(match[1]) for name in release_names if (match := legacy.fullmatch(name)))
         version = f"{base}-{channel}.{max(numbers, default=0) + 1}"
-    tag = f'v{version}{suffix}'
+    tag = f'{tag_prefix}{version}{suffix}'
     return {'version': version, 'tag': tag, 'base-version': base,
             'draft': channel != 'stable', 'prerelease': channel != 'stable',
             'exists': tag in names}
@@ -75,7 +80,8 @@ def main():
         previous=os.environ.get('PREVIOUS_VERSION', ''),
         initial=os.environ.get('INITIAL_VERSION', ''),
         platform=os.environ.get('PLATFORM_RELEASE') == 'true',
-        manual=os.environ.get('MANUAL_PLATFORM_VERSION', ''))
+        manual=os.environ.get('MANUAL_PLATFORM_VERSION', ''),
+        tag_prefix=os.environ.get('TAG_PREFIX', 'v'))
     with Path(os.environ['GITHUB_OUTPUT']).open('a') as output:
         for key, value in result.items():
             output.write(f'{key}={json.dumps(value) if isinstance(value, bool) else value}\n')

@@ -50,3 +50,13 @@ Run the focused checks from Package Feed.
 ```sh
 python3 -B -m unittest discover -s tests -p test_release_channel.py -v
 ```
+
+## Fork tag ownership
+
+Set `tag-prefix: k2-v` for forks whose upstream owns `v` tags. The returned
+`version` stays numeric, for example `1.0.0-alpha.4`; `tag` includes the prefix.
+The first K2 version still requires `initial-version`. Existing legacy `v`
+Releases in this repository reserve prerelease sequence numbers during migration;
+unowned upstream Git tags do not reserve those legacy counters. Future stable
+calculations use only the configured prefix. The default prefix and independently
+versioned service namespaces remain unchanged.

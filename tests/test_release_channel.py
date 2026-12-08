@@ -70,3 +70,16 @@ class ChannelTests(unittest.TestCase):
     def test_malformed_candidate_tags_do_not_affect_numbering(self):
         result = self.select('alpha', ['v1.4.0-alpha.01', 'v1.4.0-alpha.x', 'v1.4.0-alpha.1junk'])
         self.assertEqual(result['tag'], 'v1.4.0-alpha.1')
+
+    def test_fork_initial_seed_ignores_upstream_tags_but_reserves_own_legacy_releases(self):
+        result = MODULE.select('', 'alpha', ['v99.0.0', 'v1.0.0-alpha.99'],
+            [{'tag_name': 'v1.0.0-alpha.3'}], initial='1.0.0', tag_prefix='k2-v')
+        self.assertEqual(result['tag'], 'k2-v1.0.0-alpha.4')
+        self.assertEqual(result['version'], '1.0.0-alpha.4')
+        self.assertEqual(MODULE.select('', 'stable', ['v99.0.0'], [],
+            initial='1.0.0', tag_prefix='k2-v')['tag'], 'k2-v1.0.0')
+
+    def test_prefix_default_and_namespace_counters_stay_independent(self):
+        self.assertEqual(self.select('alpha', tag_prefix='k2-v', namespace='k2-network')['tag'],
+                         'k2-v1.4.0-alpha.1-k2-network')
+        with self.assertRaises(ValueError): self.select('stable', tag_prefix='../v')
