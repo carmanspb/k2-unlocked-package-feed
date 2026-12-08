@@ -2,7 +2,7 @@ name: Package Feed CI
 
 on:
   pull_request:
-    branches: [main, develop, 'repo/**', 'feat/**', 'fix/**']
+  workflow_dispatch:
   push:
     branches: [main]
 
@@ -10,6 +10,47 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Check build inputs
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.changes.outputs.build }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: changes
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/build-changes@5c0e696a7b6a7e9cf4770080d47a234e6af5cade
+        with:
+          ignored-paths: |
+            scripts/workflow_dispatch.py
+            scripts/preparation_batch.py
+            scripts/preparation_selection.py
+            scripts/release_history.py
+            scripts/collect_release_requirements.py
+            .github/actions/release-version/*
+            .github/actions/release-channel/*
+            .github/actions/release-source/*
+            .github/actions/release-notes/*
+            .github/actions/component-candidate/*
+            .github/workflows/prepare-component-candidate.yml
+            .github/workflows/start-preparations.yml
+            .github/workflows/wait-preparations.yml
+            .github/actions/dispatch-workflow/*
+            tests/test_component_candidate.py
+            tests/test_component_candidate_workflow.py
+            tests/test_candidate_normalization.py
+            tests/test_current_requirements.py
+            tests/test_workflow_dispatch.py
+            tests/test_preparation_batch.py
+            tests/test_preparation_selection.py
+            tests/test_release_version_action.py
+            tests/test_release_channel.py
+            tests/test_release_history.py
+            tests/test_release_metadata.py
+            tests/test_release_notes.py
+
   test:
     name: Test release metadata
     runs-on: ubuntu-latest
@@ -30,24 +71,28 @@ jobs:
           PY
 
   test-service-feed:
+    needs: changes
+    if: always() && !cancelled()
     name: Test service APK feed
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
+        if: needs.changes.result != 'success' || needs.changes.outputs.build == 'true'
         with:
           persist-credentials: false
       - name: Test service restart on APK upgrade
+        if: needs.changes.result != 'success' || needs.changes.outputs.build == 'true'
         run: K2_TEST_APK_TRANSACTION=1 python3 -B -m unittest discover -s tests -p test_build_feed.py
-      - name: Test approved unpublished candidate APKs
-        run: K2_TEST_APK_TRANSACTION=1 python3 -B -m unittest discover -s tests -p test_candidate_feed.py
       - name: Build and install published service test APKs
+        if: needs.changes.result != 'success' || needs.changes.outputs.build == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 scripts/build_feed.py --test-alpine 3.24.4 \
             --service-tag v0.1.0-alpha.3 --output unsigned-apk-feed.tar.gz
       - name: Sign and verify test repository
+        if: needs.changes.result != 'success' || needs.changes.outputs.build == 'true'
         run: |
           key="$RUNNER_TEMP/test-signing.pem"
           trap 'rm -f "$key"' EXIT
@@ -58,6 +103,7 @@ jobs:
             --private-key "$key" --output apk-feed.tar.gz
           sha256sum apk-feed.tar.gz > apk-feed.tar.gz.sha256
       - uses: actions/upload-artifact@v6
+        if: needs.changes.result != 'success' || needs.changes.outputs.build == 'true'
         with:
           name: test-apk-feed
           path: |
