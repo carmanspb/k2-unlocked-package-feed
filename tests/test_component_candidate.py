@@ -278,6 +278,31 @@ class CandidateTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
 
 
+    def test_fork_manifest_separates_numeric_version_from_exact_release_tag(self):
+        assets = self.root / 'release-assets'
+        assets.mkdir()
+        (assets / 'component.tar.gz').write_bytes(b'payload')
+        candidate.finalize(assets, 'owner/repo', self.source, 'k2-v1.0.0-alpha.4',
+            'example', 'noarch', self.identity, {}, prefix='k2-v')
+        manifest = json.loads((assets / 'component-manifest.json').read_text())
+        self.assertEqual(manifest['release_tag'], 'k2-v1.0.0-alpha.4')
+        self.assertEqual(manifest['packages']['example']['version'], '1.0.0-alpha.4')
+
+    def test_project_map_is_prefix_authority_and_rejects_identity_mismatch(self):
+        self.assertEqual(candidate.configured_prefix('carmanspb/k2-unlocked-fluidd',
+            'k2-unlocked-fluidd', 'noarch'), 'k2-v')
+        self.assertEqual(candidate.configured_prefix('carmanspb/k2-unlocked-config',
+            'k2-unlocked-config', 'noarch'), 'v')
+        with self.assertRaises(ValueError):
+            candidate.configured_prefix('carmanspb/k2-unlocked-fluidd', 'k2-unlocked-config', 'noarch')
+
+    def test_fork_unchanged_selection_accepts_owned_legacy_release_history(self):
+        releases = [{'tag_name': 'v1.0.0-alpha.4', 'draft': True}]
+        with patch.object(candidate, 'release_source', return_value=self.source):
+            selected = candidate.unchanged_release('owner/repo', self.source, 'alpha', 'example',
+                'noarch', lambda *args: releases, prefix='k2-v')
+        self.assertEqual(selected, 'v1.0.0-alpha.4')
+
+
 if __name__ == '__main__':
     unittest.main()
-

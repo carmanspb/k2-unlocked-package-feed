@@ -2,7 +2,7 @@ name: Reuse component candidate payload
 description: Reuse identical verified payload bytes or record a freshly built candidate
 inputs:
   mode:
-    description: baseline, restore, metadata in the trusted reader, or finalize after packaging
+    description: configuration, baseline, restore, metadata in the trusted reader, or finalize after packaging
     required: true
   source-sha:
     description: Verified effective source commit
@@ -32,6 +32,9 @@ inputs:
     description: Candidate output directory
     default: release-assets
 outputs:
+  tag-prefix:
+    description: Release tag prefix from the shared project configuration
+    value: ${{ steps.candidate.outputs.tag-prefix }}
   unchanged-tag:
     description: Existing channel version with identical source inputs
     value: ${{ steps.candidate.outputs.unchanged-tag }}
