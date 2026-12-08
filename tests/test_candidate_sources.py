@@ -107,6 +107,32 @@ class CandidateTests(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, 'selected build'):
             MODULE.validate_source(SOURCE, PROJECT)
 
+    def test_frozen_successful_attempt_survives_a_later_failed_rerun(self):
+        source = dict(SOURCE, run_attempt=1)
+        run = {'id': 123, 'run_attempt': 1, 'status': 'completed', 'conclusion': 'success', 'event': 'push',
+               'head_repository': {'full_name': SOURCE['repository']}, 'head_sha': SOURCE['source_commit'],
+               'head_branch': 'develop', 'path': SOURCE['workflow']}
+        record = {'expired': False, 'workflow_run': {'id': 123, 'head_sha': 'a' * 40},
+                  'digest': 'sha256:' + SOURCE['sha256']}
+        endpoints = []
+        def request(repository, endpoint):
+            endpoints.append(endpoint)
+            if endpoint == 'actions/runs/123':
+                return dict(run, run_attempt=2, conclusion='failure')
+            if endpoint == 'actions/runs/123/attempts/1':
+                return run
+            if endpoint == 'actions/artifacts/456':
+                return record
+            self.fail(endpoint)
+        with patch.object(MODULE, 'github_json', side_effect=request):
+            MODULE.validate_source(source, PROJECT)
+            with self.assertRaisesRegex(ValueError, 'trusted source'):
+                MODULE.validate_source(SOURCE, PROJECT)
+        self.assertEqual(endpoints[:2], ['actions/runs/123/attempts/1', 'actions/artifacts/456'])
+        with patch.object(MODULE, 'github_json', return_value=dict(run, run_attempt=2)), \
+                self.assertRaisesRegex(ValueError, 'run attempt differs'):
+            MODULE.validate_source(source, PROJECT)
+
     def test_main_candidate_requires_the_normalized_promotion_source(self):
         source = dict(SOURCE, branch='main', workflow_commit='c' * 40)
         run = {'status': 'completed', 'conclusion': 'success', 'event': 'workflow_dispatch',

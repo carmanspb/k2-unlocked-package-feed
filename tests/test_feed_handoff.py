@@ -22,7 +22,7 @@ HANDOFF = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(HANDOFF)
 PROJECT = 'k2-unlocked-camera'
 PROJECTS = {PROJECT: {'repository': 'carmanspb/' + PROJECT, 'package': PROJECT}}
-RUN = {'id': 41, 'status': 'completed', 'conclusion': 'success', 'event': 'workflow_dispatch',
+RUN = {'id': 41, 'run_attempt': 1, 'status': 'completed', 'conclusion': 'success', 'event': 'workflow_dispatch',
        'head_repository': {'full_name': HANDOFF.FEED}, 'head_branch': 'main',
        'path': HANDOFF.WORKFLOW, 'head_sha': 'a' * 40}
 
@@ -82,9 +82,27 @@ class FeedHandoffTests(unittest.TestCase):
     def run_prepare(self, root, *, mutate=None, manual=False):
         artifacts, archives = fixture(root, mutate, manual)
         with patch.object(HANDOFF, 'github_json', side_effect=[RUN, {'artifacts': artifacts}]), \
+                patch.object(HANDOFF, 'select_artifact', side_effect=lambda repo, run, name, labels, **kwargs: next(x for x in artifacts if x['name'] == name)), \
                 patch.object(HANDOFF, 'read_archive', side_effect=lambda source, target: archives[source['artifact_id']]) as downloads:
             candidate = HANDOFF.prepare(41, PROJECTS, root / 'handoff')
         return candidate, downloads.call_count
+
+    def test_discovery_uses_successful_sign_job_interval_and_pins_attempt(self):
+        run = dict(RUN, run_attempt=2)
+        job = {'name': 'Sign and verify candidate APK repository', 'run_id': run['id'],
+               'head_sha': run['head_sha'], 'status': 'completed', 'conclusion': 'success',
+               'started_at': '2026-12-07T02:00:00Z', 'completed_at': '2026-12-07T02:02:00Z'}
+        old = {'id': 999, 'name': 'candidate-apk-feed', 'created_at': '2026-12-07T01:01:00Z',
+               'digest': 'sha256:' + 'b' * 64, 'expired': False,
+               'workflow_run': {'id': run['id'], 'head_sha': run['head_sha']}}
+        new = dict(old, id=20, created_at='2026-12-07T02:01:00Z')
+        with patch.object(HANDOFF, 'github_json', return_value={'jobs': [job]}):
+            source = HANDOFF.artifact_source(run, [old, new], 'candidate-apk-feed')
+        self.assertEqual(source['artifact_id'], 20)
+        self.assertEqual(source['run_attempt'], 2)
+        with patch.object(HANDOFF, 'github_json', return_value=RUN) as request:
+            self.assertEqual(HANDOFF.verified_run(41, 1), RUN)
+        request.assert_called_once_with(HANDOFF.FEED, 'actions/runs/41/attempts/1')
 
     def test_exact_successful_feed_produces_versionless_root_handoff(self):
         with tempfile.TemporaryDirectory() as temp:
