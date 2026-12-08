@@ -12,6 +12,11 @@ import tempfile
 import tomllib
 from pathlib import Path
 
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from release_tags import version_from_tag
+
 OWNER = "carmanspb"
 PLATFORM = "k2-unlocked-platform"
 SERVICES = "k2-unlocked-platform-services"
@@ -114,7 +119,7 @@ def read_component(repo, release, path, project, *, historical=False):
         if not service_bundle and (entry["architecture"] != project["architecture"]
                                    or entry["source_commit"] != source
                                    or entry["release_tag"] != release["tag_name"]
-                                   or apk_version(entry["version"]) != apk_version(release["tag_name"])):
+                                   or apk_version(entry["version"]) != apk_version(version_from_tag(release["tag_name"], project))):
             raise ValueError(f"Component release details differ for {name}")
         entry["repository"] = repo
         entry["architecture"] = project.get("service_architectures", {}).get(name, project.get("architecture", ARCH))

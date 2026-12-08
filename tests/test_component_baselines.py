@@ -78,6 +78,19 @@ def fixtures(services=False):
 
 
 class ComponentBaselineTests(unittest.TestCase):
+    def test_configured_prefix_recovers_exact_numeric_payload_identity(self):
+        source, project, previous, manifest, metadata, release = fixtures()
+        tag = 'k2-v1.0.0-alpha.1'
+        project['tag_prefix'] = 'k2-v'
+        source['fallback_release_tag'] = tag
+        previous['component_releases'][project['repository'].split('/')[-1]] = tag
+        previous['candidate_sources']['packages']['k2-unlocked-example']['release_tag'] = tag
+        manifest['release_tag'] = metadata['release_tag'] = release['tag_name'] = tag
+        manifest['packages']['k2-unlocked-example']['release_tag'] = tag
+        (packages, _), output, _ = self.recover((source, project, previous, manifest, metadata, release))
+        self.assertEqual(packages['k2-unlocked-example']['version'], '1.0.0-alpha.1')
+        self.assertEqual((output / 'k2-unlocked-example.tar.gz').read_bytes(), PAYLOAD + b'\0')
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
