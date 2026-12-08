@@ -195,6 +195,37 @@ def write_component_version(payload, layout, version):
         marker.write(version + "\n")
 
 
+def write_settings_manifest(payload, layout):
+    """Derive one package-owned provisioning manifest from the actual mapped defaults."""
+    scope = layout.get("settings_scope")
+    if not scope:
+        return
+    if not re.fullmatch(r"[a-z][a-z0-9-]*", scope):
+        raise ValueError(f"Invalid settings scope: {scope}")
+    prefix = "klipper" if scope == "printer" else scope
+    defaults = payload / "etc/k2-unlocked/defaults"
+    directory = defaults / prefix
+    sources = {path.relative_to(defaults).as_posix() for path in directory.rglob("*") if path.is_file()}
+    mappings = dict(layout.get("settings_models", {}))
+    for source, target in mappings.items():
+        if not source.startswith(prefix + "/") or not target.startswith(prefix + "/") or "{model}" not in source:
+            raise ValueError(f"Invalid model settings mapping: {source}")
+        for model in ("K2Plus", "K2Pro"):
+            selected = source.replace("{model}", model)
+            if selected not in sources:
+                raise ValueError(f"Missing model setting default: {selected}")
+            sources.remove(selected)
+    mappings.update({source: source for source in sources})
+    if not mappings or len(set(mappings.values())) != len(mappings):
+        raise ValueError(f"Missing or duplicate settings targets: {scope}")
+    output = defaults / "manifests" / (scope + ".json")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with output.open("x") as stream:
+        json.dump([{"source": source, "target": target} for source, target in sorted(mappings.items())],
+                  stream, indent=2)
+        stream.write("\n")
+
+
 def platform_database(archive, destination, version):
     """Copy only APK state and read the actual Platform build identity."""
     destination.mkdir()
@@ -233,15 +264,19 @@ def docker(work, image, *args):
                "-v", f"{work}:/work", image, *args)
 
 
-def restart_hook(work, name, version, payload, services, *, fail_fast=False):
+def restart_hook(work, name, version, payload, services, *, fail_fast=True, settings_scope=None):
     """Watch a package-private directory so its restart runs after the transaction."""
-    if not services:
+    if not services and not settings_scope:
         return []
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name):
         raise ValueError(f"Invalid restart package name: {name}")
     for service in services:
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", service):
             raise ValueError(f"Invalid OpenRC service name: {service}")
+    if settings_scope and not re.fullmatch(r"[a-z][a-z0-9-]*", settings_scope):
+        raise ValueError(f"Invalid settings scope: {settings_scope}")
+    provision = (f'k2-application-settings -scope {settings_scope} || exit $?\n'
+                 if settings_scope else "")
     marker = Path("usr/share/k2-unlocked/apk-restart") / name
     (payload / marker).mkdir(parents=True)
     (payload / marker / "version").write_text(version + "\n")
@@ -249,8 +284,9 @@ def restart_hook(work, name, version, payload, services, *, fail_fast=False):
     hook.parent.mkdir(exist_ok=True)
     hook.write_text(
         "#!/bin/sh\n"
-        "command -v rc-service >/dev/null 2>&1 || exit 0\n"
-        "status=0\n"
+        + provision
+        + ("command -v rc-service >/dev/null 2>&1 || exit 1\n" if services else "")
+        + "status=0\n"
         + "".join(f'rc-service --ifstarted {service} restart || '
                   + ('exit 1\n' if fail_fast else 'status=1\n')
                   for service in services)
@@ -261,7 +297,7 @@ def restart_hook(work, name, version, payload, services, *, fail_fast=False):
 
 
 def build_package(work, image, name, version, payload, dependencies, output, services=(),
-                  *, architecture=None, license="GPL-3.0-only", origin=SERVICES, fail_fast=False, replaces=()):
+                  *, architecture=None, license="GPL-3.0-only", origin=SERVICES, fail_fast=True, replaces=(), settings_scope=None):
     args = ["apk", "mkpkg", "--compat", "3.0.0",
             "--info", f"name:{name}", "--info", f"version:{version}",
             "--info", f"arch:{architecture or ARCH}", "--info", f"license:{license}",
@@ -272,7 +308,7 @@ def build_package(work, image, name, version, payload, dependencies, output, ser
         args += ["--info", f"depends:{' '.join(dependencies)}"]
     if replaces:
         args += ["--info", f"replaces:{' '.join(replaces)}"]
-    args += restart_hook(work, name, version, payload, services, fail_fast=fail_fast)
+    args += restart_hook(work, name, version, payload, services, fail_fast=fail_fast, settings_scope=settings_scope)
     # Copy into the container so matching root ownership is encoded in the APK,
     # independently of the CI user's UID. Preserve executable and data modes.
     docker(work, image, "sh", "-ec", """
@@ -524,6 +560,19 @@ def candidate_components(selection, projects, work, component_baselines=None):
     return services, requirements, component_releases, payloads
 
 
+def configured_requirements(services, config=None):
+    """Expand shared package lifecycle requirements into reviewed PR requirements."""
+    if config is None:
+        path = Path(__file__).resolve().parents[1] / "config/dependencies/defaults.toml"
+        config = tomllib.loads(path.read_text())
+    return [
+        {"consumer": consumer, "provider": provider, "pull_request": row["pull_request"]}
+        for row in config.get("required_changes", [])
+        for consumer in row["consumers"] if consumer in services
+        for provider in row["providers"]
+    ]
+
+
 def prepare_candidate_inputs(selection, projects, work, component_baselines=None):
     if selection.get('schema_version') != 1 or selection.get('channel') not in {'alpha', 'beta', 'stable'}:
         raise ValueError('Select a valid candidate channel and schema')
@@ -537,6 +586,7 @@ def prepare_candidate_inputs(selection, projects, work, component_baselines=None
     platform, platform_commit, archive = (candidate_platform(selection, work, component_baselines)
                                           if component_baselines is not None else candidate_platform(selection, work))
     services, requirements, component_releases, payloads = candidate_components(selection, projects, work, component_baselines)
+    requirements = requirements + configured_requirements(services)
     sources = {'schema_version': 1,
                'platform': {'version': version, 'source_commit': platform_commit, 'sha256': digest(archive)},
                'packages': services, 'requires': requirements}
@@ -688,6 +738,8 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
                 prior_entries, _ = read_component(
                     repo, prior, work / "history" / project_name / tag, project, historical=True)
                 history[repo].append(prior_entries)
+        if not candidate:
+            requirements.extend(configured_requirements(services))
         if not set(services) <= layouts.keys():
             raise ValueError("Missing package installation layout")
 
@@ -822,11 +874,13 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
             payload.parent.mkdir(exist_ok=True)
             install_payload(archive, payload, layouts[name])
             write_component_version(payload, layouts[name], version)
+            write_settings_manifest(payload, layouts[name])
             build_package(work, image, name, package_version, payload, dependencies[name], folder / asset,
                           layouts[name].get("restart_services", []),
                           architecture=service["architecture"], license=service["license"],
                           origin=repo.split("/")[-1],
-                          fail_fast=layouts[name].get("restart_fail_fast", False),
+                          fail_fast=layouts[name].get("restart_fail_fast", True),
+                          settings_scope=layouts[name].get("settings_scope"),
                           replaces=layouts[name].get("replaces", []))
             packages[name] = {"version": package_version, "asset": asset,
                               "sha256": digest(folder / asset), "inputs": inputs,
