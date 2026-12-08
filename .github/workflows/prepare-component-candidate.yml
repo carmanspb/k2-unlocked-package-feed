@@ -188,7 +188,7 @@ jobs:
           retention-days: 1
 
   prepare:
-    name: Prepare component payload
+    name: Prepare component payload ${{ needs.resolve.outputs.tag }}
     needs: resolve
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -277,3 +277,36 @@ jobs:
                                  ('Reused payload', 'REUSED'), ('Request', 'REQUEST_ID')]:
                   report.write(f'{label}: `{os.environ[key]}`\n\n')
           PY
+
+  draft:
+    name: Preserve verified draft ${{ needs.prepare.outputs.tag }}
+    needs: prepare
+    if: needs.prepare.outputs.release-required == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+      pull-requests: read
+    steps:
+      - name: Check out trusted shared release tooling
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: carmanspb/k2-unlocked-package-feed
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+      - name: Download exact verified component assets
+        uses: actions/download-artifact@v7
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.artifact-id }}
+          merge-multiple: true
+          path: release-assets
+      - name: Preserve prepared assets without publishing or tagging
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE: ${{ inputs.package }}
+          CHANNEL: ${{ inputs.channel }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          SOURCE_SHA: ${{ needs.prepare.outputs.source-sha }}
+          ARTIFACT_DIGEST: ${{ needs.prepare.outputs.artifact-sha256 }}
+        run: python3 scripts/publish_prepared_components.py draft --work release-assets

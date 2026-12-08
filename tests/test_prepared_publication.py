@@ -257,6 +257,31 @@ class PreparedPublicationTests(unittest.TestCase):
                 self.assertNotIn(('carmanspb/' + SERVICES, 'v' + self.version() + '-k2-system'), self.tags)
                 shutil.rmtree(self.root / 'verified')
 
+    def test_prepare_draft_preserves_candidate_without_tags_and_finalizes_later(self):
+        for channel in ("alpha", "stable"):
+            with self.subTest(channel=channel):
+                self.channel = channel
+                self.fixture()
+                receipt = self.verify()
+                record = next(row for row in receipt['releases'] if row['repository'].endswith(CAMERA))
+                with (patch.object(publisher, 'projects', return_value=self.config),
+                      patch.object(candidates, 'github_json', side_effect=self.api),
+                      patch.object(publisher, 'existing_release', return_value=None),
+                      patch.object(publisher.subprocess, 'check_output', side_effect=self.create),
+                      patch.object(publisher.subprocess, 'run', side_effect=self.mutate)):
+                    draft = publisher.preserve_component_draft(
+                        record['repository'], CAMERA, channel, record['tag'],
+                        record['source']['source_commit'], record['source']['sha256'], Path(record['assets']))
+                self.assertTrue(draft['draft'])
+                self.assertEqual(draft['prerelease'], channel != 'stable')
+                self.assertFalse(self.tags)
+                self.assertEqual({asset['name'] for asset in draft['assets']}, set(record['checksums']))
+                self.publish(receipt)
+                self.assertEqual(self.releases[record['repository'], record['tag']]['draft'], channel != 'stable')
+                self.tags.clear()
+                self.releases.clear()
+                shutil.rmtree(self.root / 'verified')
+
     def test_stable_uses_canonical_tags_and_publishes_after_verified_uploads(self):
         self.channel = 'stable'
         self.fixture()
