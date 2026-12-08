@@ -16,7 +16,7 @@ import zipfile
 
 from build_feed import approved_candidate_dependencies, digest
 from candidate_sources import artifact_record, download_candidate, github_json, members, read_json
-from candidate_artifacts import records, select_artifact
+from candidate_artifacts import EMITTING_JOBS, records, select_artifact
 
 FEED = 'carmanspb/k2-unlocked-package-feed'
 DISTRIBUTION = 'carmanspb/k2-unlocked'
@@ -43,10 +43,7 @@ def verified_run(run_id, attempt=None):
 
 
 def artifact_source(run, available, name):
-    labels = {'candidate-package-sources': 'Verify complete candidate source selection',
-              'candidate-apk-feed': 'Sign and verify candidate APK repository',
-              'dependency-plan': 'Resolve and display complete package dependencies'}
-    artifact = select_artifact(FEED, run, name, labels[name], request=github_json, artifacts=available)
+    artifact = select_artifact(FEED, run, name, EMITTING_JOBS[name], request=github_json, artifacts=available)
     checksum = artifact.get('digest', '').removeprefix('sha256:')
     if not HASH.fullmatch(checksum):
         raise ValueError('Preparation artifact lacks its immutable API digest')
