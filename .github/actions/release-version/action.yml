@@ -4,7 +4,7 @@ inputs:
   change-path:
     description: Space-separated payload and shared build paths, relative to the repository root
     required: false
-    default: '. :(top,exclude,glob)*.md :(exclude)docs/** :(exclude).agents/**'
+    default: '. :(exclude)docs/** :(exclude).agents/** :(exclude).github/workflows/** :(exclude).github/rulesets/** :(exclude).github/ISSUE_TEMPLATE/** :(exclude)tests/** :(top,exclude)README.md :(top,exclude)AGENTS.md :(top,exclude)CONTRIBUTING.md :(top,exclude)CHANGELOG.md :(top,exclude)CODE_OF_CONDUCT.md :(top,exclude).github/CODEOWNERS :(top,exclude).github/pull_request_template.md :(top,exclude).github/release.yml :(top,exclude)release-metadata.json'
   source-sha:
     description: Verified source commit (HEAD or a full lowercase commit SHA)
     required: false

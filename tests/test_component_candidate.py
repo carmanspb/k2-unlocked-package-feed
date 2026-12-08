@@ -89,6 +89,12 @@ class CandidateTests(unittest.TestCase):
         runtime = self.commit()
         self.assertNotEqual(candidate.fingerprint(runtime, 'v1.0.0', 'example', 'noarch'), self.identity)
 
+    def test_ci_and_test_only_changes_do_not_change_payload(self):
+        for path in ('.github/workflows/prepare-release.yml', '.github/rulesets/main.json',
+                     'tests/test_runtime.py', 'release-metadata.json'):
+            self.write(path, 'non-payload change')
+        self.assertEqual(candidate.fingerprint(self.commit(), 'v1.0.0', 'example', 'noarch'), self.identity)
+
     def test_packaged_root_markdown_changes_inputs(self):
         self.write('THIRD_PARTY_NOTICES.md', 'required payload notices')
         source = self.commit()
@@ -97,7 +103,7 @@ class CandidateTests(unittest.TestCase):
     def test_recipe_version_architecture_and_modes_change_inputs(self):
         self.assertNotEqual(candidate.fingerprint(self.source, 'v1.0.1', 'example', 'noarch'), self.identity)
         self.assertNotEqual(candidate.fingerprint(self.source, 'v1.0.0', 'example', 'armv7'), self.identity)
-        self.write('.github/workflows/prepare-release.yml', 'changed recipe')
+        self.write('.github/actions/prepare-candidate-payload/action.yml', 'changed recipe')
         recipe = self.commit()
         self.assertNotEqual(candidate.fingerprint(recipe, 'v1.0.0', 'example', 'noarch'), self.identity)
         (self.root / 'src/app.py').chmod(0o755)
