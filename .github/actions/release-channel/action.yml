@@ -31,6 +31,9 @@ inputs:
   manual-platform-version:
     description: Explicit owner-selected version for a Platform major change
     default: ''
+  planned-platform-version:
+    description: Previously owner-approved Platform base from a verified full release manifest
+    default: ''
 outputs:
   version:
     value: ${{ steps.channel.outputs.version }}
@@ -66,5 +69,6 @@ runs:
         PREVIOUS_VERSION: ${{ inputs.previous-version }}
         INITIAL_VERSION: ${{ inputs.initial-version }}
         PLATFORM_RELEASE: ${{ inputs.platform }}
+        PLANNED_PLATFORM_VERSION: ${{ inputs.planned-platform-version }}
         MANUAL_PLATFORM_VERSION: ${{ inputs.manual-platform-version }}
       run: python3 "$GITHUB_ACTION_PATH/select.py"

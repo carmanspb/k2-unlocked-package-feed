@@ -16,34 +16,42 @@ def stable_version(value):
     return value
 
 
+def platform_base(base, previous, initial, platform, manual, planned):
+    prior_major = int((previous or initial or base or '0.0.0').split('.')[0])
+    if initial and previous:
+        raise ValueError("Initial version requires a repository without a stable baseline")
+    if not previous and not initial and not manual and not planned:
+        raise ValueError("Select the initial version before the first release")
+    base = stable_version(initial or base or manual or planned)
+    if previous:
+        stable_version(previous)
+        if tuple(map(int, base.split('.'))) < tuple(map(int, previous.split('.'))):
+            raise ValueError("Version is older than the stable baseline")
+    if (manual or planned) and not platform:
+        raise ValueError("Manual or planned major selection applies only to Platform")
+    if planned:
+        planned = stable_version(planned)
+        base = max((base, planned), key=lambda value: tuple(map(int, value.split('.'))))
+    if manual:
+        manual = stable_version(manual)
+        if int(manual.split('.')[0]) <= prior_major:
+            raise ValueError("Select a new Platform major version")
+        return manual
+    major = bool(previous and int(base.split('.')[0]) > int(previous.split('.')[0]))
+    if platform and major and (not planned or int(planned.split('.')[0]) != int(base.split('.')[0])):
+        raise ValueError("Platform major release requires explicit manual version selection")
+    return base
+
+
 def select(base, channel, tags, releases, *, namespace="", previous="", initial="",
-           platform=False, manual="", tag_prefix="v"):
+           platform=False, manual="", planned="", tag_prefix="v"):
     if not isinstance(tag_prefix, str) or not re.fullmatch(r"[a-z][a-z0-9-]*v", tag_prefix) and tag_prefix != "v":
         raise ValueError("Invalid release tag prefix")
     if channel not in {"alpha", "beta", "stable"}:
         raise ValueError("Select alpha, beta, or stable")
     if namespace and not NAMESPACE.fullmatch(namespace):
         raise ValueError("Invalid service namespace")
-    if initial:
-        if previous:
-            raise ValueError("Initial version requires a repository without a stable baseline")
-        base = stable_version(initial)
-    elif not previous:
-        raise ValueError("Select the initial version before the first release")
-    base = stable_version(base)
-    if previous:
-        stable_version(previous)
-        if tuple(map(int, base.split('.'))) < tuple(map(int, previous.split('.'))):
-            raise ValueError("Version is older than the stable baseline")
-    major = bool(previous and int(base.split('.')[0]) > int(previous.split('.')[0]))
-    if manual:
-        if not platform or not major:
-            raise ValueError("Manual major selection applies to Platform major changes")
-        base = stable_version(manual)
-        if int(base.split('.')[0]) <= int(previous.split('.')[0]):
-            raise ValueError("Select a new Platform major version")
-    elif platform and major:
-        raise ValueError("Platform major release requires explicit manual version selection")
+    base = platform_base(base, previous, initial, platform, manual, planned)
     names = set(tags)
     release_names = {release['tag_name'] for release in releases}
     names.update(release_names)
@@ -81,6 +89,7 @@ def main():
         initial=os.environ.get('INITIAL_VERSION', ''),
         platform=os.environ.get('PLATFORM_RELEASE') == 'true',
         manual=os.environ.get('MANUAL_PLATFORM_VERSION', ''),
+        planned=os.environ.get('PLANNED_PLATFORM_VERSION', ''),
         tag_prefix=os.environ.get('TAG_PREFIX', 'v'))
     with Path(os.environ['GITHUB_OUTPUT']).open('a') as output:
         for key, value in result.items():
