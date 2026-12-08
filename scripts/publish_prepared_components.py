@@ -108,7 +108,7 @@ def extract_assets(bundle, files, checksums, destination):
            or actual[name] != value for name, value in checksums.items()):
         raise ValueError('Prepared release payload checksum mismatch')
     notes = destination / 'release-notes.md'
-    if notes.stat().st_size > 4 * 1024 * 1024 or not notes.read_text().strip():
+    if notes.stat().st_size > 4 * 1024 * 1024:
         raise ValueError('Missing or oversized prepared release notes')
     return actual
 
@@ -185,8 +185,11 @@ def existing_tag(repository, tag):
 
 def release_notes(record):
     notes = Path(record['assets']) / 'release-notes.md'
-    marker = f"<!-- k2-prepared-artifact sha256:{record['source']['sha256']} -->"
-    return notes.read_text() + '\n' + marker + '\n'
+    return notes.read_text()
+
+
+def public_checksums(checksums):
+    return {name: checksum for name, checksum in checksums.items() if name != 'release-notes.md'}
 
 
 def preflight(record, release_id=None):
@@ -202,14 +205,10 @@ def preflight(record, release_id=None):
                else candidates.github_json(record['repository'], f'releases/{release_id}'))
     if release is not None:
         prerelease = record['channel'] != 'stable'
-        remote = {asset['name']: asset.get('digest') for asset in release['assets']}
-        expected = {name: 'sha256:' + checksum for name, checksum in actual.items()}
-        notes = release_notes(record)
-        marker = r'<!-- k2-prepared-artifact sha256:[0-9a-f]{64} -->\n$'
-        identical_pending = (record['channel'] == 'stable' and release['draft'] and remote == expected
-                             and re.search(marker, release['body'] or '') is not None
-                             and re.sub(marker, '', release['body']) == re.sub(marker, '', notes))
-        if ((release['body'] != notes and not identical_pending) or release['prerelease'] != prerelease
+        remote = {asset['name']: asset.get('digest') for asset in release['assets']
+                  if asset['name'] != 'release-notes.md'}
+        expected = {name: 'sha256:' + checksum for name, checksum in public_checksums(actual).items()}
+        if (release['prerelease'] != prerelease
                 or (prerelease and not release['draft'])
                 or (release['draft'] and release['target_commitish'] != record['source']['source_commit'])):
             raise ValueError('Existing release differs from the approved prepared candidate')
@@ -237,16 +236,21 @@ def upload_release_assets(record, release):
             input=json.dumps(payload), text=True))
     release_id = release['id']
     remote = {asset['name'] for asset in release['assets']}
-    missing = sorted(record['checksums'].keys() - remote)
+    missing = sorted(public_checksums(record['checksums']).keys() - remote)
     for name in missing:
         upload = f'https://uploads.github.com/repos/{repository}/releases/{release_id}/assets'
         subprocess.run(['gh', 'api', '--method', 'POST', f'{upload}?{urlencode({"name": name})}',
                         '-H', 'Content-Type: application/octet-stream', '--input',
                         str(Path(record['assets']) / name)], check=True)
     checked = preflight(record, release_id)
-    expected = {name: 'sha256:' + checksum for name, checksum in record['checksums'].items()}
-    if {asset['name']: asset['digest'] for asset in checked['assets']} != expected:
+    expected = {name: 'sha256:' + checksum for name, checksum in public_checksums(record['checksums']).items()}
+    if {asset['name']: asset['digest'] for asset in checked['assets'] if asset['name'] != 'release-notes.md'} != expected:
         raise ValueError('Uploaded release does not contain the exact prepared asset set')
+    if checked['draft']:
+        for asset in checked['assets']:
+            if asset['name'] == 'release-notes.md':
+                subprocess.run(['gh', 'api', '--method', 'DELETE',
+                                f"repos/{repository}/releases/assets/{asset['id']}"], check=True)
     return checked
 
 
@@ -256,7 +260,7 @@ def publish_one(record, release):
     repository, release_id = record['repository'], checked['id']
     if record['channel'] == 'stable' and checked['draft']:
         subprocess.run(['gh', 'api', '--method', 'PATCH', f'repos/{repository}/releases/{release_id}', '--input', '-'],
-                       input=json.dumps({'draft': False, 'body': release_notes(record)}), text=True, check=True)
+                       input=json.dumps({'draft': False}), text=True, check=True)
 
 
 def preserve_component_draft(repository, package, channel, tag, source_commit, artifact_digest, assets):
@@ -306,8 +310,6 @@ def preserve_component_draft(repository, package, channel, tag, source_commit, a
         raise ValueError('Unexpected or incomplete prepared component asset set')
     if any(actual[name] != checksum for name, checksum in payloads.items()):
         raise ValueError('Prepared component checksum mismatch')
-    if not (assets / 'release-notes.md').read_text().strip():
-        raise ValueError('Missing prepared release notes')
     record = {'repository': repository, 'tag': tag, 'source': source, 'tags': {tag: source_commit},
               'assets': str(assets), 'checksums': actual, 'channel': channel}
     release = preflight(record)

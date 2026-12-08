@@ -237,22 +237,24 @@ def restore_release(repository, source, version, package, architecture, identity
                     or manifest.get('release_required') is not True or manifest.get('input_sha256') != identity):
                 raise ValueError('Pending stable draft differs from the selected exact source')
             expected = {name, *additional_assets(manifest), 'component-manifest.json',
-                        'release-metadata.json', 'release-notes.md'}
-            if {asset['name'] for asset in release['assets']} != expected:
+                        'release-metadata.json'}
+            if {asset['name'] for asset in release['assets']} - {'release-notes.md'} != expected:
                 raise ValueError('Pending stable draft lacks the complete candidate asset set')
             if any(not str(asset.get('digest', '')).startswith('sha256:') for asset in release['assets']):
                 raise ValueError('Pending stable draft requires verified asset digests')
-            for metadata_name in ('component-manifest.json', 'release-metadata.json', 'release-notes.md'):
+            for metadata_name in ('component-manifest.json', 'release-metadata.json'):
                 path = Path(work) / metadata_name
                 if not path.exists():
                     release_asset(repository, release['assets'], metadata_name, path)
                 (staging / metadata_name).write_bytes(path.read_bytes())
         notes = release.get('body') or ''
-        if any(asset['name'] == 'release-notes.md' for asset in release['assets']):
+        if release.get('body') is None and any(asset['name'] == 'release-notes.md' for asset in release['assets']):
             notes_path = Path(work) / 'release-notes.md'
             if not notes_path.exists():
                 release_asset(repository, release['assets'], notes_path.name, notes_path)
             notes = notes_path.read_text()
+        if pending:
+            (staging / 'release-notes.md').write_text(notes)
         install_assets(staging, destination)
     return {'build_source_commit': original_build,
             'dependency_metadata': metadata, 'release_notes': notes,
