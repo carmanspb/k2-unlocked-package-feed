@@ -36,6 +36,27 @@ class CandidateFeedTests(unittest.TestCase):
             sources.assert_not_called()
             build.assert_not_called()
 
+    def test_selected_dependency_overrides_are_bound_to_the_verified_source_map(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive = root / 'rootfs.tar'
+            archive.write_bytes(b'platform')
+            overrides = {'k2-system': []}
+            selection = {'schema_version': 1, 'channel': 'alpha',
+                         'platform': {'version': '1.0.0'}, 'components': {'services': {}},
+                         'dependency_overrides': overrides}
+            with patch.object(FEED, 'candidate_platform', return_value=({}, 'a' * 40, archive)), \
+                    patch.object(FEED, 'candidate_components', return_value=({'k2-system': {}}, [], {}, {})):
+                prepared = FEED.prepare_candidate_inputs(selection, {'services': {}}, root)
+            source = prepared['sources']
+            self.assertEqual(source['dependency_overrides'], overrides)
+            plan, digest = approval(source)
+            self.assertEqual(FEED.approved_candidate_dependencies(plan, source, digest), overrides)
+            changed = copy.deepcopy(source)
+            changed['dependency_overrides']['k2-system'] = ['different']
+            with self.assertRaisesRegex(ValueError, 'differs'):
+                FEED.approved_candidate_dependencies(plan, changed, digest)
+
     def test_complete_selection_is_required_before_downloads(self):
         selection = {'schema_version': 1, 'channel': 'alpha',
                      'platform': {'version': '1.0.0'}, 'components': {}}

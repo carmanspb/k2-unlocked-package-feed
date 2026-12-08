@@ -28,6 +28,7 @@ The source document has schema version 1 and these fields.
 | `packages` | Every configured package mapped to its version, repository, source commit, and payload SHA-256 |
 | `requires` | Cumulative cross-repository PR requirements from component metadata |
 | `history` | Optional prior provider versions and source commits, keyed by package name |
+| `dependency_overrides` | Optional release-specific replacement dependency rows |
 
 Build artifact retrieval must verify the recorded checksums and provenance before
 producing this document. The planner validates the complete configured package
@@ -43,6 +44,8 @@ identical develop source and that source belongs to the selected history.
    source identities, and resolved dependency map.
 2. Approve the waiting `release-dependencies` environment job when the selection
    is compatible. Reject it when requirements or selected artifacts need changes.
+   For dependency-only corrections, reuse the selection with an override as
+   described in [Correct a dependency plan](approved-candidate-feed.md#correct-a-dependency-plan).
 3. Let APK preparation consume the workflow's returned artifact ID and plan
    digest. The caller must wait for this workflow to succeed before building.
 
