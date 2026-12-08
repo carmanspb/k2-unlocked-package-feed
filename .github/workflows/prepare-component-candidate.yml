@@ -321,7 +321,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           repository: carmanspb/k2-unlocked-package-feed
-          ref: ${{ job.workflow_sha }}
+          ref: b96a0f48d8743e4bb8e4a0e3e7aac4079c62a143 # reviewed shared draft tooling
           persist-credentials: false
       - name: Download exact verified component assets
         uses: actions/download-artifact@v7
