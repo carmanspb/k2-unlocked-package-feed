@@ -1,0 +1,114 @@
+name: Publish assembled component releases
+on:
+  workflow_call:
+    inputs:
+      assembly-run-id:
+        description: Successful distribution firmware candidate assembly run
+        required: true
+        type: string
+      promotion-sha:
+        description: Persisted approved main promotion snapshot for stable retries
+        type: string
+        default: ''
+      assembly-run-attempt:
+        description: Successful attempt required with a saved assembly artifact ID
+        type: string
+        default: ''
+      assembly-artifact-id:
+        description: Persisted exact firmware candidate artifact ID
+        type: string
+        default: ''
+      projects-json:
+        description: JSON array of selected component project names
+        required: true
+        type: string
+    secrets:
+      release-token:
+        description: Scoped short-lived token for selected components, Feed and distribution
+        required: false
+      K2_RELEASE_APP_PRIVATE_KEY:
+        description: App key used to mint scoped tokens inside the called job
+        required: false
+  workflow_dispatch:
+    inputs:
+      assembly-run-id:
+        description: Successful distribution firmware candidate assembly run ID
+        required: true
+        type: string
+      projects-json:
+        description: JSON array of configured component project names
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: prepared-component-publication-${{ inputs.assembly-run-id }}
+  cancel-in-progress: false
+jobs:
+  publish:
+    name: Verify assembly and publish the exact prepared bytes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: release-orchestration
+    env:
+      HAS_RELEASE_TOKEN: ${{ secrets.release-token != '' }}
+    steps:
+      - name: Verify release caller
+        env:
+          CALLER: ${{ github.repository }}
+        run: |
+          case "$CALLER:$GITHUB_REF" in
+            carmanspb/k2-unlocked-package-feed:refs/heads/main|carmanspb/k2-unlocked:refs/heads/main|carmanspb/k2-unlocked:refs/heads/develop) ;;
+            *) echo 'Use the trusted Feed or distribution release workflow.' >&2; exit 1 ;;
+          esac
+      - name: Check out the publisher and shared verification tools
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: carmanspb/k2-unlocked-package-feed
+          ref: ${{ job.workflow_sha }}
+          token: ${{ secrets.release-token || github.token }}
+          persist-credentials: false
+      - name: Select the configured publication repositories
+        id: repositories
+        env:
+          PROJECTS_JSON: ${{ inputs.projects-json }}
+        run: python3 scripts/publish_prepared_components.py repositories --projects-json "$PROJECTS_JSON"
+      - name: Get standalone read access to selected candidates and assembly
+        if: env.HAS_RELEASE_TOKEN != 'true'
+        id: read
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ vars.K2_RELEASE_APP_ID }}
+          private-key: ${{ secrets.K2_RELEASE_APP_PRIVATE_KEY }}
+          owner: carmanspb
+          repositories: ${{ steps.repositories.outputs.read }}
+          permission-contents: read
+          permission-actions: read
+          permission-pull-requests: read
+      - name: Verify selected prepared bytes against approved firmware assembly
+        env:
+          GH_TOKEN: ${{ secrets.release-token || steps.read.outputs.token }}
+          ASSEMBLY_RUN_ID: ${{ inputs.assembly-run-id }}
+          PROJECTS_JSON: ${{ inputs.projects-json }}
+          PROMOTION_SHA: ${{ inputs.promotion-sha }}
+          ASSEMBLY_RUN_ATTEMPT: ${{ inputs.assembly-run-attempt }}
+          ASSEMBLY_ARTIFACT_ID: ${{ inputs.assembly-artifact-id }}
+        run: |
+          python3 scripts/publish_prepared_components.py verify \
+            --assembly-run-id "$ASSEMBLY_RUN_ID" --projects-json "$PROJECTS_JSON" \
+            --promotion-sha "$PROMOTION_SHA" --assembly-artifact-id "$ASSEMBLY_ARTIFACT_ID" \
+            --assembly-run-attempt "$ASSEMBLY_RUN_ATTEMPT"
+      - name: Get standalone write access only for selected component repositories
+        if: env.HAS_RELEASE_TOKEN != 'true'
+        id: write
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ vars.K2_RELEASE_APP_ID }}
+          private-key: ${{ secrets.K2_RELEASE_APP_PRIVATE_KEY }}
+          owner: carmanspb
+          repositories: ${{ steps.repositories.outputs.write }}
+          permission-contents: write
+      - name: Publish changed prepared releases and retain candidate drafts
+        env:
+          GH_TOKEN: ${{ secrets.release-token || steps.write.outputs.token }}
+        run: python3 scripts/publish_prepared_components.py publish
