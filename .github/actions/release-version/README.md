@@ -28,6 +28,11 @@ and exclude documentation paths that do not affect the payload.
 The action examines commit bodies so breaking footers work. Configure squash
 merges to retain the Conventional Commit title and relevant description.
 Promotion merges must preserve the original commits in the release branch.
+Use the [release source action](../release-source/README.md) to verify stable
+promotions. Pass its `source-sha` output to this action to calculate from
+the byte-identical promoted source while the workflow runs on main. The
+optional `source-sha` input accepts `HEAD` (the default) or a full lowercase
+40-character commit SHA. Create the canonical stable tag on that source.
 Changes outside `change-path` do not change an independent service version.
 Include shared paths for every service that depends on them.
 
