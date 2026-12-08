@@ -187,7 +187,16 @@ def validate_source(source, project, *, control_policy=None, wait_timeout=0):
         validate_release_source(source, workflow_commit)
     if not source_contains(repository, source['source_commit'], workflow_commit):
         raise ValueError('Effective source is not on the trusted workflow history')
-    artifact = artifact_record(repository, source['artifact_id'])
+    validate_candidate_artifact(repository, source, run, workflow_commit, historical, control_policy)
+
+
+def validate_candidate_artifact(repository, source, run, workflow_commit, historical, control_policy):
+    try:
+        artifact = artifact_record(repository, source['artifact_id'])
+    except CandidateUnavailable:
+        if historical:
+            validate_release_source(source, workflow_commit)
+        raise
     if (artifact['workflow_run']['id'] != source['run_id']
             or artifact['workflow_run']['head_sha'] != workflow_commit
             or artifact['digest'] != f"sha256:{source['sha256']}"):
@@ -196,6 +205,8 @@ def validate_source(source, project, *, control_policy=None, wait_timeout=0):
             artifact.get('id') != source['artifact_id'] or artifact.get('name') != ROOT_CONTROL_POLICIES[control_policy][1]):
         raise ValueError('Root relay must select the exact signed-feed relay artifact')
     if artifact['expired']:
+        if historical:
+            validate_release_source(source, workflow_commit)
         raise CandidateUnavailable('Candidate artifact has expired')
     if 'run_attempt' in source:
         from candidate_artifacts import validate_artifact_attempt

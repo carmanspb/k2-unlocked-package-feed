@@ -107,3 +107,23 @@ class HistoricalBootstrapTests(unittest.TestCase):
         self.responses['actions/artifacts/8']['expired'] = True
         with patch.object(sources, 'github_json', side_effect=self.request), self.assertRaises(sources.CandidateUnavailable):
             sources.validate_source(source, {'repository': REPOSITORY})
+
+    def test_expiry_cannot_classify_a_divergent_bootstrap_as_recoverable(self):
+        source = self.artifact()
+        self.responses['actions/artifacts/8']['expired'] = True
+        self.responses[f'compare/{WORKFLOW}...{MAIN}']['status'] = 'diverged'
+        with patch.object(sources, 'github_json', side_effect=self.request), self.assertRaisesRegex(ValueError, 'both protected branch histories'):
+            sources.validate_source(source, {'repository': REPOSITORY})
+
+    def test_deleted_artifact_still_requires_valid_history_before_recovery(self):
+        source = self.artifact()
+        with (patch.object(sources, 'github_json', side_effect=self.request),
+              patch.object(sources, 'artifact_record', side_effect=sources.CandidateUnavailable('deleted'))):
+            with self.assertRaises(sources.CandidateUnavailable):
+                sources.validate_source(source, {'repository': REPOSITORY})
+            self.responses[f'compare/{WORKFLOW}...{DEVELOP}']['status'] = 'behind'
+            with self.assertRaisesRegex(ValueError, 'both protected branch histories'):
+                sources.validate_source(source, {'repository': REPOSITORY})
+            del self.responses['git/ref/heads/develop']
+            with self.assertRaisesRegex(ValueError, 'Missing authoritative'):
+                sources.validate_source(source, {'repository': REPOSITORY})
