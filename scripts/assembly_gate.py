@@ -20,12 +20,18 @@ ASSEMBLE = '.github/workflows/assemble-candidate.yml'
 PREPARE = '.github/workflows/prepare-release.yml'
 
 
-def artifact_source(repository, run_id, workflow, name):
+def artifact_source(repository, run_id, workflow, name, artifact_id=None):
     if not re.fullmatch('[1-9][0-9]*', str(run_id)):
         raise ValueError('Expected a positive workflow run ID')
     run = candidates.github_json(repository, f'actions/runs/{run_id}')
-    matches = candidates.github_json(repository, f'actions/runs/{run_id}/artifacts?name={name}')
-    assets = [item for item in matches['artifacts'] if item['name'] == name]
+    if artifact_id is not None:
+        if not re.fullmatch('[1-9][0-9]*', str(artifact_id)):
+            raise ValueError('Expected a positive persisted artifact ID')
+        asset = candidates.artifact_record(repository, int(artifact_id))
+        assets = [asset] if (asset['name'] == name and asset['workflow_run']['id'] == int(run_id)) else []
+    else:
+        matches = candidates.github_json(repository, f'actions/runs/{run_id}/artifacts?name={name}')
+        assets = [item for item in matches['artifacts'] if item['name'] == name]
     if len(assets) != 1:
         raise ValueError(f'Expected exactly one {name} artifact')
     asset, = assets
@@ -98,9 +104,7 @@ def verify_identity(firmware, selection, identity, candidate_sha256):
 
 
 def read_receipt(run_id, destination, promotion_sha=None, artifact_id=None):
-    firmware = artifact_source(DISTRIBUTION, run_id, ASSEMBLE, 'firmware-candidate')
-    if artifact_id is not None and firmware['artifact_id'] != int(artifact_id):
-        raise ValueError('Assembly artifact differs from the persisted finalization checkpoint')
+    firmware = artifact_source(DISTRIBUTION, run_id, ASSEMBLE, 'firmware-candidate', artifact_id)
     archive = candidates.download_candidate(firmware, {'repository': DISTRIBUTION}, destination / 'firmware.zip')
     with zipfile.ZipFile(archive) as bundle:
         files = candidates.members(bundle)

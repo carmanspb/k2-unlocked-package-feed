@@ -157,3 +157,30 @@ class ReleaseIdentityTests(unittest.TestCase):
             self.selection['orchestration'] = request
             with self.assertRaisesRegex(ValueError, 'Coordinated assembly requires'):
                 gate.verify_identity(self.firmware, self.selection, None, 'c' * 64)
+
+
+class ArtifactCheckpointTests(unittest.TestCase):
+    def setUp(self):
+        self.run = {'head_sha': 'a' * 40, 'head_branch': 'develop'}
+        self.artifact = {'id': 8, 'name': 'firmware-candidate', 'digest': 'sha256:' + 'b' * 64,
+                         'workflow_run': {'id': 7, 'head_sha': 'a' * 40}}
+
+    def test_frozen_artifact_is_loaded_directly_after_another_attempt_uploads_same_name(self):
+        with (patch.object(gate.candidates, 'github_json', return_value=self.run) as github,
+              patch.object(gate.candidates, 'artifact_record', return_value=self.artifact) as artifact):
+            source = gate.artifact_source(gate.DISTRIBUTION, 7, gate.ASSEMBLE, 'firmware-candidate', 8)
+            self.assertEqual(source['artifact_id'], 8)
+            github.assert_called_once_with(gate.DISTRIBUTION, 'actions/runs/7')
+            artifact.assert_called_once_with(gate.DISTRIBUTION, 8)
+
+    def test_frozen_artifact_cannot_cross_run_or_expected_name(self):
+        for changed in (dict(self.artifact, name='other'), dict(self.artifact, workflow_run={'id': 99})):
+            with (patch.object(gate.candidates, 'github_json', return_value=self.run),
+                  patch.object(gate.candidates, 'artifact_record', return_value=changed),
+                  self.assertRaisesRegex(ValueError, 'exactly one')):
+                gate.artifact_source(gate.DISTRIBUTION, 7, gate.ASSEMBLE, 'firmware-candidate', 8)
+
+    def test_unselected_duplicate_names_still_fail_closed(self):
+        with (patch.object(gate.candidates, 'github_json', side_effect=[self.run, {'artifacts': [self.artifact, dict(self.artifact, id=9)]}]),
+              self.assertRaisesRegex(ValueError, 'exactly one')):
+            gate.artifact_source(gate.DISTRIBUTION, 7, gate.ASSEMBLE, 'firmware-candidate')
