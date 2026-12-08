@@ -1,4 +1,4 @@
-"""Resolve the artifact source behind a same-repository promotion merge."""
+"""Resolve an exact common branch head or verified promotion source."""
 
 import json
 import os
@@ -18,6 +18,10 @@ def require_ancestor(repository, older, newer, request):
 
 
 def promotion_source(repository, workflow, request):
+    main = request(repository, 'git/ref/heads/main')['object']['sha']
+    develop = request(repository, 'git/ref/heads/develop')['object']['sha']
+    if workflow == main == develop:
+        return workflow
     commit = request(repository, f'commits/{workflow}')
     parents = commit['parents']
     if len(parents) != 2:
@@ -35,8 +39,6 @@ def promotion_source(repository, workflow, request):
     promoted = request(repository, f'commits/{source}')
     if commit['commit']['tree']['sha'] != promoted['commit']['tree']['sha']:
         raise ValueError('Promotion merge must preserve the complete develop tree')
-    main = request(repository, 'git/ref/heads/main')['object']['sha']
-    develop = request(repository, 'git/ref/heads/develop')['object']['sha']
     require_ancestor(repository, workflow, main, request)
     require_ancestor(repository, source, develop, request)
     return source
