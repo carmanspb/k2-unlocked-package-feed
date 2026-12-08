@@ -60,6 +60,10 @@ def validate_manifest(platform, manifest, folder, expected=None):
         if (not safe_name(name) or not isinstance(checksum, str) or not HASH.fullmatch(checksum)
                 or (folder / name).is_symlink() or digest(folder / name) != checksum):
             raise ValueError('Platform asset differs from its full distribution manifest')
+    if (folder / 'kernel-test.zip.sha256').is_file():
+        values = (folder / 'kernel-test.zip.sha256').read_text().split()
+        if not values or values[0] != digest(folder / 'kernel-test.zip'):
+            raise ValueError('Platform compatibility archive checksum differs')
     if expected and manifest['files']['rootfs.tar'] != expected['sha256']:
         raise ValueError('Platform rootfs differs from the approved signed Feed')
     return manifest

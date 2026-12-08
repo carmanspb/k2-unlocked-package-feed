@@ -26,6 +26,7 @@ def fixtures():
     payloads = {'rootfs.tar': b'approved rootfs', 'kernel-bundle.tar': b'approved kernel',
                 'platform-tools.tar': b'approved tools', 'kernel-test.py': b'checker',
                 'kernel-test.zip': b'checker archive', 'kernel-test.zip.sha256': b'checker archive checksum'}
+    payloads['kernel-test.zip.sha256'] = (hashlib.sha256(payloads['kernel-test.zip']).hexdigest() + '  kernel-test.zip\n').encode()
     hashes = {name: hashlib.sha256(data).hexdigest() for name, data in payloads.items()}
     manifest = {'schema': 1, 'platform_version': SELECTED['version'], 'source_revision': 'b' * 40,
                 'files': {name: hashes[name] for name in PLATFORM.PAYLOADS},
