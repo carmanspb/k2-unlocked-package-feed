@@ -71,6 +71,9 @@ to obtain the verified ZIP, then validate the Platform distribution manifest
 and its selected asset checksums before assembly. The transport helper does
 not interpret Platform's distribution manifest.
 
+For complete source selection, dependency approval, APK reuse, and signing, see
+[Prepare an approved candidate APK feed](approved-candidate-feed.md).
+
 ## Verify the loader
 
 Run the focused checks from Package Feed.

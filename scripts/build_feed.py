@@ -1,4 +1,4 @@
-"""Build an unsigned APK v3 feed candidate for a published Platform version."""
+"""Build an unsigned APK v3 feed from verified release or candidate payloads."""
 
 import argparse
 import hashlib
@@ -387,8 +387,126 @@ def compatible_platforms(releases, platform_version, selected, previous_versions
     return compatible
 
 
+def candidate_platform(selection, work):
+    from candidate_sources import download_candidate, members, read_json
+    import zipfile
+
+    platform = selection['platform']
+    version = platform['version']
+    repo = f'{OWNER}/{PLATFORM}'
+    folder = work / 'platform'
+    folder.mkdir(parents=True)
+    if 'source' not in platform:
+        if platform.get('release_tag') != f'v{version}':
+            raise ValueError('Select the exact published Platform tag')
+        release = published(repo, platform['release_tag'])
+        if release['prerelease'] and selection['channel'] == 'stable':
+            raise ValueError('Stable feed Platform baseline must be stable')
+        archive = download(repo, release, 'rootfs.tar', folder)
+        return release, release_commit(repo, release['tag_name']), archive
+    source = platform['source']
+    expected = 'main' if selection['channel'] == 'stable' else 'develop'
+    if source['branch'] != expected:
+        raise ValueError('Platform candidate branch differs from the release channel')
+    downloaded = download_candidate(source, {'repository': repo}, work / 'platform.zip')
+    with zipfile.ZipFile(downloaded) as bundle:
+        files = members(bundle)
+        manifest = read_json(bundle, files, 'distribution-assets.json')
+        if (manifest['schema'] != 1 or manifest['platform_version'] != version
+                or manifest['source_revision'] != source['source_commit']):
+            raise ValueError('Platform candidate manifest differs from the selection')
+        archive = folder / 'rootfs.tar'
+        with bundle.open(files['rootfs.tar']) as incoming, archive.open('xb') as output:
+            shutil.copyfileobj(incoming, output)
+        if digest(archive) != manifest['files']['rootfs.tar']:
+            raise ValueError('Platform candidate rootfs checksum mismatch')
+    return {'tag_name': f'v{version}', 'prerelease': selection['channel'] != 'stable'}, source['source_commit'], archive
+
+
+def candidate_components(selection, projects, work):
+    from candidate_sources import load_component
+
+    services, requirements, component_releases, payloads = {}, [], {}, {}
+    for project_name, project in projects.items():
+        selected = selection['components'][project_name]
+        folder = work / 'component' / project_name
+        repo = project['repository']
+        if 'release_tag' in selected:
+            release = published(repo, selected['release_tag'])
+            if release['prerelease'] and selection['channel'] == 'stable':
+                raise ValueError('Stable feed component baseline must be stable')
+            entries, requires = read_component(repo, release, folder, project)
+            tag = release['tag_name']
+        else:
+            expected = 'main' if selection['channel'] == 'stable' else 'develop'
+            if selected['branch'] != expected:
+                raise ValueError('Component candidate branch differs from the release channel')
+            entries, requires = load_component(selected, project, folder)
+            manifest_name = 'services-manifest.json' if 'services' in project else 'component-manifest.json'
+            tag = json.loads((folder / manifest_name).read_text())['release_tag']
+            payloads.update({name: folder / entry['asset'] for name, entry in entries.items()})
+        if entries.keys() & services.keys():
+            raise ValueError('Duplicate candidate package name')
+        services.update(entries)
+        requirements.extend(requires)
+        component_releases[project_name] = tag
+    if selection['channel'] == 'stable' and any('-' in entry['version'] for entry in services.values()):
+        raise ValueError('Stable feed cannot contain prerelease packages')
+    return services, requirements, component_releases, payloads
+
+
+def prepare_candidate_inputs(selection, projects, work):
+    if selection.get('schema_version') != 1 or selection.get('channel') not in {'alpha', 'beta', 'stable'}:
+        raise ValueError('Select a valid candidate channel and schema')
+    if set(selection['components']) != set(projects):
+        raise ValueError('Candidate requires an explicit complete component selection')
+    version = selection['platform']['version']
+    if not VERSION.fullmatch(version) or version.startswith('v'):
+        raise ValueError('Select a valid Platform version')
+    if selection['channel'] == 'stable' and '-' in version:
+        raise ValueError('Stable feed requires a stable Platform version')
+    platform, platform_commit, archive = candidate_platform(selection, work)
+    services, requirements, component_releases, payloads = candidate_components(selection, projects, work)
+    sources = {'schema_version': 1,
+               'platform': {'version': version, 'source_commit': platform_commit, 'sha256': digest(archive)},
+               'packages': services, 'requires': requirements}
+    for key in ('history', 'previous_feed'):
+        if key in selection:
+            sources[key] = selection[key]
+    return {'platform': platform, 'archive': archive, 'sources': sources,
+            'component_releases': component_releases, 'payloads': payloads}
+
+
+def approved_candidate_dependencies(plan_record, sources, approved_digest):
+    if not isinstance(plan_record, dict) or not isinstance(plan_record.get('dependencies'), dict):
+        raise ValueError('Expected a complete approved dependency plan')
+    canonical = json.dumps(plan_record, sort_keys=True, separators=(',', ':')).encode()
+    source_bytes = json.dumps(sources, sort_keys=True, separators=(',', ':')).encode()
+    if (not re.fullmatch(r'[0-9a-f]{64}', approved_digest or '')
+            or hashlib.sha256(canonical).hexdigest() != approved_digest
+            or plan_record.get('schema_version') != 1 or plan_record.get('sources') != sources
+            or plan_record.get('sources_sha256') != hashlib.sha256(source_bytes).hexdigest()):
+        raise ValueError('Dependency approval differs from the selected candidate inputs')
+    dependencies = plan_record['dependencies']
+    if set(dependencies) != set(sources['packages']) or any(
+            not isinstance(values, list) or any(not isinstance(value, str) for value in values)
+            for values in dependencies.values()):
+        raise ValueError('Approved dependency inventory differs from candidate packages')
+    return dependencies
+
+
 def build_feed(platform_version, service_tag, output, previous_bundle=None, *, test_alpine=None,
-               component_tags=None, selected_projects=None):
+               component_tags=None, selected_projects=None, candidate_selection=None,
+               approved_plan=None, approved_digest=None, builder_image=None):
+    candidate = candidate_selection is not None
+    if candidate and (test_alpine or service_tag or component_tags or selected_projects or previous_bundle):
+        raise ValueError('Candidate mode uses the complete explicit selection and its approved baseline')
+    if not candidate and (approved_plan is not None or approved_digest):
+        raise ValueError('Dependency approval options require candidate mode')
+    if candidate and (approved_plan is None or not approved_digest):
+        raise ValueError('Candidate APK preparation requires dependency approval')
+    if builder_image and not re.fullmatch(r'(?:docker.io/library/)?alpine@sha256:[0-9a-f]{64}', builder_image):
+        raise ValueError('Select a pinned Alpine builder image')
     test_only = test_alpine is not None
     if test_only:
         if platform_version or previous_bundle or not re.fullmatch(r"3\.\d+\.\d+", test_alpine):
@@ -414,21 +532,33 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
     defaults = tomllib.loads((root / "config/dependencies/defaults.toml").read_text())["requires"]
     layouts = tomllib.loads((root / "config/package-layouts.toml").read_text())["packages"]
     platform_repo = f"{OWNER}/{PLATFORM}"
-    platform = None if test_only else published(platform_repo, f"v{platform_version}")
+    platform = None if test_only or candidate else published(platform_repo, f"v{platform_version}")
     major = None if test_only else platform_version.split(".", 1)[0]
     output = output.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
+        prepared = None
+        candidate_dependencies = None
+        if candidate:
+            if candidate_selection['platform']['version'] != platform_version:
+                raise ValueError('Candidate Platform version differs from the request')
+            prepared = prepare_candidate_inputs(candidate_selection, projects, work)
+            platform = prepared['platform']
+            candidate_dependencies = approved_candidate_dependencies(
+                approved_plan, prepared['sources'], approved_digest)
         if test_only:
             alpine = test_alpine
+        elif candidate:
+            archive = prepared['archive']
+            alpine = platform_database(archive, work / 'platform-db', platform_version)
         else:
             archive = download(platform_repo, platform, "rootfs.tar", work / "platform")
             alpine = platform_database(archive, work / "platform-db", platform_version)
         platforms = {} if test_only else {
             platform_version: {"database": work / "platform-db", "rootfs_sha256": digest(archive)}
         }
-        image = f"alpine:{alpine}"
+        image = builder_image or f"alpine:{alpine}"
         run("docker", "pull", image)
         image = run("docker", "image", "inspect", "--format", "{{index .RepoDigests 0}}", image)
         if not re.fullmatch(r"(?:docker.io/library/)?alpine@sha256:[0-9a-f]{64}", image):
@@ -445,7 +575,12 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
         requirements = []
         history = {}
         component_releases = {}
-        for project_name in selected_projects:
+        if candidate:
+            services = prepared['sources']['packages']
+            requirements = prepared['sources']['requires']
+            component_releases = prepared['component_releases']
+            history = {entry['repository']: [services] for entry in services.values()}
+        for project_name in ([] if candidate else selected_projects):
             project = projects[project_name]
             repo = project["repository"]
             manifest_name = "services-manifest.json" if "services" in project else "component-manifest.json"
@@ -478,11 +613,17 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
         def compare(left, right):
             return docker(work, image, "apk", "version", "--test", left, right)
 
+        candidate_ancestry = None
+        if candidate:
+            from candidate_sources import release_source_contains
+            candidate_ancestry = release_source_contains
+
         def provider_versions(provider, commit):
             repo = services[provider]["repository"]
             candidates = {
                 apk_version(item[provider]["version"]) + "-r0"
-                for item in history[repo] if provider in item and contains(repo, commit, item[provider]["source_commit"])
+                for item in history[repo] if provider in item
+                and (candidate_ancestry or contains)(repo, commit, item[provider]["source_commit"])
             }
             if not candidates:
                 raise ValueError(f"No published provider version for {provider}")
@@ -494,11 +635,17 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
             return minimum
 
         unresolved_platform = [] if test_only else None
-        platform_commit = None if test_only else release_commit(platform_repo, platform["tag_name"])
-        dependencies = resolve_dependencies(defaults, services, requirements,
+        platform_commit = (prepared["sources"]["platform"]["source_commit"] if candidate else
+                           None if test_only else release_commit(platform_repo, platform["tag_name"]))
+        dependencies = candidate_dependencies if candidate else resolve_dependencies(defaults, services, requirements,
                                             platform_commit, provider_versions, compare,
                                             unresolved_platform=unresolved_platform)
-        if not test_only and previous_bundle is None:
+        if candidate and candidate_selection.get('previous_feed'):
+            previous = candidate_selection['previous_feed']
+            prior_release = published(f'{OWNER}/k2-unlocked-package-feed', previous['release_tag'])
+            previous_bundle = download(f'{OWNER}/k2-unlocked-package-feed', prior_release, 'apk-feed.tar.gz',
+                                       work / 'previous', previous['sha256'])
+        if not test_only and not candidate and previous_bundle is None:
             feed_repo = f"{OWNER}/k2-unlocked-package-feed"
             pattern = re.compile(rf"platform-{major}\.[0-9]+\.[0-9]+(?:-[a-z]+\.?[0-9]*)?-feed-([1-9][0-9]*)")
             prior_releases = [item for item in releases(feed_repo)
@@ -526,7 +673,8 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
             # A major-channel update is installable on every supported published base.
             resolve_dependencies(defaults, services, requirements,
                                  release_commit(platform_repo, release["tag_name"]),
-                                 provider_versions, compare)
+                                 provider_versions, compare,
+                                 contains_source=candidate_ancestry)
             other = download(platform_repo, release, "rootfs.tar", work / "platforms" / version)
             database = work / "platform-dbs" / version
             database.parent.mkdir(exist_ok=True)
@@ -578,10 +726,13 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
                     revision = int(previous_version.rsplit("-r", 1)[1]) + 1
             package_version = f"{version}-r{revision}"
             asset = f"{name}-{package_version}.apk"
-            source_release = published(repo, service["release_tag"])
-            if release_commit(repo, service["release_tag"]) != service["source_commit"]:
-                raise ValueError(f"Service source provenance differs for {name}")
-            archive = download(repo, source_release, service["asset"], work / "sources" / name, service["sha256"])
+            if candidate and name in prepared['payloads']:
+                archive = prepared['payloads'][name]
+            else:
+                source_release = published(repo, service["release_tag"])
+                if release_commit(repo, service["release_tag"]) != service["source_commit"]:
+                    raise ValueError(f"Service source provenance differs for {name}")
+                archive = download(repo, source_release, service["asset"], work / "sources" / name, service["sha256"])
             payload = work / "payload" / name
             payload.parent.mkdir(exist_ok=True)
             install_payload(archive, payload, layouts[name])
@@ -628,6 +779,10 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
                             platform_major=int(major),
                             compatible_platforms={version: entry["rootfs_sha256"]
                                                   for version, entry in platforms.items()})
+        if candidate:
+            manifest.update(candidate_channel=candidate_selection['channel'],
+                            approved_dependencies_sha256=approved_digest,
+                            candidate_sources=prepared['sources'])
         (work / "bundle/manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
         with tarfile.open(output, "w:gz") as stream:
             stream.add(work / "bundle/manifest.json", arcname="manifest.json")
@@ -643,7 +798,14 @@ if __name__ == "__main__":
     parser.add_argument("--component-tags", type=json.loads, default={}, help="JSON project-to-tag overrides")
     parser.add_argument("--projects", nargs="+", help="Test-only project inventory")
     parser.add_argument("--previous-bundle", type=Path)
+    parser.add_argument('--candidate-selection', type=Path)
+    parser.add_argument('--approved-plan', type=Path)
+    parser.add_argument('--approved-digest')
+    parser.add_argument('--builder-image', help='Pinned Alpine image selected before dependency review')
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     build_feed(args.platform_version, args.service_tag, args.output, args.previous_bundle,
-               test_alpine=args.test_alpine, component_tags=args.component_tags, selected_projects=args.projects)
+               test_alpine=args.test_alpine, component_tags=args.component_tags, selected_projects=args.projects,
+               candidate_selection=json.loads(args.candidate_selection.read_text()) if args.candidate_selection else None,
+               approved_plan=json.loads(args.approved_plan.read_text()) if args.approved_plan else None,
+               approved_digest=args.approved_digest, builder_image=args.builder_image)
