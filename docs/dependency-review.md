@@ -10,9 +10,13 @@ required reviewer before enabling the workflow. The planning job checks that
 protection exists and fails if the environment or required reviewers are absent.
 The owner reviews this one-time environment setup with the repository protection
 changes. For cross-repository source reads, configure `K2_RELEASE_APP_ID` and
-`K2_RELEASE_APP_PRIVATE_KEY`; the workflow mints a scoped App token for Contents,
+store `K2_RELEASE_APP_PRIVATE_KEY` as an environment secret in
+`release-orchestration`, restricted to the `main` branch with no required
+reviewers; the workflow mints a scoped App token for Contents,
 Pull requests, and Environments read access. Callers pass the key with
-`secrets: inherit` or the named reusable-workflow secret.
+`secrets: inherit` or the optional named reusable-workflow secret. The planning
+job reads the protected environment secret when it starts. Keep the separate
+`release-dependencies` environment approval requirement.
 
 ## Package source contract
 

@@ -12,6 +12,11 @@ import tempfile
 import tomllib
 from pathlib import Path
 
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from release_tags import version_from_tag
+
 OWNER = "carmanspb"
 PLATFORM = "k2-unlocked-platform"
 SERVICES = "k2-unlocked-platform-services"
@@ -114,7 +119,7 @@ def read_component(repo, release, path, project, *, historical=False):
         if not service_bundle and (entry["architecture"] != project["architecture"]
                                    or entry["source_commit"] != source
                                    or entry["release_tag"] != release["tag_name"]
-                                   or apk_version(entry["version"]) != apk_version(release["tag_name"])):
+                                   or apk_version(entry["version"]) != apk_version(version_from_tag(release["tag_name"], project))):
             raise ValueError(f"Component release details differ for {name}")
         entry["repository"] = repo
         entry["architecture"] = project.get("service_architectures", {}).get(name, project.get("architecture", ARCH))
@@ -423,10 +428,16 @@ def candidate_platform(selection, work):
     return {'tag_name': f'v{version}', 'prerelease': selection['channel'] != 'stable'}, source['source_commit'], archive
 
 
-def candidate_components(selection, projects, work):
+def candidate_components(selection, projects, work, component_baselines=None):
     from candidate_sources import load_component
 
     services, requirements, component_releases, payloads = {}, [], {}, {}
+    staged = set()
+    if component_baselines is not None:
+        from component_baseline_inputs import load_staged_component, staged_projects
+        staged = staged_projects(component_baselines)
+        if not staged <= set(projects):
+            raise ValueError('Unknown staged component project')
     for project_name, project in projects.items():
         selected = selection['components'][project_name]
         folder = work / 'component' / project_name
@@ -441,7 +452,10 @@ def candidate_components(selection, projects, work):
             expected = 'main' if selection['channel'] == 'stable' else 'develop'
             if selected['branch'] != expected:
                 raise ValueError('Component candidate branch differs from the release channel')
-            entries, requires = load_component(selected, project, folder)
+            if project_name in staged:
+                entries, requires = load_staged_component(selected, project, component_baselines / project_name, folder)
+            else:
+                entries, requires = load_component(selected, project, folder)
             manifest_name = 'services-manifest.json' if 'services' in project else 'component-manifest.json'
             tag = json.loads((folder / manifest_name).read_text())['release_tag']
             payloads.update({name: folder / entry['asset'] for name, entry in entries.items()})
@@ -455,7 +469,7 @@ def candidate_components(selection, projects, work):
     return services, requirements, component_releases, payloads
 
 
-def prepare_candidate_inputs(selection, projects, work):
+def prepare_candidate_inputs(selection, projects, work, component_baselines=None):
     if selection.get('schema_version') != 1 or selection.get('channel') not in {'alpha', 'beta', 'stable'}:
         raise ValueError('Select a valid candidate channel and schema')
     if set(selection['components']) != set(projects):
@@ -466,7 +480,7 @@ def prepare_candidate_inputs(selection, projects, work):
     if selection['channel'] == 'stable' and '-' in version:
         raise ValueError('Stable feed requires a stable Platform version')
     platform, platform_commit, archive = candidate_platform(selection, work)
-    services, requirements, component_releases, payloads = candidate_components(selection, projects, work)
+    services, requirements, component_releases, payloads = candidate_components(selection, projects, work, component_baselines)
     sources = {'schema_version': 1,
                'platform': {'version': version, 'source_commit': platform_commit, 'sha256': digest(archive)},
                'packages': services, 'requires': requirements}
@@ -497,12 +511,14 @@ def approved_candidate_dependencies(plan_record, sources, approved_digest):
 
 def build_feed(platform_version, service_tag, output, previous_bundle=None, *, test_alpine=None,
                component_tags=None, selected_projects=None, candidate_selection=None,
-               approved_plan=None, approved_digest=None, builder_image=None):
+               approved_plan=None, approved_digest=None, builder_image=None, component_baselines=None):
     candidate = candidate_selection is not None
     if candidate and (test_alpine or service_tag or component_tags or selected_projects):
         raise ValueError('Candidate mode uses the complete explicit selection and its approved baseline')
     if candidate and previous_bundle and not candidate_selection.get('previous_feed'):
         raise ValueError('A local candidate baseline must be part of the approved selection')
+    if component_baselines is not None and not candidate:
+        raise ValueError('Staged component inputs require candidate mode')
     if not candidate and (approved_plan is not None or approved_digest):
         raise ValueError('Dependency approval options require candidate mode')
     if candidate and (approved_plan is None or not approved_digest):
@@ -545,7 +561,8 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
         if candidate:
             if candidate_selection['platform']['version'] != platform_version:
                 raise ValueError('Candidate Platform version differs from the request')
-            prepared = prepare_candidate_inputs(candidate_selection, projects, work)
+            options = {'component_baselines': component_baselines} if component_baselines is not None else {}
+            prepared = prepare_candidate_inputs(candidate_selection, projects, work, **options)
             platform = prepared['platform']
             candidate_dependencies = approved_candidate_dependencies(
                 approved_plan, prepared['sources'], approved_digest)
@@ -659,16 +676,18 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
                 previous_bundle = download(feed_repo, prior_release, "apk-feed.tar.gz", work / "previous")
         prior_manifest = None
         prior_compatible = {}
+        prior_same_major = True
         if previous_bundle:
             with tarfile.open(previous_bundle) as stream:
                 stream.extractall(work / "prior", filter="data")
             prior_manifest = json.loads((work / "prior/manifest.json").read_text())
-            if (not prior_manifest.get("signed") or prior_manifest.get("test_only")
-                    or prior_manifest["platform_version"].split(".", 1)[0] != major):
-                raise ValueError("Previous feed belongs to another Platform major")
-            prior_compatible = prior_manifest.get("compatible_platforms", {
-                prior_manifest["platform_version"]: prior_manifest["platform_rootfs_sha256"]
-            })
+            if not prior_manifest.get("signed") or prior_manifest.get("test_only"):
+                raise ValueError("Expected a previously signed production feed")
+            prior_same_major = prior_manifest["platform_version"].split(".", 1)[0] == major
+            if prior_same_major:
+                prior_compatible = prior_manifest.get("compatible_platforms", {
+                    prior_manifest["platform_version"]: prior_manifest["platform_rootfs_sha256"]
+                })
         compatible = {} if test_only else compatible_platforms(
             releases(platform_repo), platform_version, platform, prior_compatible)
         for version, release in compatible.items():
@@ -697,7 +716,7 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
             prior_folder = work / "prior" / ARCH
             if digest(prior_folder / "Packages.adb") != prior_manifest["index_sha256"]:
                 raise ValueError("Previous feed index checksum mismatch")
-            if not set(prior_packages) <= set(services):
+            if prior_same_major and not set(prior_packages) <= set(services):
                 raise ValueError("Candidate cannot remove previously published packages")
             (work / "prior-names.txt").write_text(" ".join(sorted(prior_packages)))
             for entry in prior_packages.values():
@@ -753,7 +772,7 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
                               "reboot_required": layouts[name].get("reboot_required", False)}
         for database in ([entry["database"] for entry in platforms.values()] or [work / "platform-db"]):
             index_and_validate(work, image, folder, packages, database=database)
-            if prior_folder:
+            if prior_folder and prior_same_major:
                 index_and_validate(work, image, folder, packages, prior_folder, database=database)
         manifest = {"schema_version": 1, "platform_version": platform_version, "architecture": ARCH,
                     "alpine_version": alpine, "builder_image": image,
@@ -805,6 +824,7 @@ if __name__ == "__main__":
     parser.add_argument('--candidate-selection', type=Path)
     parser.add_argument('--approved-plan', type=Path)
     parser.add_argument('--approved-digest')
+    parser.add_argument('--component-baselines', type=Path)
     parser.add_argument('--builder-image', help='Pinned Alpine image selected before dependency review')
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
@@ -812,4 +832,4 @@ if __name__ == "__main__":
                test_alpine=args.test_alpine, component_tags=args.component_tags, selected_projects=args.projects,
                candidate_selection=json.loads(args.candidate_selection.read_text()) if args.candidate_selection else None,
                approved_plan=json.loads(args.approved_plan.read_text()) if args.approved_plan else None,
-               approved_digest=args.approved_digest, builder_image=args.builder_image)
+               approved_digest=args.approved_digest, builder_image=args.builder_image, component_baselines=args.component_baselines)
