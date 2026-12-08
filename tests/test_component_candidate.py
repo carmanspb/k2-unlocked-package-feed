@@ -250,6 +250,51 @@ class CandidateTests(unittest.TestCase):
         contents['release-notes.md'] = b'Owner edited notes'
         self.assertEqual({path.name: path.read_bytes() for path in (self.root / 'restored').iterdir()}, contents)
 
+    def test_legacy_web_draft_reuses_payload_after_duplicate_zip_is_removed(self):
+        repository = 'carmanspb/k2-unlocked-mainsail'
+        archive, _, _ = self.artifact()
+        with zipfile.ZipFile(archive) as bundle:
+            contents = {name: bundle.read(name) for name in bundle.namelist()}
+        manifest = json.loads(contents['component-manifest.json'])
+        manifest.update(release_required=True, additional_assets={'mainsail.zip': hashlib.sha256(b'web').hexdigest()})
+        contents['component-manifest.json'] = json.dumps(manifest).encode()
+        metadata = json.loads(contents['release-metadata.json'])
+        metadata['repository'] = repository
+        contents['release-metadata.json'] = json.dumps(metadata).encode()
+        release = {'draft': True, 'prerelease': False, 'tag_name': 'v1.0.0', 'id': 77,
+                   'target_commitish': self.source, 'body': 'Edited notes',
+                   'assets': [{'name': name, 'digest': 'sha256:' + hashlib.sha256(data).hexdigest()}
+                              for name, data in contents.items() if name != 'release-notes.md']}
+        def download(repo, assets, name, destination):
+            destination.write_bytes(contents[name])
+            return {'id': 88}
+        with patch.object(candidate, 'release_asset', side_effect=download):
+            provenance = candidate.restore_release(repository, self.source, 'v1.0.0', 'example', 'noarch',
+                self.identity, self.root / 'restored', lambda *args: release, pending=True)
+        self.assertEqual(provenance['expected_additional_assets'], {})
+        self.assertFalse((self.root / 'restored/mainsail.zip').exists())
+        self.assertEqual((self.root / 'restored/component-manifest.json').read_bytes(),
+                         contents['component-manifest.json'])
+        self.assertEqual((self.root / 'restored/component.tar.gz').read_bytes(), contents['component.tar.gz'])
+
+    def test_finalize_removes_only_known_redundant_web_zip(self):
+        for repo, duplicate in [('fluidd', 'fluidd.zip'), ('mainsail', 'mainsail.zip')]:
+            with self.subTest(repo=repo):
+                destination = self.root / repo
+                destination.mkdir()
+                (destination / 'component.tar.gz').write_bytes(b'payload')
+                (destination / duplicate).write_bytes(b'duplicate')
+                (destination / 'other.zip').write_bytes(b'other asset')
+                provenance = {'expected_additional_assets': {
+                    duplicate: hashlib.sha256(b'duplicate').hexdigest(),
+                    'other.zip': hashlib.sha256(b'other asset').hexdigest()}}
+                candidate.finalize(destination, 'carmanspb/k2-unlocked-' + repo, self.source,
+                    'v1.0.0', 'example', 'noarch', self.identity, provenance)
+                self.assertFalse((destination / duplicate).exists())
+                self.assertTrue((destination / 'other.zip').exists())
+                manifest = json.loads((destination / 'component-manifest.json').read_text())
+                self.assertEqual(set(manifest['additional_assets']), {'other.zip'})
+
     def test_unchanged_source_fails_if_no_verified_payload_survives(self):
         with patch.object(candidate, 'restore_release', return_value=None), \
                 patch.object(candidate, 'restore', return_value=None):

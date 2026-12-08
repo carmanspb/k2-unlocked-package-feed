@@ -14,6 +14,7 @@ import tomllib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 from release_tags import tag_prefix, version_from_tag
+from release_assets import redundant_web_asset, retained_web_assets
 
 SHA = re.compile(r'[0-9a-f]{40}')
 DIGEST = re.compile(r'[0-9a-f]{64}')
@@ -62,13 +63,17 @@ def additional_assets(manifest):
     return assets
 
 
-def restore_extra_zip_assets(archive, manifest, destination):
+def restore_extra_zip_assets(archive, manifest, destination, repository):
     with zipfile.ZipFile(archive) as bundle:
         for name, checksum in additional_assets(manifest).items():
+            redundant = redundant_web_asset(repository, name)
+            if redundant and name not in bundle.namelist():
+                continue
             payload = bundle.read(name)
             if hashlib.sha256(payload).hexdigest() != checksum:
                 raise ValueError('Additional candidate payload checksum mismatch')
-            (destination / name).write_bytes(payload)
+            if not redundant:
+                (destination / name).write_bytes(payload)
 
 
 def read_payload(archive, package, expected):
@@ -226,7 +231,7 @@ def restore_release(repository, source, version, package, architecture, identity
         staging = Path(work) / 'payloads'
         staging.mkdir()
         (staging / name).write_bytes(payload.read_bytes())
-        for extra, checksum in additional_assets(manifest).items():
+        for extra, checksum in retained_web_assets(repository, additional_assets(manifest)).items():
             extra_path = Path(work) / extra
             release_asset(repository, release['assets'], extra, extra_path)
             if digest(extra_path) != checksum:
@@ -236,11 +241,13 @@ def restore_release(repository, source, version, package, architecture, identity
             if (not release['draft'] or release['prerelease'] or original != source
                     or manifest.get('release_required') is not True or manifest.get('input_sha256') != identity):
                 raise ValueError('Pending stable draft differs from the selected exact source')
-            expected = {name, *additional_assets(manifest), 'component-manifest.json',
+            expected = {name, *retained_web_assets(repository, additional_assets(manifest)), 'component-manifest.json',
                         'release-metadata.json'}
-            if {asset['name'] for asset in release['assets']} - {'release-notes.md'} != expected:
+            if {asset['name'] for asset in release['assets']
+                    if not redundant_web_asset(repository, asset['name'])} - {'release-notes.md'} != expected:
                 raise ValueError('Pending stable draft lacks the complete candidate asset set')
-            if any(not str(asset.get('digest', '')).startswith('sha256:') for asset in release['assets']):
+            if any(not str(asset.get('digest', '')).startswith('sha256:') for asset in release['assets']
+                   if not redundant_web_asset(repository, asset['name'])):
                 raise ValueError('Pending stable draft requires verified asset digests')
             for metadata_name in ('component-manifest.json', 'release-metadata.json'):
                 path = Path(work) / metadata_name
@@ -259,7 +266,7 @@ def restore_release(repository, source, version, package, architecture, identity
     return {'build_source_commit': original_build,
             'dependency_metadata': metadata, 'release_notes': notes,
             'expected_payload_sha256': entry['sha256'],
-            'expected_additional_assets': additional_assets(manifest),
+            'expected_additional_assets': retained_web_assets(repository, additional_assets(manifest)),
             'reused_from': {'repository': repository, 'release_id': release['id'],
                             'artifact_id': asset['id'], 'sha256': entry['sha256'], 'source_commit': original}}
 
@@ -318,19 +325,22 @@ def restore_artifact(repository, selected_source, run, artifact, package, identi
             notes = bundle.read('release-notes.md').decode('utf-8')
         staging = Path(work) / 'payloads'
         staging.mkdir()
-        restore_extra_zip_assets(archive, manifest, staging)
+        restore_extra_zip_assets(archive, manifest, staging, repository)
         (staging / entry['asset']).write_bytes(payload)
         install_assets(staging, destination)
     return {'build_source_commit': original_build,
             'dependency_metadata': metadata, 'release_notes': notes,
             'expected_payload_sha256': entry['sha256'],
-            'expected_additional_assets': additional_assets(manifest),
+            'expected_additional_assets': retained_web_assets(repository, additional_assets(manifest)),
             'reused_from': {'repository': repository, 'run_id': run['id'],
                             'artifact_id': artifact['id'], 'sha256': checksum,
                             'source_commit': source}}
 
 
 def finalize(destination, repository, source, version, package, architecture, identity, provenance, changed=True, normalize=False, *, prefix="v"):
+    for path in destination.glob('*.zip'):
+        if redundant_web_asset(repository, path.name):
+            path.unlink()
     if normalize:
         normalize_payloads(destination)
     assets = [p for p in destination.iterdir() if p.is_file() and p.name.endswith('.tar.gz')]
@@ -344,7 +354,7 @@ def finalize(destination, repository, source, version, package, architecture, id
     expected = provenance.pop('expected_payload_sha256', None)
     expected_extra = provenance.pop('expected_additional_assets', None)
     extra = {p.name: digest(p) for p in destination.glob('*.zip')}
-    if expected_extra is not None and extra != expected_extra:
+    if expected_extra is not None and extra != retained_web_assets(repository, expected_extra):
         raise ValueError('Rebuilt additional assets differ from the previously verified payloads')
     if expected and digest(asset) != expected:
         raise ValueError('Rebuilt bytes differ from the previously verified payload')

@@ -222,6 +222,11 @@ class PreparedPublicationTests(unittest.TestCase):
             path = Path(command[-1])
             self.assertEqual(parse_qs(url.query)['name'], [path.name])
             record['assets'].append({'name': path.name, 'digest': 'sha256:' + candidates.digest(path)})
+        elif command[3] == 'DELETE':
+            repository, asset_id = endpoint.removeprefix('repos/').split('/releases/assets/')
+            for (repo, _), record in self.releases.items():
+                if repo == repository:
+                    record['assets'] = [asset for asset in record['assets'] if asset.get('id') != int(asset_id)]
         elif command[3] == 'PATCH':
             repository, release_id = endpoint.removeprefix('repos/').split('/releases/')
             record = next(row for (repo, _), row in self.releases.items()
@@ -425,6 +430,41 @@ class PreparedPublicationTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'differs|differ'):
                     self.publish(receipt)
             self.assertFalse(self.commands)
+
+    def test_web_drafts_omit_duplicate_and_remove_legacy_attachment(self):
+        self.fixture()
+        receipt = self.verify()
+        record = next(row for row in receipt['releases'] if row['repository'].endswith(CAMERA))
+        record['repository'] = 'carmanspb/k2-unlocked-mainsail'
+        directory = Path(record['assets'])
+        for name in ('mainsail.zip', 'unique.zip'):
+            (directory / name).write_bytes(name.encode())
+            record['checksums'][name] = candidates.digest(directory / name)
+        selected = {'schema_version': 1, 'releases': [record]}
+        self.publish(selected)
+        release = self.releases[record['repository'], record['tag']]
+        self.assertNotIn('mainsail.zip', {asset['name'] for asset in release['assets']})
+        self.assertIn('unique.zip', {asset['name'] for asset in release['assets']})
+        release['assets'].append({'name': 'mainsail.zip', 'id': 99,
+                                  'digest': 'sha256:' + record['checksums']['mainsail.zip']})
+        release['body'] = 'Manually edited description'
+        self.commands.clear()
+        self.publish(selected)
+        self.assertEqual(release['body'], 'Manually edited description')
+        self.assertNotIn('mainsail.zip', {asset['name'] for asset in release['assets']})
+        self.assertEqual([command[3] for command in self.commands], ['DELETE'])
+
+    def test_legacy_declared_web_zip_can_be_absent_but_other_extra_cannot(self):
+        source = {'repository': 'carmanspb/k2-unlocked-fluidd'}
+        manifest = {'release_required': True, 'additional_assets': {'fluidd.zip': 'a' * 64}}
+        entries = {'web': {'asset': 'web.tar.gz', 'sha256': 'b' * 64}}
+        files = dict.fromkeys(['web.tar.gz', 'release-metadata.json', 'release-notes.md', 'component-manifest.json'])
+        with patch.object(candidates, 'validate_manifest', return_value=entries):
+            _, checksums, _, _ = publisher.inventory(None, files, source, {}, manifest, {})
+            self.assertEqual(checksums, {'web.tar.gz': 'b' * 64})
+            manifest['additional_assets']['other.zip'] = 'c' * 64
+            with self.assertRaisesRegex(ValueError, 'incomplete'):
+                publisher.inventory(None, files, source, {}, manifest, {})
 
     def test_another_valid_zip_descriptor_cannot_replace_the_assembled_component(self):
         self.fixture()
