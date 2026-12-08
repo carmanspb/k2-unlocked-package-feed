@@ -147,3 +147,34 @@ and workflow commit, then verify the signed feed against the pinned registry.
 Preserve the original Package Feed descriptor separately for durable fallback;
 future preparation retrieves that original feed rather than chaining Root
 relay artifacts. Ordinary component calls retain their existing source policy.
+
+## Recover an expired Platform baseline
+
+Feed preparation probes the selected Platform's CI descriptor without downloading
+its assets. Only an expired or removed trusted artifact enables a privileged
+read scoped to `k2-unlocked-platform`. The same staging job handles expired
+components; its existing `index.json.projects` list is unchanged and an optional
+`platform: true` marks the staged Platform directory.
+
+Call
+`materialize_platform_baseline.materialize_platform(platform, signed_manifest, destination)`
+with the existing Platform selection and an already verified production signed
+Feed manifest. The manifest must attest the selected Platform version, source
+commit, and rootfs SHA-256. Root firmware preparation must verify that signed
+Feed before retrieving Platform assets.
+
+The helper prefers trusted CI bytes. If the artifact is unavailable, it reads
+only the exact `v<version>` durable release, including a draft visible to the
+isolated read token. It verifies the immutable release source and its ancestry,
+API digests for every asset, and all distribution/compatibility manifest
+checksums. It restores rootfs, kernel, tools, compatibility assets, and any
+other checksummed release assets. The staged manifest retains original source
+provenance while recording the selected effective source.
+
+Use `load_staged_platform(platform, staged, destination,
+approved_signed_manifest=manifest)` to recheck the exact selection, complete
+inventory, approved rootfs hash, and all staged checksums before a read-only
+consumer copies the assets. Feed source collection and APK generation perform
+this check automatically. Permission errors, untrusted source runs, checksum
+failures, and missing signed authority never enable fallback. Recovery does
+not allocate a version, build assets, or change a release.

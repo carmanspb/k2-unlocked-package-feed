@@ -35,7 +35,7 @@ jobs:
           from pathlib import Path
           Path('candidate-selection.json').write_text(json.dumps(json.loads(os.environ['SELECTION_JSON'])))
           PYCODE
-      - name: Limit possible fallback reads to configured component repositories
+      - name: Limit fallback reads to configured source repositories
         id: request
         run: python3 scripts/materialize_selected_components.py request --selection candidate-selection.json
       - uses: actions/upload-artifact@v6
@@ -143,7 +143,7 @@ jobs:
           path: previous/apk-feed.tar.gz
           if-no-files-found: error
   materialize:
-    name: Restore exact expired component baselines
+    name: Restore exact expired source baselines
     needs: [request, previous]
     environment: release-orchestration
     runs-on: ubuntu-24.04
