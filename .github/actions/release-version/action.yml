@@ -57,9 +57,9 @@ runs:
         tag_prefix: ${{ inputs.tag-prefix }}
         change_path: ${{ inputs.change-path }}
         namespace: ${{ inputs.namespace }}
-        major_pattern: '/^[a-z]+(\([^\r\n]+\))?!:|^BREAKING[ -]CHANGE:/'
+        major_pattern: '/^[a-z]+(\([^)\r\n]+\))?!:|^BREAKING[ -]CHANGE:/'
         major_regexp_flags: m
-        minor_pattern: '/^feat(\([^\r\n]+\))?:/'
+        minor_pattern: '/^feat(\([^)\r\n]+\))?:/'
         minor_regexp_flags: m
         search_commit_body: true
         enable_prerelease_mode: false

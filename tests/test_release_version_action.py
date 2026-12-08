@@ -173,3 +173,15 @@ class ReleaseVersionActionTests(unittest.TestCase):
                 result = subprocess.run(["bash", "-c", validation],
                                         env={**os.environ, "VERSION_SOURCE": source})
                 self.assertEqual(result.returncode == 0, source in ("HEAD", "a" * 40))
+
+    def test_literal_breaking_syntax_in_description_remains_a_patch(self):
+        self.commit('fix(ui): show literal (item)!: in errors', 'src/service')
+        self.assertEqual(self.calculate()['version_tag'], 'v1.2.4')
+
+    def test_scoped_breaking_prefix_still_selects_major(self):
+        self.commit('fix(ui)!: migrate controls', 'src/service')
+        self.assertEqual(self.calculate()['version_tag'], 'v2.0.0')
+
+    def test_scoped_feature_prefix_still_selects_minor(self):
+        self.commit('feat(ui): add controls (example): details', 'src/service')
+        self.assertEqual(self.calculate()['version_tag'], 'v1.3.0')
