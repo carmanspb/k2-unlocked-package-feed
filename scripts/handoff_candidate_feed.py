@@ -16,6 +16,7 @@ import zipfile
 
 from build_feed import approved_candidate_dependencies, digest
 from candidate_sources import artifact_record, download_candidate, github_json, members, read_json
+from candidate_artifacts import records, select_artifact
 
 FEED = 'carmanspb/k2-unlocked-package-feed'
 DISTRIBUTION = 'carmanspb/k2-unlocked'
@@ -25,10 +26,15 @@ TAG = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,199}')
 WORKFLOW = '.github/workflows/prepare-release.yml'
 
 
-def verified_run(run_id):
+def verified_run(run_id, attempt=None):
     if type(run_id) is not int or run_id < 1:
         raise ValueError('Expected the exact completed Feed run ID')
-    run = github_json(FEED, f'actions/runs/{run_id}')
+    if attempt is not None and (type(attempt) is not int or attempt < 1):
+        raise ValueError('Expected the exact successful Feed run attempt')
+    endpoint = f'actions/runs/{run_id}' + (f'/attempts/{attempt}' if attempt is not None else '')
+    run = github_json(FEED, endpoint)
+    if attempt is not None and run.get('run_attempt') != attempt:
+        raise ValueError('Feed run attempt differs from the completed workflow event')
     if (run['id'] != run_id or run['status'] != 'completed' or run['conclusion'] != 'success' or run['event'] != 'workflow_dispatch'
             or run['head_repository']['full_name'] != FEED or run['head_branch'] != 'main'
             or run['path'] != WORKFLOW or not SHA.fullmatch(run['head_sha'])):
@@ -37,15 +43,16 @@ def verified_run(run_id):
 
 
 def artifact_source(run, available, name):
-    selected = [item for item in available if item['name'] == name]
-    if len(selected) != 1:
-        raise ValueError(f'Expected one exact preparation artifact: {name}')
-    artifact = selected[0]
+    labels = {'candidate-package-sources': 'Verify complete candidate source selection',
+              'candidate-apk-feed': 'Sign and verify candidate APK repository',
+              'dependency-plan': 'Resolve and display complete package dependencies'}
+    artifact = select_artifact(FEED, run, name, labels[name], request=github_json, artifacts=available)
     checksum = artifact.get('digest', '').removeprefix('sha256:')
     if not HASH.fullmatch(checksum):
         raise ValueError('Preparation artifact lacks its immutable API digest')
     return {'repository': FEED, 'branch': 'main', 'workflow': WORKFLOW, 'run_id': run['id'],
-            'artifact_id': artifact['id'], 'source_commit': run['head_sha'], 'sha256': checksum}
+            'artifact_id': artifact['id'], 'source_commit': run['head_sha'], 'sha256': checksum,
+            'run_attempt': run['run_attempt']}
 
 
 def read_archive(source, destination):
@@ -192,10 +199,10 @@ def verify_selection(selection, sources, plan, manifest, projects):
             raise ValueError('Signed feed package dependencies differ from the approved map')
 
 
-def prepare(run_id, projects, output):
+def prepare(run_id, projects, output, attempt=None):
     output.mkdir()
-    run = verified_run(run_id)
-    available = github_json(FEED, f'actions/runs/{run_id}/artifacts?per_page=100')['artifacts']
+    run = verified_run(run_id, attempt)
+    available = records(FEED, f'actions/runs/{run_id}/artifacts', 'artifacts', github_json)
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
         selected_source = artifact_source(run, available, 'candidate-package-sources')
@@ -275,6 +282,7 @@ if __name__ == '__main__':
     commands = parser.add_subparsers(dest='command', required=True)
     prepare_parser = commands.add_parser('prepare')
     prepare_parser.add_argument('--run-id', type=int, required=True)
+    prepare_parser.add_argument('--attempt', type=int)
     prepare_parser.add_argument('--output', type=Path, required=True)
     active_parser = commands.add_parser('active')
     active_parser.add_argument('--candidate', type=Path, required=True)
@@ -291,7 +299,7 @@ if __name__ == '__main__':
     args = parser.parse_args()
     if args.command == 'prepare':
         projects = tomllib.loads((Path(__file__).resolve().parents[1] / 'config/projects.toml').read_text())['projects']
-        candidate = prepare(args.run_id, projects, args.output)
+        candidate = prepare(args.run_id, projects, args.output, args.attempt)
         if os.environ.get('GITHUB_OUTPUT'):
             with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
                 output.write(f'handoff={str(candidate is not None).lower()}\n')

@@ -33,6 +33,8 @@ def package_names(project):
 def descriptor_identity(source):
     result = {key: source[key] for key in DESCRIPTOR_FIELDS}
     result['workflow_commit'] = source.get('workflow_commit', source['source_commit'])
+    if 'run_attempt' in source:
+        result['run_attempt'] = source['run_attempt']
     return result
 
 
