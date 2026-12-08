@@ -10,7 +10,10 @@ and signs the complete repository for firmware assembly.
 Configure `APK_SIGNING_PRIVATE_KEY` in the existing `package-signing` environment.
 For cross-repository source and artifact access,
 configure `K2_RELEASE_APP_ID` as a repository variable and
-`K2_RELEASE_APP_PRIVATE_KEY` as a repository secret. Install the App on Package
+`K2_RELEASE_APP_PRIVATE_KEY` as a `release-orchestration` environment secret.
+Restrict that environment to the `main` branch and configure no required
+reviewers, so routine orchestration remains automatic. Keep the App key out of
+repository secrets. Install the App on Package
 Feed, Platform, and every configured component repository, with Actions,
 Contents, Pull requests, and Environments read access. The workflow mints
 separate scoped tokens for source verification, dependency planning, and APK
