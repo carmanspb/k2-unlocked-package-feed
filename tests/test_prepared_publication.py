@@ -136,8 +136,14 @@ class PreparedPublicationTests(unittest.TestCase):
                   'filename': 'apk-feed.tar.gz', 'sha256': digest(bundle)}
         self.assembly = {'schema': 2, 'artifacts': {'apk-feed': record,
                          'platform': {'sha256': 'b' * 64, 'revision': 'a' * 40}}}
+        self.selection.update(full_firmware=True, orchestration={'request_id': 123, 'workflow_commit': 'e' * 40})
+        identity = {'schema_version': 1, 'repository': gate.DISTRIBUTION, 'channel': self.channel,
+                    'source_commit': '4' * 40, 'workflow_commit': '4' * 40,
+                    'candidate_sha256': digest(encoded(self.selection)), 'request_id': 123,
+                    'version': self.version(), 'tag': 'v' + self.version()}
         self.source('k2-unlocked', 4, {'candidate-selection.json': encoded(self.selection),
-                    'assembly-inputs.json': encoded(self.assembly)}, branch='develop')
+                    'assembly-inputs.json': encoded(self.assembly),
+                    'release-identity.json': encoded(identity)}, branch='develop')
 
     def api(self, repository, endpoint):
         if endpoint.startswith('actions/runs/'):

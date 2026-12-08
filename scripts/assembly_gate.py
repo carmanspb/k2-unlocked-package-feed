@@ -4,6 +4,7 @@
 # Adapted for shared prepared release publication, 2026-12-07.
 """Verify firmware assembly receipts before publishing their selected inputs."""
 
+import hashlib
 import json
 from pathlib import Path, PurePosixPath
 import re
@@ -61,6 +62,39 @@ def verify_promotion(firmware, channel):
             raise ValueError('Assembly inputs changed after the validated firmware run')
 
 
+def verify_identity(firmware, selection, identity, candidate_sha256):
+    request = selection.get('orchestration', {}).get('request_id')
+    if 'orchestration' in selection:
+        if type(request) is not int or request < 1:
+            raise ValueError('Coordinated assembly requires a positive request run ID')
+        commit = selection['orchestration'].get('workflow_commit', '')
+        if not isinstance(commit, str) or not candidates.SHA.fullmatch(commit):
+            raise ValueError('Coordinated assembly requires an exact coordinator workflow source')
+    if identity is None:
+        if 'orchestration' in selection:
+            raise ValueError('Coordinated assembly requires an exact release identity receipt')
+        return
+    workflow = firmware.get('workflow_commit', firmware['source_commit'])
+    expected = {'schema_version': 1, 'repository': DISTRIBUTION, 'channel': selection['channel'],
+                'source_commit': workflow, 'workflow_commit': workflow,
+                'candidate_sha256': candidate_sha256, 'request_id': request}
+    if any(identity.get(key) != value for key, value in expected.items()):
+        raise ValueError('Release identity differs from the exact assembled candidate or workflow')
+    if type(selection.get('full_firmware')) is not bool:
+        raise ValueError('Release identity requires an explicit firmware assembly choice')
+    version, tag = identity.get('version'), identity.get('tag')
+    if not selection['full_firmware']:
+        if version is not None or tag is not None:
+            raise ValueError('Component-only assembly cannot allocate a distribution version')
+        return
+    number = r'(?:0|[1-9][0-9]*)'
+    suffix = '' if selection['channel'] == 'stable' else rf"-{selection['channel']}\.[1-9][0-9]*"
+    if not isinstance(version, str) or not re.fullmatch(rf'{number}\.{number}\.{number}{suffix}', version):
+        raise ValueError('Firmware release identity version differs from the selected channel')
+    if tag != 'v' + version or selection.get('version', version) != version:
+        raise ValueError('Firmware release tag or legacy version assertion differs from its identity')
+
+
 def read_receipt(run_id, destination):
     firmware = artifact_source(DISTRIBUTION, run_id, ASSEMBLE, 'firmware-candidate')
     archive = candidates.download_candidate(firmware, {'repository': DISTRIBUTION}, destination / 'firmware.zip')
@@ -68,10 +102,14 @@ def read_receipt(run_id, destination):
         files = candidates.members(bundle)
         selection = candidates.read_json(bundle, files, 'candidate-selection.json')
         inputs = candidates.read_json(bundle, files, 'assembly-inputs.json')
+        identity = (candidates.read_json(bundle, files, 'release-identity.json')
+                    if 'release-identity.json' in files else None)
+        checksum = hashlib.sha256(bundle.read(files['candidate-selection.json'])).hexdigest()
     if selection.get('schema_version') != 1 or inputs.get('schema') != 2:
         raise ValueError('Expected candidate schema 1 and assembly schema 2 receipts')
     if selection.get('channel') not in {'alpha', 'beta', 'stable'}:
         raise ValueError('Invalid assembled release channel')
+    verify_identity(firmware, selection, identity, checksum)
     verify_promotion(firmware, selection['channel'])
     return selection, inputs
 

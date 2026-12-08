@@ -43,6 +43,10 @@ Feed commit and pass its `release-token` secret from the coordinator.
 The publisher retrieves the actual `firmware-candidate` artifact from the
 trusted distribution assembly workflow. It verifies its run, source, ZIP
 digest, `candidate-selection.json`, and schema-2 `assembly-inputs.json`.
+Coordinated requests also require `release-identity.json` to bind the exact
+raw candidate bytes, request ID, workflow source, and channel. Full firmware
+identities carry the calculated distribution version and tag; component-only
+identities keep those fields null.
 The selected feed must identify a successful Feed preparation run and the
 exact signed bundle installed during assembly. Its manifest must name the
 same Platform root filesystem and exact prepared component descriptors,

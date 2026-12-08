@@ -76,3 +76,51 @@ class AssemblyPromotionTests(unittest.TestCase):
                             archive.addfile(info, io.BytesIO(b'{}'))
                 with self.assertRaisesRegex(ValueError, 'unsafe signed feed manifest'):
                     gate.signed_manifest(bundle)
+
+
+class ReleaseIdentityTests(unittest.TestCase):
+    def setUp(self):
+        self.firmware = {'source_commit': 'a' * 40, 'workflow_commit': 'b' * 40}
+        self.selection = {'channel': 'stable', 'full_firmware': True,
+                          'orchestration': {'request_id': 123, 'workflow_commit': 'e' * 40}}
+        self.identity = {'schema_version': 1, 'repository': gate.DISTRIBUTION, 'channel': 'stable',
+                         'source_commit': 'b' * 40, 'workflow_commit': 'b' * 40,
+                         'candidate_sha256': 'c' * 64, 'request_id': 123,
+                         'version': '1.2.3', 'tag': 'v1.2.3'}
+
+    def verify(self, identity=None):
+        gate.verify_identity(self.firmware, self.selection, self.identity if identity is None else identity, 'c' * 64)
+
+    def test_exact_current_identity_allows_omitted_candidate_version(self):
+        self.verify()
+
+    def test_raw_candidate_hash_source_workflow_request_and_channel_are_bound(self):
+        for field in ('schema_version', 'repository', 'channel', 'source_commit', 'workflow_commit',
+                      'candidate_sha256', 'request_id'):
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'exact assembled candidate'):
+                self.verify(dict(self.identity, **{field: 'changed'}))
+
+    def test_new_orchestration_requires_receipt_while_legacy_is_supported(self):
+        with self.assertRaisesRegex(ValueError, 'requires an exact release identity'):
+            gate.verify_identity(self.firmware, self.selection, None, 'c' * 64)
+        gate.verify_identity(self.firmware, {'channel': 'stable', 'version': '1.2.3'}, None, 'c' * 64)
+
+    def test_component_only_releases_do_not_allocate_firmware_versions(self):
+        self.selection['full_firmware'] = False
+        with self.assertRaisesRegex(ValueError, 'cannot allocate'):
+            self.verify()
+        self.verify(dict(self.identity, version=None, tag=None))
+
+    def test_full_firmware_requires_matching_channel_tag_and_optional_assertion(self):
+        for version, tag in [(None, None), ('1.2.3-alpha.1', 'v1.2.3-alpha.1'), ('1.2.3', 'v1.2.4')]:
+            with self.assertRaises(ValueError):
+                self.verify(dict(self.identity, version=version, tag=tag))
+        self.selection['version'] = '1.2.4'
+        with self.assertRaisesRegex(ValueError, 'assertion differs'):
+            self.verify()
+
+    def test_empty_or_malformed_coordinator_request_cannot_use_legacy_path(self):
+        for request in ({}, {'request_id': ''}, {'request_id': True}, {'request_id': -1}, {'request_id': 123}):
+            self.selection['orchestration'] = request
+            with self.assertRaisesRegex(ValueError, 'Coordinated assembly requires'):
+                gate.verify_identity(self.firmware, self.selection, None, 'c' * 64)
