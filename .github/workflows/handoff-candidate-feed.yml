@@ -28,9 +28,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_RUN_ID: ${{ github.event.workflow_run.id }}
+          SOURCE_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
         run: |
           [[ "$GITHUB_REF" == refs/heads/main ]]
-          python3 -B scripts/handoff_candidate_feed.py prepare --run-id "$SOURCE_RUN_ID" --output handoff
+          python3 -B scripts/handoff_candidate_feed.py prepare --run-id "$SOURCE_RUN_ID" --attempt "$SOURCE_RUN_ATTEMPT" --output handoff
       - name: Read the root release request state
         if: steps.candidate.outputs.handoff == 'true'
         id: root-read

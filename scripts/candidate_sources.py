@@ -76,6 +76,8 @@ def source_identity(source, project):
     for key in ('run_id', 'artifact_id'):
         if type(source[key]) is not int or source[key] < 1:
             raise ValueError(f'Invalid candidate {key}')
+    if 'run_attempt' in source and (type(source['run_attempt']) is not int or source['run_attempt'] < 1):
+        raise ValueError('Invalid candidate run_attempt')
     workflow_commit = source.get('workflow_commit', source['source_commit'])
     if not SHA.fullmatch(workflow_commit):
         raise ValueError('Expected an exact workflow source commit')
@@ -97,9 +99,16 @@ def validate_control_policy(source, control_policy, wait_timeout):
         raise ValueError('Root relay must identify its exact trusted main control workflow')
 
 
+def run_endpoint(source):
+    endpoint = f"actions/runs/{source['run_id']}"
+    if 'run_attempt' in source:
+        endpoint += f"/attempts/{source['run_attempt']}"
+    return endpoint
+
+
 def root_run_record(source, timeout):
     try:
-        return github_json(ROOT_RELAY_REPOSITORY, f"actions/runs/{source['run_id']}", timeout=timeout)
+        return github_json(ROOT_RELAY_REPOSITORY, run_endpoint(source), timeout=timeout)
     except subprocess.TimeoutExpired as error:
         raise ValueError('Trusted Root relay API exceeded the allowed wait') from error
 
@@ -147,7 +156,9 @@ def validate_source(source, project, *, control_policy=None, wait_timeout=0):
         started = time.monotonic()
         run = root_control_run(source, root_run_record(source, wait_timeout or 30), wait_timeout, started, control_policy)
     else:
-        run = github_json(repository, f"actions/runs/{source['run_id']}")
+        run = github_json(repository, run_endpoint(source))
+    if ('run_attempt' in source and (run.get('id') != source['run_id'] or run.get('run_attempt') != source['run_attempt'])):
+        raise ValueError('Candidate run attempt differs from the selected successful build')
     if (run['status'] != 'completed' or run['conclusion'] != 'success'
             or run['event'] not in {'push', 'workflow_dispatch'}
             or run['head_repository']['full_name'] != repository
@@ -168,6 +179,9 @@ def validate_source(source, project, *, control_policy=None, wait_timeout=0):
         raise ValueError('Root relay must select the exact signed-feed relay artifact')
     if artifact['expired']:
         raise CandidateUnavailable('Candidate artifact has expired')
+    if 'run_attempt' in source:
+        from candidate_artifacts import validate_artifact_attempt
+        validate_artifact_attempt(repository, run, artifact, request=github_json)
 
 
 def download_candidate(source, project, destination, *, control_policy=None, wait_timeout=0):

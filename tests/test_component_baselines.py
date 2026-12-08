@@ -145,6 +145,13 @@ class ComponentBaselineTests(unittest.TestCase):
         source['sha256'] = BASE.digest(archive)
         return source, project, archive
 
+    def test_signed_descriptor_identity_includes_the_selected_optional_attempt(self):
+        original = BASE.descriptor_identity(SOURCE)
+        pinned = BASE.descriptor_identity(dict(SOURCE, run_attempt=1))
+        self.assertNotEqual(original, pinned)
+        self.assertNotEqual(pinned, BASE.descriptor_identity(dict(SOURCE, run_attempt=2)))
+        self.assertEqual(pinned['run_attempt'], 1)
+
     def test_available_ci_keeps_normal_source_contract_and_does_not_read_releases(self):
         source, project, archive = self.available_archive()
         with patch.object(BASE, 'download_candidate', return_value=archive), \

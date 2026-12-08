@@ -15,6 +15,7 @@ run, artifact, and source identity.
   "branch": "develop",
   "workflow": ".github/workflows/ci.yml",
   "run_id": 123,
+  "run_attempt": 1,
   "artifact_id": 456,
   "source_commit": "0123456789abcdef0123456789abcdef01234567",
   "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -41,6 +42,28 @@ The loader accepts successful `push` or `workflow_dispatch` runs from the
 configured repository's `main` or `develop` branch. It verifies the expected
 workflow path, source commit, artifact run association, expiration, and digest
 before downloading. The downloaded ZIP must match the recorded digest.
+
+## Discover artifacts after a workflow retry
+
+For a new selection, call
+`candidate_artifacts.select_artifact(repository, run, name, job_names)` with a
+successful run API record and the trusted producer job's display name. Pass a
+list of names only for mutually exclusive producer jobs. The helper supports
+reusable workflow job-name prefixes and enumerates all artifact and job pages.
+It selects the one artifact created during the successful emitting job's exact
+start/completion interval in that run attempt. GitHub retains the original
+interval for successful jobs inherited by a failed-jobs-only rerun.
+
+Record `run_attempt` from that successful run with the exact artifact ID and
+digest. This optional field binds subsequent reads to the successful attempt,
+so a later failed rerun does not invalidate an already selected input. The
+loader also verifies that the exact artifact was created during its trusted
+producer job in that successful attempt, including inherited job intervals. Legacy
+descriptors without it retain the latest-run validation behavior.
+
+Read an already selected artifact by its recorded ID. Do not rediscover it by
+name or overwrite it during a retry. A full rerun may add another same-name
+artifact; it does not change which bytes an approved descriptor selects.
 
 ## Materialize component payloads
 
