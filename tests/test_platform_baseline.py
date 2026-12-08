@@ -125,6 +125,18 @@ class PlatformBaselineTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'full distribution manifest'): self.restore(values)
         self.assertFalse((self.root / 'restored').exists())
 
+    def test_compatibility_zip_checksum_must_match_even_when_api_and_manifest_agree(self):
+        payloads, manifest, release, authority = fixtures()
+        payloads['kernel-test.zip.sha256'] = ('0' * 64 + '  kernel-test.zip\n').encode()
+        key = next(name for name in manifest['compatibility_check']['files'] if name.endswith('/kernel-test.zip.sha256'))
+        manifest['compatibility_check']['files'][key] = hashlib.sha256(payloads['kernel-test.zip.sha256']).hexdigest()
+        payloads['distribution-assets.json'] = json.dumps(manifest).encode()
+        for asset in release['assets']:
+            asset['digest'] = 'sha256:' + hashlib.sha256(payloads[asset['name']]).hexdigest()
+        with self.assertRaisesRegex(ValueError, 'compatibility archive checksum'):
+            self.restore((payloads, manifest, release, authority))
+        self.assertFalse((self.root / 'restored').exists())
+
     def test_durable_tag_source_and_inventory_cannot_drift(self):
         for mutate in [lambda r:r.update(target_commitish='develop'),
                        lambda r:r.update(tag_name='v9.0.0'),
