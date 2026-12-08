@@ -6,6 +6,10 @@ import re
 import subprocess
 
 
+class PromotionUnavailable(ValueError):
+    """No develop promotion proof exists for this historical commit."""
+
+
 def api(repository, endpoint):
     return json.loads(subprocess.check_output(
         ['gh', 'api', f'repos/{repository}/{endpoint}'], text=True))
@@ -20,18 +24,20 @@ def require_ancestor(repository, older, newer, request):
 def promotion_source(repository, workflow, request):
     main = request(repository, 'git/ref/heads/main')['object']['sha']
     develop = request(repository, 'git/ref/heads/develop')['object']['sha']
-    if workflow == main == develop:
-        return workflow
     commit = request(repository, f'commits/{workflow}')
+    pulls = request(repository, f'commits/{workflow}/pulls?per_page=100')
+    declared = [pr for pr in pulls if (pr.get('merged_at') and pr.get('merge_commit_sha') == workflow
+                and pr['base']['ref'] == 'main' and pr['head']['ref'] == 'develop')]
+    if not declared:
+        if workflow == main == develop:
+            return workflow
+        raise PromotionUnavailable('Stable source requires a verified develop-to-main promotion')
     parents = commit['parents']
     if len(parents) != 2:
         raise ValueError('Stable releases require a two-parent promotion merge')
     source = parents[1]['sha']
-    pulls = request(repository, f'commits/{workflow}/pulls?per_page=100')
-    promotions = [pr for pr in pulls if (
-        pr.get('merged_at') and pr.get('merge_commit_sha') == workflow
-        and pr['base']['ref'] == 'main' and pr['head']['ref'] == 'develop'
-        and pr['base']['repo']['full_name'] == repository
+    promotions = [pr for pr in declared if (
+        pr['base']['repo']['full_name'] == repository
         and (pr['head'].get('repo') or {}).get('full_name') == repository
         and pr['head']['sha'] == source)]
     if len(promotions) != 1:
