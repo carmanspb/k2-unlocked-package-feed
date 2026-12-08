@@ -12,6 +12,11 @@ import subprocess
 import tempfile
 import zipfile
 
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from release_tags import package_version, version_from_tag
+
 SHA = re.compile(r'[0-9a-f]{40}')
 DIGEST = re.compile(r'[0-9a-f]{64}')
 MAX_FILE_SIZE = 1024 * 1024 * 1024
@@ -171,7 +176,7 @@ def validate_manifest(source, project, manifest, metadata):
                 entry['source_commit'] != source['source_commit']
                 or entry['architecture'] != project['architecture']
                 or entry['release_tag'] != manifest['release_tag']
-                or entry['version'].removeprefix('v') != manifest['release_tag'].removeprefix('v')):
+                or package_version(entry['version']) != version_from_tag(manifest['release_tag'], project)):
             raise ValueError(f'Candidate package identity differs for {name}')
         ancestry = release_source_contains if 'services' in project else source_contains
         if (not SHA.fullmatch(entry['source_commit']) or not DIGEST.fullmatch(entry['sha256'])

@@ -8,6 +8,8 @@ import tempfile
 import tomllib
 import zipfile
 
+from release_tags import package_version, version_from_tag
+
 from build_feed import apk_version, digest, download, release_commit, releases
 from candidate_sources import (CandidateUnavailable, download_candidate, members,
                                release_source_contains, unpack_component)
@@ -130,8 +132,9 @@ def equivalent_source(repository, first, second):
 
 def validate_payload(repository, name, actual, expected, project, collection_source):
     if (actual['asset'] != expected['asset'] or actual['sha256'] != expected['sha256']
-            or actual['version'].removeprefix('v') != expected['version'].removeprefix('v')
-            or actual['release_tag'] != expected['release_tag']):
+            or package_version(actual['version']) != package_version(expected['version'])
+            or actual['release_tag'] != expected['release_tag']
+            or ('services' not in project and package_version(actual['version']) != version_from_tag(actual['release_tag'], project))):
         raise ValueError(f'Durable payload differs from signed Feed byte/version identity: {name}')
     asset = actual['asset']
     if not isinstance(asset, str) or Path(asset).name != asset or '\\' in asset or not HASH.fullmatch(actual['sha256']):

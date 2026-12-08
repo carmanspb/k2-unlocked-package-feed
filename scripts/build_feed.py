@@ -12,6 +12,11 @@ import tempfile
 import tomllib
 from pathlib import Path
 
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from release_tags import version_from_tag
+
 OWNER = "carmanspb"
 PLATFORM = "k2-unlocked-platform"
 SERVICES = "k2-unlocked-platform-services"
@@ -114,7 +119,7 @@ def read_component(repo, release, path, project, *, historical=False):
         if not service_bundle and (entry["architecture"] != project["architecture"]
                                    or entry["source_commit"] != source
                                    or entry["release_tag"] != release["tag_name"]
-                                   or apk_version(entry["version"]) != apk_version(release["tag_name"])):
+                                   or apk_version(entry["version"]) != apk_version(version_from_tag(release["tag_name"], project))):
             raise ValueError(f"Component release details differ for {name}")
         entry["repository"] = repo
         entry["architecture"] = project.get("service_architectures", {}).get(name, project.get("architecture", ARCH))
@@ -504,6 +509,13 @@ def approved_candidate_dependencies(plan_record, sources, approved_digest):
     return dependencies
 
 
+def validate_component_tags(tags, projects):
+    for name, tag in tags.items():
+        if name not in projects:
+            raise ValueError(f'Unknown component project: {name}')
+        version_from_tag(tag, projects[name])
+
+
 def build_feed(platform_version, service_tag, output, previous_bundle=None, *, test_alpine=None,
                component_tags=None, selected_projects=None, candidate_selection=None,
                approved_plan=None, approved_digest=None, builder_image=None, component_baselines=None):
@@ -531,8 +543,7 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
     if component_tags is not None and not isinstance(component_tags, dict):
         raise ValueError("Component tags must be a project-to-tag JSON object")
     component_tags = dict(component_tags or {})
-    if any(not isinstance(tag, str) or not VERSION.fullmatch(tag) for tag in component_tags.values()):
-        raise ValueError("Invalid component release tag")
+    validate_component_tags(component_tags, projects)
     if service_tag:
         component_tags[SERVICES] = service_tag
     if selected_projects is None:
