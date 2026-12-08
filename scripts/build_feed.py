@@ -334,7 +334,8 @@ def package_name(project, service):
     return project
 
 
-def resolve_dependencies(config, services, requirements, platform_commit, provider_versions, compare, *, unresolved_platform=None):
+def resolve_dependencies(config, services, requirements, platform_commit, provider_versions, compare, *, unresolved_platform=None, contains_source=None):
+    ancestry = contains_source or contains
     result = {name: {provider: "" for provider in config.get(name, [])} for name in services}
     for requirement in requirements:
         consumer_repo, _, consumer_tail = requirement["consumer"].partition("/")
@@ -350,13 +351,13 @@ def resolve_dependencies(config, services, requirements, platform_commit, provid
             if unresolved_platform is not None:
                 unresolved_platform.append(requirement)
                 continue
-            if not contains(repo, commit, platform_commit):
+            if not ancestry(repo, commit, platform_commit):
                 raise ValueError(f"{consumer} requires Platform PR #{requirement['pull_request']}")
             continue
         provider = package_name(provider_repo, provider)
         if provider not in services:
             raise ValueError(f"Required provider is absent: {requirement}")
-        if not contains(repo, commit, services[provider]["source_commit"]):
+        if not ancestry(repo, commit, services[provider]["source_commit"]):
             raise ValueError(f"{consumer} requires missing service change: {requirement}")
         minimum = provider_versions(provider, commit)
         current = result[consumer].get(provider, "")
