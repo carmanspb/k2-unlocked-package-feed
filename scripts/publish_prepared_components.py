@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import tomllib
 import zipfile
+from urllib.parse import urlencode
 
 import assembly_gate as gate
 import candidate_sources as candidates
@@ -188,7 +189,7 @@ def release_notes(record):
     return notes.read_text() + '\n' + marker + '\n'
 
 
-def preflight(record):
+def preflight(record, release_id=None):
     assets = Path(record['assets'])
     actual = {path.name: candidates.digest(path) for path in assets.iterdir()}
     if actual != record['checksums']:
@@ -197,7 +198,8 @@ def preflight(record):
         previous = existing_tag(record['repository'], tag)
         if previous is not None and previous != source:
             raise ValueError('Existing tag identifies another canonical source')
-    release = existing_release(record['repository'], record['tag'])
+    release = (existing_release(record['repository'], record['tag']) if release_id is None
+               else candidates.github_json(record['repository'], f'releases/{release_id}'))
     if release is not None:
         prerelease = record['channel'] != 'stable'
         if (release['body'] != release_notes(record) or release['prerelease'] != prerelease
@@ -223,23 +225,26 @@ def publish_one(record, release):
     repository, tag = record['repository'], record['tag']
     ensure_tags(record)
     if release is None:
-        notes = Path(record['assets']).parent / 'publication-notes.md'
-        notes.write_text(release_notes(record))
-        flags = ['--prerelease'] if record['channel'] != 'stable' else []
-        subprocess.run(['gh', 'release', 'create', tag, '--repo', repository, '--verify-tag', '--draft',
-                        '--title', tag, '--target', record['source']['source_commit'], '--notes-file', str(notes), *flags], check=True)
-        release = existing_release(repository, tag)
+        payload = {'tag_name': tag, 'name': tag, 'target_commitish': record['source']['source_commit'],
+                   'body': release_notes(record), 'draft': True, 'prerelease': record['channel'] != 'stable'}
+        release = json.loads(subprocess.check_output(
+            ['gh', 'api', '--method', 'POST', f'repos/{repository}/releases', '--input', '-'],
+            input=json.dumps(payload), text=True))
+    release_id = release['id']
     remote = {asset['name'] for asset in release['assets']}
     missing = sorted(record['checksums'].keys() - remote)
-    if missing:
-        subprocess.run(['gh', 'release', 'upload', tag, '--repo', repository,
-                        *(str(Path(record['assets']) / name) for name in missing)], check=True)
-    checked = preflight(record)
+    for name in missing:
+        upload = f'https://uploads.github.com/repos/{repository}/releases/{release_id}/assets'
+        subprocess.run(['gh', 'api', '--method', 'POST', f'{upload}?{urlencode({"name": name})}',
+                        '-H', 'Content-Type: application/octet-stream', '--input',
+                        str(Path(record['assets']) / name)], check=True)
+    checked = preflight(record, release_id)
     expected = {name: 'sha256:' + checksum for name, checksum in record['checksums'].items()}
     if {asset['name']: asset['digest'] for asset in checked['assets']} != expected:
         raise ValueError('Uploaded release does not contain the exact prepared asset set')
     if record['channel'] == 'stable' and checked['draft']:
-        subprocess.run(['gh', 'release', 'edit', tag, '--repo', repository, '--draft=false'], check=True)
+        subprocess.run(['gh', 'api', '--method', 'PATCH', f'repos/{repository}/releases/{release_id}',
+                        '-F', 'draft=false'], check=True)
 
 
 def publish(receipt):

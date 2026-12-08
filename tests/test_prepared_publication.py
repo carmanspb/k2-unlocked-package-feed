@@ -11,6 +11,7 @@ import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
@@ -169,6 +170,10 @@ class PreparedPublicationTests(unittest.TestCase):
             return {'commit': {'sha': '8' * 40}}
         if endpoint.startswith('compare/'):
             return {'status': 'ahead', 'files': [{'filename': 'docs/release.md'}]}
+        if endpoint.startswith('releases/'):
+            release_id = int(endpoint.split('/')[1])
+            return deepcopy(next(row for (repo, _), row in self.releases.items()
+                                 if repo == repository and row['id'] == release_id))
         if endpoint.startswith('git/matching-refs/tags/'):
             tag = endpoint.removeprefix('git/matching-refs/tags/')
             source = self.tags.get((repository, tag))
@@ -193,33 +198,44 @@ class PreparedPublicationTests(unittest.TestCase):
               patch.object(candidates, 'download_candidate', side_effect=self.download)):
             return publisher.verify('104', list(self.config), self.root / 'verified')
 
+    def create(self, command, **kwargs):
+        self.commands.append(command)
+        repository = command[4].removeprefix('repos/').removesuffix('/releases')
+        release = json.loads(kwargs['input'])
+        release.update(id=len(self.releases) + 1, assets=[])
+        self.releases[repository, release['tag_name']] = release
+        return json.dumps(release)
+
     def mutate(self, command, **kwargs):
         self.commands.append(command)
-        if command[1:4] == ['api', '--method', 'POST']:
-            repository = command[4].removeprefix('repos/').removesuffix('/git/refs')
+        endpoint = command[4]
+        if endpoint.endswith('/git/refs'):
+            repository = endpoint.removeprefix('repos/').removesuffix('/git/refs')
             tag = command[6].removeprefix('ref=refs/tags/')
             self.tags[repository, tag] = command[8].removeprefix('sha=')
-            return
-        repository = command[command.index('--repo') + 1]
-        tag = command[3]
-        if command[2] == 'create':
-            notes = Path(command[command.index('--notes-file') + 1]).read_text()
-            self.releases[repository, tag] = {'body': notes, 'prerelease': '--prerelease' in command,
-                                              'draft': True, 'assets': [],
-                                              'target_commitish': command[command.index('--target') + 1]}
-        elif command[2] == 'upload':
-            record = self.releases[repository, tag]
-            for value in command[command.index('--repo') + 2:]:
-                path = Path(value)
-                record['assets'].append({'name': path.name, 'digest': 'sha256:' + candidates.digest(path)})
-        elif command[2] == 'edit':
-            self.releases[repository, tag]['draft'] = False
+        elif endpoint.startswith('https://uploads.github.com/'):
+            url = urlsplit(endpoint)
+            repository, release_id = url.path.removeprefix('/repos/').split('/releases/')
+            release_id = int(release_id.removesuffix('/assets'))
+            record = next(row for (repo, _), row in self.releases.items()
+                          if repo == repository and row['id'] == release_id)
+            path = Path(command[-1])
+            self.assertEqual(parse_qs(url.query)['name'], [path.name])
+            record['assets'].append({'name': path.name, 'digest': 'sha256:' + candidates.digest(path)})
+        elif command[3] == 'PATCH':
+            repository, release_id = endpoint.removeprefix('repos/').split('/releases/')
+            record = next(row for (repo, _), row in self.releases.items()
+                          if repo == repository and row['id'] == int(release_id))
+            record['draft'] = False
         else:
             raise AssertionError(command)
 
     def publish(self, receipt):
+        # A new draft is not visible in the list until the next invocation.
+        listed = deepcopy(self.releases)
         with (patch.object(candidates, 'github_json', side_effect=self.api),
-              patch.object(publisher, 'existing_release', side_effect=lambda repo, tag: self.releases.get((repo, tag))),
+              patch.object(publisher, 'existing_release', side_effect=lambda repo, tag: listed.get((repo, tag))),
+              patch.object(publisher.subprocess, 'check_output', side_effect=self.create),
               patch.object(publisher.subprocess, 'run', side_effect=self.mutate)):
             publisher.publish(receipt)
 
@@ -320,7 +336,7 @@ class PreparedPublicationTests(unittest.TestCase):
         self.commands.clear()
         self.publish(receipt)
         self.assertEqual(len(self.commands), 1)
-        self.assertEqual(self.commands[0][1:3], ['release', 'upload'])
+        self.assertTrue(self.commands[0][4].startswith('https://uploads.github.com/'))
         self.assertEqual(Path(self.commands[0][-1]).name, removed['name'])
 
     def test_modified_remote_notes_or_extra_assets_are_rejected(self):
