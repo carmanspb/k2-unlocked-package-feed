@@ -17,8 +17,13 @@ SHA = re.compile(r'[0-9a-f]{40}')
 DIGEST = re.compile(r'[0-9a-f]{64}')
 MAX_FILE_SIZE = 1024 * 1024 * 1024
 ROOT_SIGNED_FEED_RELAY = 'root-signed-feed-relay'
+ROOT_PREPARED_INPUTS = 'root-prepared-inputs'
 ROOT_RELAY_REPOSITORY = 'carmanspb/k2-unlocked'
 ROOT_RELAY_WORKFLOW = '.github/workflows/prepare-selected-release.yml'
+ROOT_CONTROL_POLICIES = {
+    ROOT_SIGNED_FEED_RELAY: (ROOT_RELAY_WORKFLOW, 'reused-signed-feed'),
+    ROOT_PREPARED_INPUTS: ('.github/workflows/propose-release-candidate.yml', 'candidate-assembly-inputs'),
+}
 
 
 class CandidateUnavailable(ValueError):
@@ -79,10 +84,10 @@ def validate_control_policy(source, control_policy, wait_timeout):
         if wait_timeout:
             raise ValueError('Only an explicit trusted Root relay may wait for completion')
         return
-    if control_policy != ROOT_SIGNED_FEED_RELAY:
+    if control_policy not in ROOT_CONTROL_POLICIES:
         raise ValueError('Unknown trusted control policy')
     if (source['repository'] != ROOT_RELAY_REPOSITORY or source['branch'] != 'main'
-            or source['workflow'] != ROOT_RELAY_WORKFLOW
+            or source['workflow'] != ROOT_CONTROL_POLICIES[control_policy][0]
             or source['source_commit'] != source.get('workflow_commit', source['source_commit'])):
         raise ValueError('Root relay must identify its exact trusted main control workflow')
 
@@ -94,13 +99,13 @@ def root_run_record(source, timeout):
         raise ValueError('Trusted Root relay API exceeded the allowed wait') from error
 
 
-def root_control_run(source, run, wait_timeout, started):
+def root_control_run(source, run, wait_timeout, started, control_policy):
     deadline = started + wait_timeout
     while True:
         if (run.get('id') != source['run_id'] or run['event'] != 'workflow_dispatch'
                 or run['head_repository']['full_name'] != ROOT_RELAY_REPOSITORY
                 or run['head_sha'] != source['source_commit'] or run['head_branch'] != 'main'
-                or run['path'] != ROOT_RELAY_WORKFLOW):
+                or run['path'] != ROOT_CONTROL_POLICIES[control_policy][0]):
             raise ValueError('Root relay run differs from the selected trusted control handle')
         if run['status'] == 'completed':
             return run
@@ -133,9 +138,9 @@ def validate_release_source(source, workflow_commit):
 def validate_source(source, project, *, control_policy=None, wait_timeout=0):
     repository, workflow_commit = source_identity(source, project)
     validate_control_policy(source, control_policy, wait_timeout)
-    if control_policy == ROOT_SIGNED_FEED_RELAY:
+    if control_policy is not None:
         started = time.monotonic()
-        run = root_control_run(source, root_run_record(source, wait_timeout or 30), wait_timeout, started)
+        run = root_control_run(source, root_run_record(source, wait_timeout or 30), wait_timeout, started, control_policy)
     else:
         run = github_json(repository, f"actions/runs/{source['run_id']}")
     if (run['status'] != 'completed' or run['conclusion'] != 'success'
@@ -153,8 +158,8 @@ def validate_source(source, project, *, control_policy=None, wait_timeout=0):
             or artifact['workflow_run']['head_sha'] != workflow_commit
             or artifact['digest'] != f"sha256:{source['sha256']}"):
         raise ValueError('Candidate artifact does not match the selected build')
-    if control_policy == ROOT_SIGNED_FEED_RELAY and (
-            artifact.get('id') != source['artifact_id'] or artifact.get('name') != 'reused-signed-feed'):
+    if control_policy is not None and (
+            artifact.get('id') != source['artifact_id'] or artifact.get('name') != ROOT_CONTROL_POLICIES[control_policy][1]):
         raise ValueError('Root relay must select the exact signed-feed relay artifact')
     if artifact['expired']:
         raise CandidateUnavailable('Candidate artifact has expired')
