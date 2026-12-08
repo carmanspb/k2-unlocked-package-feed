@@ -81,6 +81,35 @@ python3 scripts/read_previous_feed.py --selection candidate-selection.json \
   --output previous/apk-feed.tar.gz
 ```
 
+## Restore exact expired component artifacts
+
+An unchanged component descriptor can include `fallback_release_tag`, selected
+from the previous signed Feed's `component_releases`. Keep the original CI
+repository, run, artifact, source, and checksum fields. This retrieval hint
+never changes the requested version or selects a latest release.
+
+Preparation probes those CI artifacts with read permissions. Only repositories
+whose trusted artifacts expired receive a temporary Contents write read token,
+which GitHub requires for draft visibility. The isolated restoration job verifies
+payload versions, checksums, original source identities, and approved dependency
+metadata against the exact previous signed Feed snapshot. It builds no payloads
+and creates no releases.
+
+The source and APK jobs receive staged files with read permissions. Each job
+rechecks the selected descriptor, manifest, dependency metadata, and payload
+checksums before using the staged bytes. Fresh CI artifacts continue through
+the normal read-only path.
+
+## Start a new Platform major channel
+
+Preparation updates only the selected newest Platform major. An older major's
+last compatible feed remains archived and unchanged. A new major can use the
+previous signed Feed as component provenance and an APK reuse cache. It does
+not inherit the old major's supported Platform bases or run cross-major upgrade
+checks. An APK is reused only when its full builder, layout, dependency, source,
+and version inputs match; the complete new feed is validated on its selected
+new-major base.
+
 ## Approve the dependency plan
 
 Send the complete selection to **Prepare candidate APK feed** on Package

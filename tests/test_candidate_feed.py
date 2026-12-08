@@ -125,7 +125,7 @@ class CandidateFeedTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'rootfs checksum'):
                     FEED.candidate_platform(selection, root / 'tampered')
 
-    def run_candidate(self, root, *, tamper=False, reuse=False, compatible=False, baseline_tamper=False):
+    def run_candidate(self, root, *, tamper=False, reuse=False, compatible=False, baseline_tamper=False, old_major=False):
         project = {FEED.SERVICES: {'repository': 'owner/services', 'services': ['k2-system']}}
         layout = {'k2-system': {'files': {'payload': '/usr/bin/k2-system'}}}
         payload = root / 'payload'
@@ -156,8 +156,8 @@ class CandidateFeedTests(unittest.TestCase):
                                       'source_repository': 'owner/services', 'version': '1.0.0_alpha1',
                                       'recipe': FEED.digest(SCRIPT), 'builder': 'alpine@sha256:' + 'c' * 64,
                                       'layout': layout['k2-system']}}
-            prior_manifest = {'signed': True, 'platform_version': '1.0.0-alpha.1',
-                              'platform_rootfs_sha256': hashlib.sha256(b'base').hexdigest(),
+            prior_manifest = {'signed': True, 'platform_version': '0.9.0' if old_major else '1.0.0-alpha.1',
+                              'platform_rootfs_sha256': hashlib.sha256(b'old base' if old_major else b'base').hexdigest(),
                               'packages': {'k2-system': prior_entry},
                               'index_sha256': FEED.digest(prior_folder / 'Packages.adb')}
             (root / 'prior/manifest.json').write_text(json.dumps(prior_manifest))
@@ -165,7 +165,7 @@ class CandidateFeedTests(unittest.TestCase):
             with tarfile.open(previous, 'w:gz') as stream:
                 stream.add(root / 'prior/manifest.json', arcname='manifest.json')
                 stream.add(prior_folder, arcname='armv7')
-            sources['previous_feed'] = {'release_tag': 'platform-1.0.0-alpha.1-feed-1',
+            sources['previous_feed'] = {'release_tag': 'platform-0.9.0-feed-1' if old_major else 'platform-1.0.0-alpha.1-feed-1',
                                         'sha256': FEED.digest(previous)}
         plan, approved = approval(copy.deepcopy(sources))
         if baseline_tamper:
@@ -183,6 +183,8 @@ class CandidateFeedTests(unittest.TestCase):
                     'payloads': {'k2-system': archive}}
 
         def index(work, image, folder, *args, **kwargs):
+            if old_major:
+                self.assertEqual(len(args), 1, 'Do not validate an old-major upgrade against the new firmware base')
             (folder / 'Packages.adb').write_bytes(b'verified index')
 
         def build(work, image, name, version, tree, dependencies, destination, *args, **kwargs):
@@ -256,6 +258,18 @@ class CandidateFeedTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             self.run_candidate(Path(temp), compatible=True)
 
+    def test_new_platform_major_can_reuse_verified_apks_without_inheriting_old_abi(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.run_candidate(root, reuse=True, old_major=True)
+            with tarfile.open(root / 'feed.tar.gz') as stream:
+                manifest = json.load(stream.extractfile('manifest.json'))
+                self.assertEqual(set(manifest['compatible_platforms']), {'1.0.0-alpha.1'})
+                entry = manifest['packages']['k2-system']
+                self.assertEqual(stream.extractfile('armv7/' + entry['asset']).read(), b'existing signed APK')
+                expected = manifest['candidate_sources']['previous_feed']['sha256']
+            self.assertEqual(FEED.digest(root / 'previous.tar.gz'), expected, 'The archived old-major feed must remain unchanged')
+
     def test_unchanged_candidate_apk_is_reused_with_its_original_signature(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -327,7 +341,7 @@ class CandidateFeedDockerTests(unittest.TestCase):
                 'repository': f'carmanspb/{FEED.SERVICES}', 'requires': []}))
         return outer
 
-    def run_channel(self, root, channel):
+    def run_channel(self, root, channel, staged=False):
         import candidate_sources
         version = '1.0.0' + (f'-{channel}.1' if channel != 'stable' else '')
         artifacts = {FEED.PLATFORM: self.platform_archive(root, version),
@@ -341,22 +355,36 @@ class CandidateFeedDockerTests(unittest.TestCase):
                      'components': {FEED.SERVICES: source(FEED.SERVICES)}}
         projects = {FEED.SERVICES: {'repository': f'carmanspb/{FEED.SERVICES}', 'services': ['k2-system']}}
         layout = {'k2-system': {'files': {'payload': '/usr/share/k2-system/payload'}}}
+        materializing = True
         def download(descriptor, project, destination):
+            if staged and not materializing and descriptor['repository'].endswith('/' + FEED.SERVICES):
+                self.fail('Read-only source collection and APK build must use the verified staged payload')
             return artifacts[descriptor['repository'].split('/')[-1]]
         with patch.object(candidate_sources, 'download_candidate', side_effect=download), \
                 patch.object(FEED, 'published') as published, patch.object(FEED, 'releases', return_value=[]):
+            baseline = None
+            if staged:
+                baseline = root / 'materialized'
+                folder = baseline / FEED.SERVICES
+                packages, requires = candidate_sources.load_component(selection['components'][FEED.SERVICES], projects[FEED.SERVICES], folder)
+                (folder / 'candidate-inputs.json').write_text(json.dumps({'schema_version': 1, 'source': selection['components'][FEED.SERVICES],
+                                                                      'packages': packages, 'requires': requires}))
+                (baseline / 'index.json').write_text(json.dumps({'schema_version': 1, 'projects': [FEED.SERVICES]}))
+                materializing = False
             selection_file = root / 'candidate-selection.json'
             selection_file.write_text(json.dumps(selection))
             sources_file, builder_file = root / 'package-sources.json', root / 'builder-image.txt'
             argv = [str(SCRIPT.with_name('collect_candidate_sources.py')), '--selection', str(selection_file),
                     '--output', str(sources_file), '--builder-image-output', str(builder_file)]
+            if staged:
+                argv += ['--component-baselines', str(baseline)]
             with patch.object(sys, 'argv', argv), patch.object(FEED.tomllib, 'loads', return_value={'projects': projects}):
                 runpy.run_path(str(SCRIPT.with_name('collect_candidate_sources.py')), run_name='__main__')
             plan, approved = approval(json.loads(sources_file.read_text()))
             with patch.object(FEED.tomllib, 'loads', side_effect=[{'projects': projects}, {'requires': {}}, {'packages': layout}]):
                 FEED.build_feed(version, None, root / 'feed.tar.gz', candidate_selection=selection,
                                 approved_plan=plan, approved_digest=approved,
-                                builder_image=builder_file.read_text().strip())
+                                builder_image=builder_file.read_text().strip(), component_baselines=baseline)
             published.assert_not_called()
         if channel == 'stable':
             key = root / 'temporary-signing.pem'
@@ -379,3 +407,7 @@ class CandidateFeedDockerTests(unittest.TestCase):
             for channel in ('alpha', 'beta', 'stable'):
                 with self.subTest(channel=channel), tempfile.TemporaryDirectory() as temp:
                     self.run_channel(Path(temp), channel)
+
+    def test_verified_staged_payload_builds_without_reading_its_expired_ci_source(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(sys, 'path', [str(SCRIPT.parent), *sys.path]):
+            self.run_channel(Path(temp), 'alpha', staged=True)
