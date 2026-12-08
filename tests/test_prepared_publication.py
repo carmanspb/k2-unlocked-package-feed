@@ -75,13 +75,15 @@ class PreparedPublicationTests(unittest.TestCase):
         return value
 
     def component(self, required=True):
+        prefix = self.config[CAMERA].get('tag_prefix', 'v')
         payload = b'exact camera payload'
-        entry = {'version': self.version(), 'release_tag': 'v' + self.version(), 'source_commit': '1' * 40,
+        entry = {'version': self.version(), 'release_tag': prefix + self.version(), 'source_commit': '1' * 40,
                  'architecture': 'armv7', 'asset': CAMERA + '.tar.gz', 'sha256': digest(payload)}
         manifest = {'schema_version': 1, 'repository': 'carmanspb/' + CAMERA, 'source_commit': '1' * 40,
                     'release_tag': entry['release_tag'], 'release_required': required, 'packages': {CAMERA: entry}}
+        metadata = dict(self.metadata(CAMERA, '1' * 40), release_tag=entry['release_tag'])
         files = {entry['asset']: payload, 'component-manifest.json': encoded(manifest),
-                 'release-metadata.json': encoded(self.metadata(CAMERA, '1' * 40)),
+                 'release-metadata.json': encoded(metadata),
                  'release-notes.md': b'## Improvements\nPrepared camera notes.\n'}
         source = self.source(CAMERA, 1, files)
         return source, {CAMERA: dict(entry, candidate_source=source)}
@@ -348,4 +350,27 @@ class PreparedPublicationTests(unittest.TestCase):
         with patch.object(gate, 'read_receipt', side_effect=altered):
             with self.assertRaisesRegex(ValueError, 'another candidate'):
                 self.verify()
+        self.assertFalse(self.commands)
+
+    def test_configured_fork_prefix_publishes_exact_tag_and_numeric_package_version(self):
+        self.channel = 'stable'
+        self.config[CAMERA]['tag_prefix'] = 'k2-v'
+        self.fixture()
+        receipt = self.verify()
+        self.publish(receipt)
+        self.assertEqual(self.tags['carmanspb/' + CAMERA, 'k2-v1.2.3'], '1' * 40)
+        self.assertNotIn(('carmanspb/' + CAMERA, 'v1.2.3'), self.tags)
+
+    def test_new_fork_release_cannot_create_legacy_upstream_prefix(self):
+        self.fixture()
+        self.config[CAMERA]['tag_prefix'] = 'k2-v'
+        with self.assertRaisesRegex(ValueError, 'configured prefix'):
+            self.verify()
+        self.assertFalse(self.commands)
+
+    def test_unchanged_legacy_fork_release_is_read_without_republishing(self):
+        self.fixture(required=False)
+        self.config[CAMERA]['tag_prefix'] = 'k2-v'
+        receipt = self.verify()
+        self.publish(receipt)
         self.assertFalse(self.commands)

@@ -16,6 +16,7 @@ import zipfile
 
 import assembly_gate as gate
 import candidate_sources as candidates
+from release_tags import version_from_tag
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = r'(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)'
@@ -29,9 +30,12 @@ def projects(selected):
     return {name: configured[name] for name in selected}
 
 
-def channel_tag(tag, channel, namespace=''):
+def channel_tag(tag, channel, namespace='', project='v'):
+    if namespace and not tag.endswith(namespace):
+        raise ValueError('Prepared service tag differs from its namespace')
+    version = version_from_tag(tag.removesuffix(namespace) if namespace else tag, project, allow_legacy=False)
     suffix = '' if channel == 'stable' else rf'-{channel}\.[1-9][0-9]*'
-    if not re.fullmatch(rf'v{VERSION}{suffix}{re.escape(namespace)}', tag):
+    if not re.fullmatch(rf'{VERSION}{suffix}', version):
         raise ValueError('Prepared version differs from the assembled release channel')
 
 
@@ -130,7 +134,7 @@ def prepare_project(name, project, selection, feed, work):
         packages, checksums, required, tags = inventory(bundle, files, source, project, manifest, metadata)
         gate.verify_package_sources(selection, feed, name, packages)
         if required:
-            channel_tag(manifest['release_tag'], selection['channel'])
+            channel_tag(manifest['release_tag'], selection['channel'], project=project)
             for tag in tags:
                 service = next(row for row in project['services'] if tag.endswith('-' + row))
                 channel_tag(tag, selection['channel'], '-' + service)
