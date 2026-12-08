@@ -1,0 +1,204 @@
+"""Verify source-bound component artifacts before candidate APK preparation."""
+
+import copy
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/candidate_sources.py'
+SPEC = importlib.util.spec_from_file_location('candidate_sources', SCRIPT)
+MODULE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(MODULE)
+SOURCE = {'repository': 'owner/component', 'source_commit': 'a' * 40,
+          'sha256': 'b' * 64, 'branch': 'develop', 'workflow': '.github/workflows/ci.yml',
+          'run_id': 123, 'artifact_id': 456}
+PROJECT = {'repository': 'owner/component', 'package': 'component', 'architecture': 'noarch'}
+PAYLOAD = b'test component payload'
+ENTRY = {'version': '1.0.0-alpha.1', 'release_tag': 'v1.0.0-alpha.1', 'source_commit': 'a' * 40,
+         'sha256': hashlib.sha256(PAYLOAD).hexdigest(), 'asset': 'component.tar.gz', 'architecture': 'noarch'}
+
+
+def artifact(path, *, payload=PAYLOAD, entry=None, extra=None, services=False, include_requires=True, metadata_commit='a' * 40):
+    entry = entry or ENTRY
+    manifest = {'schema_version': 1, 'source_commit': 'a' * 40, 'release_tag': 'v1.0.0-alpha.1',
+                ('services' if services else 'packages'): {'component': entry}}
+    metadata = {'schema_version': 1, 'commit': metadata_commit, 'repository': 'owner/component',
+                'release_tag': 'v1.0.0-alpha.1', 'requires': []}
+    if not include_requires:
+        metadata.pop('requires')
+    with zipfile.ZipFile(path, 'w') as archive:
+        archive.writestr('services-manifest.json' if services else 'component-manifest.json', json.dumps(manifest))
+        archive.writestr('release-metadata.json', json.dumps(metadata))
+        archive.writestr('component.tar.gz', payload)
+        if extra:
+            archive.writestr(*extra)
+    return dict(SOURCE, sha256=MODULE.digest(path))
+
+
+class CandidateTests(unittest.TestCase):
+    def test_component_inputs_retain_existing_manifest_contract(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = artifact(root / 'input.zip')
+            packages, requires = MODULE.unpack_component(root / 'input.zip', source, PROJECT, root / 'out')
+            self.assertEqual((root / 'out/component.tar.gz').read_bytes(), PAYLOAD)
+            self.assertEqual(packages['component']['version'], ENTRY['version'])
+            self.assertEqual(packages['component']['candidate_source'], source)
+            self.assertEqual(packages['component']['architecture'], 'noarch')
+            self.assertEqual(requires, [])
+
+    def test_checksum_failure_leaves_no_payload_directory(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = artifact(root / 'input.zip', payload=b'corrupt')
+            with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
+                MODULE.unpack_component(root / 'input.zip', source, PROJECT, root / 'out')
+            self.assertFalse((root / 'out').exists())
+
+    def test_missing_dependency_metadata_leaves_destination_clean(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = artifact(root / 'input.zip', include_requires=False)
+            with self.assertRaisesRegex(ValueError, 'dependency metadata'):
+                MODULE.unpack_component(root / 'input.zip', source, PROJECT, root / 'out')
+            self.assertFalse((root / 'out').exists())
+
+    def test_wrong_source_and_inventory_are_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = artifact(root / 'input.zip')
+            for source, project in ((dict(source, source_commit='c' * 40), PROJECT),
+                                    (source, dict(PROJECT, package='unknown'))):
+                with self.subTest(source=source), self.assertRaises(ValueError):
+                    MODULE.unpack_component(root / 'input.zip', source, project, root / 'out')
+
+    def test_unsafe_members_are_rejected_before_payload_writes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for name in ('../escape', '/absolute', 'folder\\file', './component.tar.gz'):
+                source = artifact(root / 'input.zip', extra=(name, b'unexpected'))
+                with self.subTest(name=name), self.assertRaises(ValueError):
+                    MODULE.unpack_component(root / 'input.zip', source, PROJECT, root / 'out')
+                self.assertFalse((root / 'out').exists())
+
+    def test_source_build_and_artifact_identity_must_match(self):
+        run = {'status': 'completed', 'conclusion': 'success', 'event': 'push',
+               'head_repository': {'full_name': SOURCE['repository']},
+               'head_sha': SOURCE['source_commit'], 'head_branch': 'develop',
+               'path': SOURCE['workflow']}
+        record = {'expired': False, 'workflow_run': {'id': 123, 'head_sha': 'a' * 40},
+                  'digest': 'sha256:' + SOURCE['sha256']}
+        with patch.object(MODULE, 'github_json', side_effect=[run, record]):
+            MODULE.validate_source(SOURCE, PROJECT)
+        for field, value in (('event', 'pull_request'), ('conclusion', 'failure'),
+                             ('head_sha', 'c' * 40), ('head_branch', 'main')):
+            bad = dict(run, **{field: value})
+            with self.subTest(field=field), patch.object(MODULE, 'github_json', return_value=bad), \
+                    self.assertRaisesRegex(ValueError, 'trusted source'):
+                MODULE.validate_source(SOURCE, PROJECT)
+        bad = copy.deepcopy(record)
+        bad['workflow_run']['id'] = 999
+        with patch.object(MODULE, 'github_json', side_effect=[run, bad]), \
+                self.assertRaisesRegex(ValueError, 'selected build'):
+            MODULE.validate_source(SOURCE, PROJECT)
+
+    def test_main_candidate_requires_the_normalized_promotion_source(self):
+        source = dict(SOURCE, branch='main', workflow_commit='c' * 40)
+        run = {'status': 'completed', 'conclusion': 'success', 'event': 'workflow_dispatch',
+               'head_repository': {'full_name': source['repository']}, 'head_sha': 'c' * 40,
+               'head_branch': 'main', 'path': source['workflow']}
+        record = {'expired': False, 'workflow_run': {'id': 123, 'head_sha': 'c' * 40},
+                  'digest': 'sha256:' + source['sha256']}
+        with patch.object(MODULE, 'github_json', side_effect=[run, {'status': 'ahead'}, record]), \
+                patch.object(MODULE, 'stable_source', return_value='a' * 40) as normalize:
+            MODULE.validate_source(source, PROJECT)
+            normalize.assert_called_once_with(source['repository'], 'c' * 40)
+        with patch.object(MODULE, 'github_json', return_value=run), \
+                patch.object(MODULE, 'stable_source', return_value='d' * 40), \
+                self.assertRaisesRegex(ValueError, 'verified promotion source'):
+            MODULE.validate_source(source, PROJECT)
+
+    def test_develop_candidate_rejects_an_earlier_workflow_source(self):
+        source = dict(SOURCE, workflow_commit='c' * 40)
+        run = {'status': 'completed', 'conclusion': 'success', 'event': 'workflow_dispatch',
+               'head_repository': {'full_name': SOURCE['repository']},
+               'head_sha': 'c' * 40, 'head_branch': 'develop', 'path': SOURCE['workflow']}
+        with patch.object(MODULE, 'github_json', return_value=run), \
+                self.assertRaisesRegex(ValueError, 'exact workflow source'):
+            MODULE.validate_source(source, PROJECT)
+
+    def test_feed_candidate_uses_main_control_source_without_promotion_normalization(self):
+        repository = 'carmanspb/k2-unlocked-package-feed'
+        source = dict(SOURCE, repository=repository, branch='main', workflow='.github/workflows/prepare-release.yml')
+        run = {'status': 'completed', 'conclusion': 'success', 'event': 'workflow_dispatch',
+               'head_repository': {'full_name': repository}, 'head_sha': 'a' * 40,
+               'head_branch': 'main', 'path': source['workflow']}
+        record = {'expired': False, 'workflow_run': {'id': 123, 'head_sha': 'a' * 40},
+                  'digest': 'sha256:' + source['sha256']}
+        with patch.object(MODULE, 'github_json', side_effect=[run, record]), \
+                patch.object(MODULE, 'stable_source') as normalize:
+            MODULE.validate_source(source, {'repository': repository})
+            normalize.assert_not_called()
+        run['head_sha'] = 'c' * 40
+        with patch.object(MODULE, 'github_json', return_value=run), \
+                self.assertRaisesRegex(ValueError, 'exact trusted main control'):
+            MODULE.validate_source(dict(source, workflow_commit='c' * 40), {'repository': repository})
+        source = dict(source, branch='develop')
+        run.update(head_branch='develop', head_sha='a' * 40)
+        with patch.object(MODULE, 'github_json', return_value=run), \
+                self.assertRaisesRegex(ValueError, 'exact trusted main control'):
+            MODULE.validate_source(source, {'repository': repository})
+
+    def test_outer_archive_digest_is_checked_before_unpacking(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            artifact(root / 'input.zip')
+            with self.assertRaisesRegex(ValueError, 'archive checksum mismatch'):
+                MODULE.unpack_component(root / 'input.zip', SOURCE, PROJECT, root / 'out')
+            self.assertFalse((root / 'out').exists())
+
+    def test_legacy_metadata_can_precede_its_metadata_only_merge(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = artifact(root / 'input.zip', metadata_commit='c' * 40)
+            comparison = {'status': 'ahead', 'files': [{'filename': 'release-metadata.json'}]}
+            with patch.object(MODULE, 'github_json', return_value=comparison):
+                MODULE.unpack_component(root / 'input.zip', source, PROJECT, root / 'out')
+            changed = {'status': 'ahead', 'files': [{'filename': 'services/component/main.go'}]}
+            with patch.object(MODULE, 'github_json', return_value=changed), \
+                    self.assertRaisesRegex(ValueError, 'manifests differ'):
+                MODULE.unpack_component(root / 'input.zip', source, PROJECT, root / 'other')
+            self.assertFalse((root / 'other').exists())
+
+    def test_previous_service_sources_need_ancestry_evidence(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            entry = dict(ENTRY, source_commit='c' * 40)
+            source = artifact(root / 'input.zip', entry=entry, services=True)
+            project = {'repository': SOURCE['repository'], 'services': ['component']}
+            with patch.object(MODULE, 'github_json', return_value={'status': 'diverged'}), \
+                    patch.object(MODULE, 'stable_source', side_effect=ValueError('Unverified promotion')), \
+                    self.assertRaisesRegex(ValueError, 'payload source'):
+                MODULE.unpack_component(root / 'input.zip', source, project, root / 'out')
+            with patch.object(MODULE, 'github_json', return_value={'status': 'ahead'}):
+                packages, _ = MODULE.unpack_component(root / 'input.zip', source, project, root / 'out')
+            self.assertEqual(packages['component']['source_commit'], 'c' * 40)
+
+    def test_reused_service_from_an_older_verified_promotion_keeps_original_identity(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            entry = dict(ENTRY, source_commit='c' * 40)
+            source = artifact(root / 'input.zip', entry=entry, services=True)
+            project = {'repository': SOURCE['repository'], 'services': ['component']}
+            with patch.object(MODULE, 'github_json', side_effect=[{'status': 'diverged'}, {'status': 'ahead'}]), \
+                    patch.object(MODULE, 'stable_source', return_value='d' * 40) as normalize:
+                packages, _ = MODULE.unpack_component(root / 'input.zip', source, project, root / 'out')
+                normalize.assert_called_once_with(source['repository'], 'c' * 40)
+                self.assertEqual(packages['component']['source_commit'], 'c' * 40)
+                self.assertEqual(packages['component']['sha256'], ENTRY['sha256'])
+                self.assertEqual((root / 'out/component.tar.gz').read_bytes(), PAYLOAD)
