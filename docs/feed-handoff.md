@@ -10,7 +10,9 @@ builds or create releases.
 Merge the Feed preparation and native dispatch providers, then deploy the
 distribution proposal workflow on its `main` control branch before enabling the
 handoff. Configure `K2_RELEASE_APP_ID` and `K2_RELEASE_APP_PRIVATE_KEY` in Feed.
-The App installation needs Actions and Contents access to `k2-unlocked`.
+Store the App key in the `release-orchestration` environment, restrict that
+environment to `main`, and configure no required reviewers. Do not expose the
+key as a repository secret. The App installation needs Actions and Contents access to `k2-unlocked`.
 Verification and monitoring request read permissions. Only the dispatch job
 requests Actions write, restricted to the distribution repository.
 
