@@ -65,6 +65,15 @@ Read an already selected artifact by its recorded ID. Do not rediscover it by
 name or overwrite it during a retry. A full rerun may add another same-name
 artifact; it does not change which bytes an approved descriptor selects.
 
+## Mix new candidates with stable baselines
+
+Alpha and beta feeds may select new `develop` candidates alongside unchanged
+`main` candidates whose Platform version, component release tag, and individual
+payload versions are stable. An unchanged `develop` preparation may also reuse
+a stable payload version. Stable feeds require `main` candidates and stable
+versions throughout. Exact published alpha/beta baselines remain available to
+alpha and beta feeds.
+
 ## Materialize component payloads
 
 Call `load_component(source, project, destination)` with the descriptor, the
