@@ -12,6 +12,7 @@ concurrency:
 jobs:
   verify:
     name: Verify sources, approval, signed feed, and active release request
+    environment: release-orchestration
     if: github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -63,6 +64,7 @@ jobs:
           if-no-files-found: error
   dispatch:
     name: Start or resume the exact firmware integration proposal
+    environment: release-orchestration
     needs: verify
     if: needs.verify.outputs.active == 'true'
     runs-on: ubuntu-24.04
@@ -119,6 +121,7 @@ jobs:
           token: ${{ steps.root-write.outputs.token }}
   wait:
     name: Report the exact firmware proposal result
+    environment: release-orchestration
     needs: dispatch
     if: needs.dispatch.outputs.run-id != ''
     runs-on: ubuntu-24.04
