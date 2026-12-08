@@ -1,0 +1,74 @@
+name: Reuse component candidate payload
+description: Reuse identical verified payload bytes or record a freshly built candidate
+inputs:
+  mode:
+    description: baseline before allocation, restore before packaging, finalize after packaging
+    required: true
+  source-sha:
+    description: Verified effective source commit
+    required: true
+  version:
+    description: Selected release tag (not needed for baseline mode)
+    default: ''
+  channel:
+    description: Release channel for unchanged prerelease source lookup
+    default: stable
+  package:
+    description: Package name from the centralized projects map
+    required: true
+  architecture:
+    description: Package target architecture
+    required: true
+  changed:
+    description: Whether this candidate requires a new release
+    default: 'true'
+  force-rebuild:
+    description: Ignore previous successful candidate payloads
+    default: 'false'
+  directory:
+    description: Candidate output directory
+    default: release-assets
+outputs:
+  unchanged-tag:
+    description: Existing channel version with identical source inputs
+    value: ${{ steps.candidate.outputs.unchanged-tag }}
+  reused:
+    description: Whether a verified payload with identical inputs was restored
+    value: ${{ steps.candidate.outputs.reused }}
+  input-sha256:
+    description: Source and recipe input identity
+    value: ${{ steps.candidate.outputs.input-sha256 }}
+runs:
+  using: composite
+  steps:
+    - id: candidate
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        CANDIDATE_CHANNEL: ${{ inputs.channel }}
+        CANDIDATE_MODE: ${{ inputs.mode }}
+        CANDIDATE_SOURCE: ${{ inputs.source-sha }}
+        CANDIDATE_VERSION: ${{ inputs.version }}
+        CANDIDATE_PACKAGE: ${{ inputs.package }}
+        CANDIDATE_ARCHITECTURE: ${{ inputs.architecture }}
+        CANDIDATE_CHANGED: ${{ inputs.changed }}
+        CANDIDATE_FORCE: ${{ inputs.force-rebuild }}
+        CANDIDATE_DIRECTORY: ${{ inputs.directory }}
+        CANDIDATE_REPOSITORY: ${{ github.repository }}
+      run: python3 "$GITHUB_ACTION_PATH/candidate.py"
+    - name: Collect selected source dependencies and release notes
+      if: inputs.mode == 'finalize' && inputs.changed != 'false'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        SOURCE_SHA: ${{ inputs.source-sha }}
+        RELEASE_TAG: ${{ inputs.version }}
+        CANDIDATE_DIRECTORY: ${{ inputs.directory }}
+      run: |
+        python3 "$GITHUB_ACTION_PATH/../../../scripts/collect_release_requirements.py" \
+          --repository "$GITHUB_REPOSITORY" --commit "$SOURCE_SHA" \
+          --release-tag "$RELEASE_TAG" --checkout "$GITHUB_WORKSPACE" \
+          --output "$CANDIDATE_DIRECTORY/release-metadata.json"
+        python3 "$GITHUB_ACTION_PATH/../release-notes/render.py" \
+          --repository "$GITHUB_REPOSITORY" --source "$SOURCE_SHA" \
+          --version "$RELEASE_TAG" > "$CANDIDATE_DIRECTORY/release-notes.md"
