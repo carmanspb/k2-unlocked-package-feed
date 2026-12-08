@@ -15,12 +15,12 @@ concurrency:
   group: prepare-candidate-apk-feed
   cancel-in-progress: false
 jobs:
-  sources:
-    name: Verify complete candidate source selection
+  request:
+    name: Read the complete release selection
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 5
     outputs:
-      builder-image: ${{ steps.sources.outputs.builder-image }}
+      fallback-repositories: ${{ steps.request.outputs.repositories }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -35,6 +35,33 @@ jobs:
           from pathlib import Path
           Path('candidate-selection.json').write_text(json.dumps(json.loads(os.environ['SELECTION_JSON'])))
           PYCODE
+      - name: Limit possible fallback reads to configured component repositories
+        id: request
+        run: python3 scripts/materialize_selected_components.py request --selection candidate-selection.json
+      - uses: actions/upload-artifact@v6
+        with:
+          name: candidate-selection
+          path: candidate-selection.json
+          if-no-files-found: error
+  sources:
+    name: Verify complete candidate source selection
+    needs: [request, previous, materialize]
+    environment: release-orchestration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      builder-image: ${{ steps.sources.outputs.builder-image }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: candidate-selection
+      - uses: actions/download-artifact@v7
+        with:
+          name: verified-component-baselines
+          path: materialized
       - name: Select component repositories for read access
         id: repositories
         run: |
@@ -68,7 +95,7 @@ jobs:
           GH_TOKEN: ${{ steps.access.outputs.token }}
         run: |
           python3 scripts/collect_candidate_sources.py --selection candidate-selection.json \
-            --output package-sources.json --builder-image-output builder-image.txt
+            --output package-sources.json --builder-image-output builder-image.txt --component-baselines materialized
           printf 'builder-image=%s\n' "$(cat builder-image.txt)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v6
         with:
@@ -80,14 +107,14 @@ jobs:
   review:
     name: Resolve and approve complete dependencies
     needs: sources
-    uses: carmanspb/k2-unlocked-package-feed/.github/workflows/review-dependencies.yml@7f86e0ee731c9e4facbfdb6cba40c7f56123524a
+    uses: carmanspb/k2-unlocked-package-feed/.github/workflows/review-dependencies.yml@39e228c9b14559891d306f96a9bd0d35683ab338
     with:
       sources-artifact: candidate-package-sources
       builder-image: ${{ needs.sources.outputs.builder-image }}
     secrets: inherit
   previous:
     name: Retrieve the exact approved prior signed feed
-    needs: sources
+    needs: request
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -101,7 +128,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v7
         with:
-          name: candidate-package-sources
+          name: candidate-selection
       - name: Read the selected CI artifact or its exact durable release fallback
         id: previous
         env:
@@ -115,8 +142,72 @@ jobs:
           name: previous-signed-feed
           path: previous/apk-feed.tar.gz
           if-no-files-found: error
+  materialize:
+    name: Restore exact expired component baselines
+    needs: [request, previous]
+    environment: release-orchestration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: candidate-selection
+      - uses: actions/download-artifact@v7
+        if: needs.previous.outputs.present == 'true'
+        with:
+          name: previous-signed-feed
+          path: previous
+      - name: Probe selected component artifacts with read permissions
+        if: needs.request.outputs.fallback-repositories != ''
+        id: read
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ vars.K2_RELEASE_APP_ID }}
+          private-key: ${{ secrets.K2_RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ needs.request.outputs.fallback-repositories }}
+          permission-actions: read
+          permission-contents: read
+          permission-pull-requests: read
+      - name: Identify only unavailable artifacts requiring durable fallback
+        id: probe
+        env:
+          GH_TOKEN: ${{ steps.read.outputs.token || github.token }}
+        run: |
+          python3 scripts/materialize_selected_components.py probe --selection candidate-selection.json \
+            --expired expired-projects.json
+      - name: Read only exact expired-component drafts with scoped permissions
+        if: steps.probe.outputs.repositories != ''
+        id: durable
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ vars.K2_RELEASE_APP_ID }}
+          private-key: ${{ secrets.K2_RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ steps.probe.outputs.repositories }}
+          permission-actions: read
+          permission-contents: write
+          permission-pull-requests: read
+      - name: Materialize attested payload bytes without rebuilding
+        env:
+          GH_TOKEN: ${{ steps.durable.outputs.token || steps.read.outputs.token || github.token }}
+          PREVIOUS_PRESENT: ${{ needs.previous.outputs.present }}
+        run: |
+          args=()
+          if [[ "$PREVIOUS_PRESENT" == true ]]; then args+=(--previous-bundle previous/apk-feed.tar.gz); fi
+          python3 scripts/materialize_selected_components.py materialize --selection candidate-selection.json \
+            --expired expired-projects.json --output materialized "${args[@]}"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: verified-component-baselines
+          path: materialized
+          if-no-files-found: error
   build:
     name: Reverify approved inputs and build affected APKs
+    environment: release-orchestration
     needs: [sources, review, previous]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -132,6 +223,10 @@ jobs:
         with:
           name: previous-signed-feed
           path: previous
+      - uses: actions/download-artifact@v7
+        with:
+          name: verified-component-baselines
+          path: materialized
       - name: Download the exact approved dependency plan
         uses: actions/download-artifact@v7
         with:
@@ -177,7 +272,7 @@ jobs:
           version=$(python3 -c 'import json; print(json.load(open("candidate-selection.json"))["platform"]["version"])')
           python3 scripts/build_feed.py --platform-version "$version" \
             --candidate-selection candidate-selection.json --approved-plan approved/dependency-plan.json \
-            --approved-digest "$APPROVED_DIGEST" --builder-image "$BUILDER_IMAGE" \
+            --approved-digest "$APPROVED_DIGEST" --builder-image "$BUILDER_IMAGE" --component-baselines materialized \
             --output unsigned-apk-feed.tar.gz "${args[@]}"
       - uses: actions/upload-artifact@v6
         with:
