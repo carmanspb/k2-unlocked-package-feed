@@ -14,11 +14,12 @@ if __name__ == '__main__':
     parser.add_argument('--selection', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--builder-image-output', type=Path)
+    parser.add_argument('--component-baselines', type=Path)
     args = parser.parse_args()
     projects = tomllib.loads((Path(__file__).resolve().parents[1] / 'config/projects.toml').read_text())['projects']
     selection = json.loads(args.selection.read_text())
     with tempfile.TemporaryDirectory() as temp:
-        prepared = prepare_candidate_inputs(selection, projects, Path(temp))
+        prepared = prepare_candidate_inputs(selection, projects, Path(temp), args.component_baselines)
         if args.builder_image_output:
             alpine = platform_database(prepared['archive'], Path(temp) / 'platform-db', selection['platform']['version'])
             image = f'alpine:{alpine}'
