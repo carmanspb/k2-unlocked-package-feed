@@ -392,7 +392,7 @@ def compatible_platforms(releases, platform_version, selected, previous_versions
     return compatible
 
 
-def candidate_platform(selection, work):
+def candidate_platform(selection, work, component_baselines=None):
     from candidate_sources import download_candidate, members, read_json
     import zipfile
 
@@ -400,7 +400,6 @@ def candidate_platform(selection, work):
     version = platform['version']
     repo = f'{OWNER}/{PLATFORM}'
     folder = work / 'platform'
-    folder.mkdir(parents=True)
     if 'source' not in platform:
         if platform.get('release_tag') != f'v{version}':
             raise ValueError('Select the exact published Platform tag')
@@ -410,9 +409,18 @@ def candidate_platform(selection, work):
         archive = download(repo, release, 'rootfs.tar', folder)
         return release, release_commit(repo, release['tag_name']), archive
     source = platform['source']
-    expected = 'main' if selection['channel'] == 'stable' else 'develop'
-    if source['branch'] != expected:
+    branch = source['branch']
+    if (branch not in {'main', 'develop'} or (selection['channel'] == 'stable' and branch != 'main')):
         raise ValueError('Platform candidate branch differs from the release channel')
+    if (selection['channel'] == 'stable' or branch == 'main') and '-' in version:
+        raise ValueError('Main Platform candidate baseline must be stable')
+    if component_baselines is not None:
+        index = json.loads((component_baselines / 'index.json').read_text())
+        if index.get('platform') is True:
+            from materialize_platform_baseline import load_staged_platform
+            load_staged_platform(platform, component_baselines / 'platform', folder)
+            return {'tag_name': f'v{version}', 'prerelease': '-' in version}, source['source_commit'], folder / 'rootfs.tar'
+    folder.mkdir(parents=True)
     downloaded = download_candidate(source, {'repository': repo}, work / 'platform.zip')
     with zipfile.ZipFile(downloaded) as bundle:
         files = members(bundle)
@@ -425,7 +433,7 @@ def candidate_platform(selection, work):
             shutil.copyfileobj(incoming, output)
         if digest(archive) != manifest['files']['rootfs.tar']:
             raise ValueError('Platform candidate rootfs checksum mismatch')
-    return {'tag_name': f'v{version}', 'prerelease': selection['channel'] != 'stable'}, source['source_commit'], archive
+    return {'tag_name': f'v{version}', 'prerelease': '-' in version}, source['source_commit'], archive
 
 
 def candidate_components(selection, projects, work, component_baselines=None):
@@ -449,8 +457,8 @@ def candidate_components(selection, projects, work, component_baselines=None):
             entries, requires = read_component(repo, release, folder, project)
             tag = release['tag_name']
         else:
-            expected = 'main' if selection['channel'] == 'stable' else 'develop'
-            if selected['branch'] != expected:
+            branch = selected['branch']
+            if (branch not in {'main', 'develop'} or (selection['channel'] == 'stable' and branch != 'main')):
                 raise ValueError('Component candidate branch differs from the release channel')
             if project_name in staged:
                 entries, requires = load_staged_component(selected, project, component_baselines / project_name, folder)
@@ -458,6 +466,9 @@ def candidate_components(selection, projects, work, component_baselines=None):
                 entries, requires = load_component(selected, project, folder)
             manifest_name = 'services-manifest.json' if 'services' in project else 'component-manifest.json'
             tag = json.loads((folder / manifest_name).read_text())['release_tag']
+            if branch == 'main' and ('-' in version_from_tag(tag, project)
+                                     or any('-' in entry['version'] for entry in entries.values())):
+                raise ValueError('Main component candidate baseline must contain stable versions')
             payloads.update({name: folder / entry['asset'] for name, entry in entries.items()})
         if entries.keys() & services.keys():
             raise ValueError('Duplicate candidate package name')
@@ -479,7 +490,8 @@ def prepare_candidate_inputs(selection, projects, work, component_baselines=None
         raise ValueError('Select a valid Platform version')
     if selection['channel'] == 'stable' and '-' in version:
         raise ValueError('Stable feed requires a stable Platform version')
-    platform, platform_commit, archive = candidate_platform(selection, work)
+    platform, platform_commit, archive = (candidate_platform(selection, work, component_baselines)
+                                          if component_baselines is not None else candidate_platform(selection, work))
     services, requirements, component_releases, payloads = candidate_components(selection, projects, work, component_baselines)
     sources = {'schema_version': 1,
                'platform': {'version': version, 'source_commit': platform_commit, 'sha256': digest(archive)},

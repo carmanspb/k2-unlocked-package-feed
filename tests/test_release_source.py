@@ -95,3 +95,32 @@ class ReleaseSourceTests(unittest.TestCase):
             self.responses[f'commits/{WORKFLOW}/pulls?per_page=100'] = pulls
             with self.assertRaises(ValueError):
                 self.resolve()
+
+    def test_exact_authoritative_main_and_develop_head_needs_no_dummy_promotion(self):
+        self.responses = {'git/ref/heads/main': {'object': {'sha': WORKFLOW}},
+                          'git/ref/heads/develop': {'object': {'sha': WORKFLOW}},
+                          f'commits/{WORKFLOW}': {'parents': [{'sha': MAIN}]},
+                          f'commits/{WORKFLOW}/pulls?per_page=100': []}
+        self.assertEqual(self.resolve(), {'source-sha': WORKFLOW, 'workflow-sha': WORKFLOW})
+
+    def test_equal_branch_refs_cannot_authorize_a_different_workflow_commit(self):
+        self.responses['git/ref/heads/develop']['object']['sha'] = MAIN
+        self.responses[f'commits/{WORKFLOW}']['parents'] = [{'sha': MAIN}]
+        with self.assertRaisesRegex(ValueError, 'two-parent'):
+            self.resolve()
+
+    def test_one_matching_ref_cannot_bypass_normal_promotion_checks(self):
+        for matching in ('main', 'develop'):
+            self.responses['git/ref/heads/main']['object']['sha'] = MAIN
+            self.responses['git/ref/heads/develop']['object']['sha'] = DEVELOP
+            self.responses[f'git/ref/heads/{matching}']['object']['sha'] = WORKFLOW
+            self.responses[f'commits/{WORKFLOW}']['parents'] = [{'sha': MAIN}]
+            with self.subTest(matching=matching), self.assertRaisesRegex(ValueError, 'two-parent'):
+                self.resolve()
+
+    def test_valid_promotion_normalizes_to_parent_even_when_both_refs_equal_workflow(self):
+        self.responses['git/ref/heads/main']['object']['sha'] = WORKFLOW
+        self.responses['git/ref/heads/develop']['object']['sha'] = WORKFLOW
+        self.responses[f'compare/{WORKFLOW}...{WORKFLOW}'] = {'status': 'identical'}
+        self.responses[f'compare/{PROMOTED}...{WORKFLOW}'] = {'status': 'ahead'}
+        self.assertEqual(self.resolve()['source-sha'], PROMOTED)

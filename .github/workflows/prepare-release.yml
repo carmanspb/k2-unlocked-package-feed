@@ -35,7 +35,7 @@ jobs:
           from pathlib import Path
           Path('candidate-selection.json').write_text(json.dumps(json.loads(os.environ['SELECTION_JSON'])))
           PYCODE
-      - name: Limit possible fallback reads to configured component repositories
+      - name: Limit fallback reads to configured source repositories
         id: request
         run: python3 scripts/materialize_selected_components.py request --selection candidate-selection.json
       - uses: actions/upload-artifact@v6
@@ -143,7 +143,7 @@ jobs:
           path: previous/apk-feed.tar.gz
           if-no-files-found: error
   materialize:
-    name: Restore exact expired component baselines
+    name: Restore exact expired source baselines
     needs: [request, previous]
     environment: release-orchestration
     runs-on: ubuntu-24.04
@@ -160,7 +160,7 @@ jobs:
         with:
           name: previous-signed-feed
           path: previous
-      - name: Probe selected component artifacts with read permissions
+      - name: Probe selected source artifacts with read permissions
         if: needs.request.outputs.fallback-repositories != ''
         id: read
         uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
@@ -179,7 +179,7 @@ jobs:
         run: |
           python3 scripts/materialize_selected_components.py probe --selection candidate-selection.json \
             --expired expired-projects.json
-      - name: Read only exact expired-component drafts with scoped permissions
+      - name: Read only exact expired-source drafts with scoped permissions
         if: steps.probe.outputs.repositories != ''
         id: durable
         uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2

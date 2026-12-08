@@ -36,9 +36,9 @@ class RootRelayTests(unittest.TestCase):
     def test_root_relay_does_not_gain_control_trust_by_default(self):
         with patch.object(SOURCES, 'github_json', return_value=RUN), \
                 patch.object(SOURCES, 'stable_source', return_value='c' * 40) as normalize, \
-                self.assertRaisesRegex(ValueError, 'verified promotion source'):
+                self.assertRaisesRegex(ValueError, 'explicit named policy'):
             SOURCES.validate_source(SOURCE, PROJECT)
-        normalize.assert_called_once()
+        normalize.assert_not_called()
 
     def test_policy_rejects_wrong_repository_workflow_branch_or_source(self):
         for field, value in [('repository', 'other/k2-unlocked'), ('branch', 'develop'),
