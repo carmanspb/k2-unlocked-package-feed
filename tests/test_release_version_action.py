@@ -88,8 +88,13 @@ class ReleaseVersionActionTests(unittest.TestCase):
         self.assertEqual(self.calculate()["version_tag"], "v2.0.0")
 
     def test_build_recipe_change_is_releasable(self):
-        self.commit("ci: update build toolchain", ".github/workflows/build.yml")
+        self.commit("ci: update build toolchain", ".github/actions/prepare-candidate-payload/action.yml")
         self.assertEqual(self.calculate()["version_tag"], "v1.2.4")
+
+    def test_ci_only_changes_do_not_release_even_with_breaking_title(self):
+        self.commit("feat!: revise CI", ".github/workflows/build.yml")
+        self.commit("fix: adjust tests", "tests/test_runtime.py")
+        self.assertEqual(self.calculate()["changed"], "false")
 
     def test_fix_selects_patch(self):
         self.commit("fix: repair service", "src/service")
