@@ -179,6 +179,9 @@ def validate_source(source, project, *, control_policy=None, wait_timeout=0):
         raise ValueError('Root relay must select the exact signed-feed relay artifact')
     if artifact['expired']:
         raise CandidateUnavailable('Candidate artifact has expired')
+    if 'run_attempt' in source:
+        from candidate_artifacts import validate_artifact_attempt
+        validate_artifact_attempt(repository, run, artifact, request=github_json)
 
 
 def download_candidate(source, project, destination, *, control_policy=None, wait_timeout=0):

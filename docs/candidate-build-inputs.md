@@ -56,7 +56,9 @@ interval for successful jobs inherited by a failed-jobs-only rerun.
 
 Record `run_attempt` from that successful run with the exact artifact ID and
 digest. This optional field binds subsequent reads to the successful attempt,
-so a later failed rerun does not invalidate an already selected input. Legacy
+so a later failed rerun does not invalidate an already selected input. The
+loader also verifies that the exact artifact was created during its trusted
+producer job in that successful attempt, including inherited job intervals. Legacy
 descriptors without it retain the latest-run validation behavior.
 
 Read an already selected artifact by its recorded ID. Do not rediscover it by

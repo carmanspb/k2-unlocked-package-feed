@@ -8,6 +8,26 @@ from candidate_sources import github_json
 SHA = re.compile(r'[0-9a-f]{40}')
 DIGEST = re.compile(r'sha256:[0-9a-f]{64}')
 
+EMITTING_JOBS = {
+    'component-candidate': 'Prepare component payload',
+    'service-release-assets': 'Collect metadata and prepare verified service assets',
+    'platform-release-assets': ('Build and verify artifacts', 'Attach unchanged verified Platform assets'),
+    'candidate-package-sources': 'Verify complete candidate source selection',
+    'candidate-apk-feed': 'Sign and verify candidate APK repository',
+    'dependency-plan': 'Resolve and display complete package dependencies',
+    'reused-signed-feed': 'Start dependency review or reuse the signed feed',
+    'candidate-assembly-inputs': 'Verify signed candidate inputs before integration',
+    'firmware-candidate': 'Validate the selected feed and assemble requested firmware',
+}
+
+
+def validate_artifact_attempt(repository, run, artifact, *, request=github_json):
+    name = artifact.get('name')
+    if name not in EMITTING_JOBS:
+        raise ValueError('Unknown emitting job for attempt-pinned candidate artifact')
+    select_artifact(repository, run, name, EMITTING_JOBS[name], request=request, artifacts=[artifact])
+
+
 
 def timestamp(value):
     if not isinstance(value, str):

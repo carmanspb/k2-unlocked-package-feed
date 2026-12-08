@@ -112,8 +112,11 @@ class CandidateTests(unittest.TestCase):
         run = {'id': 123, 'run_attempt': 1, 'status': 'completed', 'conclusion': 'success', 'event': 'push',
                'head_repository': {'full_name': SOURCE['repository']}, 'head_sha': SOURCE['source_commit'],
                'head_branch': 'develop', 'path': SOURCE['workflow']}
-        record = {'expired': False, 'workflow_run': {'id': 123, 'head_sha': 'a' * 40},
-                  'digest': 'sha256:' + SOURCE['sha256']}
+        record = {'expired': False, 'name': 'component-candidate', 'workflow_run': {'id': 123, 'head_sha': 'a' * 40},
+                  'created_at': '2026-12-07T01:01:00Z', 'digest': 'sha256:' + SOURCE['sha256']}
+        job = {'run_id': 123, 'head_sha': 'a' * 40, 'name': 'prepare / Prepare component payload',
+               'status': 'completed', 'conclusion': 'success',
+               'started_at': '2026-12-07T01:00:00Z', 'completed_at': '2026-12-07T01:02:00Z'}
         endpoints = []
         def request(repository, endpoint):
             endpoints.append(endpoint)
@@ -123,12 +126,20 @@ class CandidateTests(unittest.TestCase):
                 return run
             if endpoint == 'actions/artifacts/456':
                 return record
+            if endpoint == 'actions/runs/123/attempts/1/jobs?per_page=100&page=1':
+                return {'jobs': [job]}
             self.fail(endpoint)
         with patch.object(MODULE, 'github_json', side_effect=request):
             MODULE.validate_source(source, PROJECT)
             with self.assertRaisesRegex(ValueError, 'trusted source'):
                 MODULE.validate_source(SOURCE, PROJECT)
         self.assertEqual(endpoints[:2], ['actions/runs/123/attempts/1', 'actions/artifacts/456'])
+        # An old successful run record cannot authorize bytes uploaded by a
+        # subsequent failed attempt, even with a matching run/commit/digest.
+        record['created_at'] = '2026-12-07T02:01:00Z'
+        with patch.object(MODULE, 'github_json', side_effect=request), \
+                self.assertRaisesRegex(ValueError, 'one exact artifact'):
+            MODULE.validate_source(source, PROJECT)
         with patch.object(MODULE, 'github_json', return_value=dict(run, run_attempt=2)), \
                 self.assertRaisesRegex(ValueError, 'run attempt differs'):
             MODULE.validate_source(source, PROJECT)
