@@ -205,7 +205,8 @@ class PreparedPublicationTests(unittest.TestCase):
         if command[2] == 'create':
             notes = Path(command[command.index('--notes-file') + 1]).read_text()
             self.releases[repository, tag] = {'body': notes, 'prerelease': '--prerelease' in command,
-                                              'draft': True, 'assets': []}
+                                              'draft': True, 'assets': [],
+                                              'target_commitish': command[command.index('--target') + 1]}
         elif command[2] == 'upload':
             record = self.releases[repository, tag]
             for value in command[command.index('--repo') + 2:]:
@@ -230,6 +231,9 @@ class PreparedPublicationTests(unittest.TestCase):
                 receipt = self.verify()
                 self.publish(receipt)
                 self.assertTrue(all(row['draft'] and row['prerelease'] for row in self.releases.values()))
+                for record in receipt['releases']:
+                    self.assertEqual(self.releases[record['repository'], record['tag']]['target_commitish'],
+                                     record['source']['source_commit'])
                 service = next(row for row in receipt['releases'] if row['repository'].endswith(SERVICES))
                 payload = Path(service['assets']) / 'k2-network-linux-armv7.tar.gz'
                 self.assertEqual(payload.read_bytes(), b'original network')

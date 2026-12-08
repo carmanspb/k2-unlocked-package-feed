@@ -208,3 +208,11 @@ class AssemblyAttemptTests(unittest.TestCase):
             self.assertEqual((source['artifact_id'], source['run_attempt']), (8, 1))
             request.assert_called_once_with(gate.DISTRIBUTION, 'actions/runs/7/attempts/1')
             select.assert_not_called()
+
+    def test_saved_id_cannot_silently_inherit_the_latest_attempt(self):
+        run = {'id': 7, 'run_attempt': 2, 'head_branch': 'develop', 'head_sha': 'a' * 40}
+        with (patch.object(gate.candidates, 'github_json', return_value=run),
+              patch.object(gate.candidates, 'artifact_record') as lookup,
+              self.assertRaisesRegex(ValueError, 'matching successful run attempt')):
+            gate.artifact_source(gate.DISTRIBUTION, 7, gate.ASSEMBLE, 'firmware-candidate', 8)
+        lookup.assert_not_called()

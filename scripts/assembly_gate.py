@@ -33,6 +33,8 @@ def artifact_source(repository, run_id, workflow, name, artifact_id=None, run_at
     if run_attempt is not None and (run.get('id') != int(run_id) or run.get('run_attempt') != int(run_attempt)):
         raise ValueError('Assembly run differs from the saved attempt')
     if artifact_id is not None:
+        if run_attempt is None and 'run_attempt' in run:
+            raise ValueError('Saved assembly artifact requires its matching successful run attempt')
         if not re.fullmatch('[1-9][0-9]*', str(artifact_id)):
             raise ValueError('Expected a positive persisted artifact ID')
         asset = candidates.artifact_record(repository, int(artifact_id))

@@ -227,7 +227,7 @@ def publish_one(record, release):
         notes.write_text(release_notes(record))
         flags = ['--prerelease'] if record['channel'] != 'stable' else []
         subprocess.run(['gh', 'release', 'create', tag, '--repo', repository, '--verify-tag', '--draft',
-                        '--title', tag, '--notes-file', str(notes), *flags], check=True)
+                        '--title', tag, '--target', record['source']['source_commit'], '--notes-file', str(notes), *flags], check=True)
         release = existing_release(repository, tag)
     remote = {asset['name'] for asset in release['assets']}
     missing = sorted(record['checksums'].keys() - remote)
