@@ -140,3 +140,15 @@ class ReleaseVersionActionTests(unittest.TestCase):
         result = self.calculate(prefix="k2-v")
         self.assertEqual(result["previous_version"], "0.4.0")
         self.assertEqual(result["version_tag"], "k2-v0.4.1")
+
+    def test_literal_breaking_syntax_in_description_remains_a_patch(self):
+        self.commit('fix(ui): show literal (item)!: in errors', 'src/service')
+        self.assertEqual(self.calculate()['version_tag'], 'v1.2.4')
+
+    def test_scoped_breaking_prefix_still_selects_major(self):
+        self.commit('fix(ui)!: migrate controls', 'src/service')
+        self.assertEqual(self.calculate()['version_tag'], 'v2.0.0')
+
+    def test_scoped_feature_prefix_still_selects_minor(self):
+        self.commit('feat(ui): add controls (example): details', 'src/service')
+        self.assertEqual(self.calculate()['version_tag'], 'v1.3.0')
