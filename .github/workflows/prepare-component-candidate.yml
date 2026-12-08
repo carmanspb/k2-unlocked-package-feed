@@ -74,7 +74,7 @@ jobs:
           persist-credentials: false
       - name: Verify release branch and effective source
         id: source
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-source@fa9b85758a7956b065b025fc17b496cb3f4df433
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-source@9bbcabefea9326fc4c770c78fafc8f6c6449937e
         with:
           channel: ${{ inputs.channel }}
       - name: Select effective source checkout
@@ -91,7 +91,7 @@ jobs:
           architecture: ${{ inputs.architecture }}
       - name: Calculate component version
         id: version
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@a6bb74f37430844bc6ce68c44ad7ac7ad3430f6a
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@5ffedccbe11d6d6bcc177b798470d4ae86b24701
         with:
           source-sha: ${{ steps.source.outputs.source-sha }}
           tag-prefix: ${{ steps.configuration.outputs.tag-prefix }}
