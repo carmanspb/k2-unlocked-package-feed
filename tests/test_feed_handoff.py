@@ -92,6 +92,7 @@ class FeedHandoffTests(unittest.TestCase):
             candidate, count = self.run_prepare(root)
             self.assertEqual(count, 3)
             self.assertNotIn('version', candidate)
+            self.assertIs(candidate['release_feed'], True)
             self.assertEqual(candidate['orchestration'], {'request_id': 12, 'workflow_commit': 'd' * 40})
             self.assertEqual(candidate['release_projects'], [PROJECT])
             self.assertEqual(candidate['feed']['source']['run_id'], 41)
@@ -158,6 +159,74 @@ class FeedHandoffTests(unittest.TestCase):
                     HANDOFF.previous_receipt(77, changed, root / 'changed.json', 2)
                 with self.assertRaisesRegex(ValueError, 'prior-attempt'):
                     HANDOFF.previous_receipt(77, candidate, root / 'same-attempt.json', 1)
+
+    def origin_fixture(self, root):
+        candidate, _ = self.run_prepare(root)
+        selection = json.loads((root / 'handoff/candidate-selection.json').read_text())
+        run = {'id': 12, 'status': 'completed', 'conclusion': 'success', 'event': 'workflow_dispatch',
+               'head_repository': {'full_name': HANDOFF.DISTRIBUTION}, 'head_branch': 'main',
+               'path': '.github/workflows/prepare-selected-release.yml', 'head_sha': 'd' * 40}
+        receipt = {'schema_version': 1, 'repository': HANDOFF.FEED, 'workflow': 'prepare-release.yml', 'ref': 'main',
+                   'run_id': 41, 'workflow_commit': 'a' * 40, 'inputs': {'selection-json': json.dumps(selection)}}
+        artifacts = {'artifacts': [{'id': 91, 'name': 'workflow-dispatch-41-1'}]}
+        return candidate, selection, run, receipt, artifacts
+
+    def test_successful_root_origin_binds_exact_native_feed_dispatch(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            candidate, selection, run, receipt, artifacts = self.origin_fixture(root)
+            archive = root / 'root-receipt.zip'
+            with zipfile.ZipFile(archive, 'w') as stream:
+                stream.writestr('dispatched-workflow.json', json.dumps(receipt))
+            record = {'expired': False, 'workflow_run': {'id': 12, 'head_sha': 'd' * 40},
+                      'digest': 'sha256:' + HANDOFF.digest(archive)}
+            with patch.object(HANDOFF, 'github_json', side_effect=[run, artifacts]), \
+                    patch.object(HANDOFF, 'artifact_record', return_value=record), \
+                    patch.object(HANDOFF.subprocess, 'run', side_effect=lambda command, *, stdout, check: stdout.write(archive.read_bytes())):
+                HANDOFF.verify_root_origin(candidate, selection)
+
+    def test_wrong_root_request_or_workflow_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            candidate, selection, run, receipt, artifacts = self.origin_fixture(Path(temp))
+            for changes in ({'id': 13}, {'conclusion': 'failure'}, {'head_sha': 'e' * 40},
+                            {'head_branch': 'develop'}, {'path': '.github/workflows/other.yml'}):
+                with self.subTest(changes=changes), patch.object(HANDOFF, 'github_json', return_value={**run, **changes}), \
+                        self.assertRaisesRegex(ValueError, 'exact main root'):
+                    HANDOFF.verify_root_origin(candidate, selection)
+
+    def test_active_request_cannot_authorize_an_unrelated_manual_feed_run(self):
+        with tempfile.TemporaryDirectory() as temp:
+            candidate, selection, run, receipt, artifacts = self.origin_fixture(Path(temp))
+            artifacts['artifacts'][0]['name'] = 'workflow-dispatch-999-1'
+            with patch.object(HANDOFF, 'github_json', side_effect=[run, artifacts]), \
+                    self.assertRaisesRegex(ValueError, 'did not record this exact Feed'):
+                HANDOFF.verify_root_origin(candidate, selection)
+
+    def test_root_receipt_rejects_wrong_feed_run_or_different_stored_selection(self):
+        with tempfile.TemporaryDirectory() as temp:
+            candidate, selection, run, receipt, artifacts = self.origin_fixture(Path(temp))
+            changed_selection = copy.deepcopy(selection)
+            changed_selection['components'][PROJECT]['source_commit'] = 'e' * 40
+            bad_receipts = [{**receipt, 'run_id': 42},
+                            {**receipt, 'inputs': {'selection-json': json.dumps(changed_selection)}}]
+            for bad in bad_receipts:
+                with self.subTest(receipt=bad), patch.object(HANDOFF, 'github_json', side_effect=[run, artifacts]), \
+                        patch.object(HANDOFF, 'read_dispatch_receipt', return_value=bad), \
+                        self.assertRaisesRegex(ValueError, 'complete stored selection'):
+                    HANDOFF.verify_root_origin(candidate, selection)
+
+    def test_matching_root_receipts_across_attempts_are_allowed_but_conflicts_fail(self):
+        with tempfile.TemporaryDirectory() as temp:
+            candidate, selection, run, receipt, artifacts = self.origin_fixture(Path(temp))
+            artifacts['artifacts'].append({'id': 92, 'name': 'workflow-dispatch-41-2'})
+            with patch.object(HANDOFF, 'github_json', side_effect=[run, artifacts]), \
+                    patch.object(HANDOFF, 'read_dispatch_receipt', return_value=receipt) as read:
+                HANDOFF.verify_root_origin(candidate, selection)
+                self.assertEqual(read.call_count, 2)
+            with patch.object(HANDOFF, 'github_json', side_effect=[run, artifacts]), \
+                    patch.object(HANDOFF, 'read_dispatch_receipt', side_effect=[receipt, {**receipt, 'ref': 'develop'}]), \
+                    self.assertRaisesRegex(ValueError, 'complete stored selection'):
+                HANDOFF.verify_root_origin(candidate, selection)
 
     def test_monitoring_reports_exact_run_failure_without_dispatching_again(self):
         receipt = {'run_id': 555, 'url': 'https://github.com/carmanspb/k2-unlocked/actions/runs/555'}

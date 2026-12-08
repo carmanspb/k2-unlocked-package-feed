@@ -82,6 +82,52 @@ def active_request(candidate):
             and record['object']['sha'] == context['workflow_commit'])
 
 
+def read_dispatch_receipt(repository, run_id, artifact, directory, head_sha=None):
+    record = artifact_record(repository, artifact['id'])
+    if (record['expired'] or record['workflow_run']['id'] != run_id
+            or (head_sha is not None and record['workflow_run']['head_sha'] != head_sha)):
+        raise ValueError('Dispatch receipt is unavailable or belongs to another workflow run')
+    archive = directory / 'receipt.zip'
+    with archive.open('xb') as stream:
+        subprocess.run(['gh', 'api', f"repos/{repository}/actions/artifacts/{artifact['id']}/zip"], stdout=stream, check=True)
+    if record['digest'] != 'sha256:' + digest(archive):
+        raise ValueError('Dispatch receipt archive checksum differs')
+    with zipfile.ZipFile(archive) as stream:
+        return read_json(stream, members(stream), 'dispatched-workflow.json')
+
+
+def verify_root_origin(candidate, selection):
+    context = candidate['orchestration']
+    source = candidate['feed']['source']
+    if (candidate.get('release_feed') is not True or source['repository'] != FEED
+            or {key: selection['orchestration'][key] for key in ('request_id', 'workflow_commit')} != context):
+        raise ValueError('Feed handoff does not identify its original root request')
+    run = github_json(DISTRIBUTION, f"actions/runs/{context['request_id']}")
+    if (run['id'] != context['request_id'] or run['status'] != 'completed' or run['conclusion'] != 'success'
+            or run['event'] != 'workflow_dispatch' or run['head_repository']['full_name'] != DISTRIBUTION
+            or run['head_branch'] != 'main' or run['path'] != '.github/workflows/prepare-selected-release.yml'
+            or run['head_sha'] != context['workflow_commit']):
+        raise ValueError('Feed handoff requires its successful exact main root coordinator run')
+    available = github_json(DISTRIBUTION, f"actions/runs/{run['id']}/artifacts?per_page=100")['artifacts']
+    matched = [item for item in available if item['name'].startswith(f"workflow-dispatch-{source['run_id']}-")]
+    if not matched:
+        raise ValueError('Root coordinator did not record this exact Feed dispatch')
+    for item in matched:
+        marker = re.fullmatch(r'workflow-dispatch-([1-9][0-9]*)-([1-9][0-9]*)', item['name'])
+        if marker is None or int(marker[1]) != source['run_id']:
+            raise ValueError('Invalid root Feed dispatch receipt identity')
+        with tempfile.TemporaryDirectory() as directory:
+            receipt = read_dispatch_receipt(DISTRIBUTION, run['id'], item, Path(directory), run['head_sha'])
+        if (receipt.get('schema_version') != 1 or receipt.get('repository') != FEED
+                or receipt.get('workflow') != 'prepare-release.yml' or receipt.get('ref') != 'main'
+                or receipt.get('run_id') != source['run_id']
+                or receipt.get('workflow_commit', source['source_commit']) != source['source_commit']
+                or not isinstance(receipt.get('inputs'), dict) or set(receipt['inputs']) != {'selection-json'}
+                or not isinstance(receipt['inputs']['selection-json'], str)
+                or json.loads(receipt['inputs']['selection-json']) != selection):
+            raise ValueError('Root Feed dispatch receipt differs from the complete stored selection')
+
+
 def signed_manifest(bundle):
     with tarfile.open(bundle) as stream:
         files = {}
@@ -178,7 +224,8 @@ def prepare(run_id, projects, output):
                      'platform': selection['platform'], 'feed': {'release_tag': context['feed_release_tag'],
                      'bundle_sha256': digest(bundle), 'source': signed_source}, 'components': selection['components'],
                      'orchestration': {key: context[key] for key in ('request_id', 'workflow_commit')},
-                     'release_projects': context['release_projects'], 'release_platform': context['release_platform']}
+                     'release_projects': context['release_projects'], 'release_platform': context['release_platform'], 'release_feed': True}
+        (output / 'candidate-selection.json').write_text(json.dumps(selection, indent=2, sort_keys=True) + '\n')
         (output / 'candidate.json').write_text(json.dumps(candidate, indent=2, sort_keys=True) + '\n')
         payload = {'candidate-json': json.dumps(candidate, sort_keys=True, separators=(',', ':'), allow_nan=False)}
         (output / 'workflow-inputs.json').write_text(json.dumps(payload, sort_keys=True) + '\n')
@@ -195,17 +242,8 @@ def previous_receipt(run_id, candidate, destination, attempt):
         marker = re.fullmatch(r'workflow-dispatch-([1-9][0-9]*)-([1-9][0-9]*)', item['name'])
         if marker is None or int(marker[2]) >= attempt:
             raise ValueError('Expected an exact prior-attempt handoff receipt')
-        record = artifact_record(FEED, item['id'])
-        if record['expired'] or record['workflow_run']['id'] != run_id:
-            raise ValueError('Existing handoff receipt is unavailable; inspect the accepted dispatch before retrying')
         with tempfile.TemporaryDirectory() as directory:
-            archive = Path(directory) / 'receipt.zip'
-            with archive.open('xb') as stream:
-                subprocess.run(['gh', 'api', f"repos/{FEED}/actions/artifacts/{item['id']}/zip"], stdout=stream, check=True)
-            if record['digest'] != 'sha256:' + digest(archive):
-                raise ValueError('Existing handoff receipt archive checksum differs')
-            with zipfile.ZipFile(archive) as stream:
-                receipt = read_json(stream, members(stream), 'dispatched-workflow.json')
+            receipt = read_dispatch_receipt(FEED, run_id, item, Path(directory))
         if (receipt.get('repository') != DISTRIBUTION or receipt.get('workflow') != 'propose-release-candidate.yml'
                 or receipt.get('ref') != 'main' or receipt.get('inputs') != expected
                 or type(receipt.get('run_id')) is not int or receipt['run_id'] != int(marker[1])):
@@ -240,6 +278,9 @@ if __name__ == '__main__':
     prepare_parser.add_argument('--output', type=Path, required=True)
     active_parser = commands.add_parser('active')
     active_parser.add_argument('--candidate', type=Path, required=True)
+    origin_parser = commands.add_parser('origin')
+    origin_parser.add_argument('--candidate', type=Path, required=True)
+    origin_parser.add_argument('--selection', type=Path, required=True)
     resume_parser = commands.add_parser('resume')
     resume_parser.add_argument('--candidate', type=Path, required=True)
     resume_parser.add_argument('--run-id', type=int, required=True)
@@ -258,6 +299,8 @@ if __name__ == '__main__':
         active = active_request(json.loads(args.candidate.read_text()))
         with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
             output.write(f'active={str(active).lower()}\n')
+    elif args.command == 'origin':
+        verify_root_origin(json.loads(args.candidate.read_text()), json.loads(args.selection.read_text()))
     elif args.command == 'resume':
         previous_receipt(args.run_id, json.loads(args.candidate.read_text()), args.output, args.attempt)
     else:

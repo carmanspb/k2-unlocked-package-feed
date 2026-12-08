@@ -40,12 +40,20 @@ jobs:
           owner: carmanspb
           repositories: k2-unlocked
           permission-contents: read
+          permission-actions: read
       - name: Skip completed or canceled release requests
         if: steps.candidate.outputs.handoff == 'true'
         id: active
         env:
           GH_TOKEN: ${{ steps.root-read.outputs.token }}
         run: python3 -B scripts/handoff_candidate_feed.py active --candidate handoff/candidate.json
+      - name: Bind the Feed to the root coordinator's exact native dispatch receipt
+        if: steps.active.outputs.active == 'true'
+        env:
+          GH_TOKEN: ${{ steps.root-read.outputs.token }}
+        run: |
+          python3 -B scripts/handoff_candidate_feed.py origin --candidate handoff/candidate.json \
+            --selection handoff/candidate-selection.json
       - uses: actions/upload-artifact@v6
         if: steps.active.outputs.active == 'true'
         id: upload

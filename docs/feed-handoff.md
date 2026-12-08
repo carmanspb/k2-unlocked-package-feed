@@ -33,7 +33,11 @@ Direct manual Feed preparation without `orchestration` skips this handoff.
 The root request remains active only while
 `refs/heads/repo/release-request-REQUEST_ID` points to `workflow_commit`.
 Replace `REQUEST_ID` with the root coordinator run ID. Completed or canceled
-requests skip dispatch.
+requests skip dispatch. An active ref alone cannot authorize a manual Feed run:
+the notifier also requires a successful own-main root coordinator run and its
+immutable native dispatch receipt for this exact Feed run. The receipt's complete
+`selection-json` must equal the stored Feed selection. Matching receipts across
+root attempts are accepted; conflicting receipts fail verification.
 
 ## Verify the integration handoff
 
@@ -46,7 +50,8 @@ protected signing workflow and checks the signed manifest, public key, index,
 and APK checksums. Distribution preparation verifies signatures before opening
 the integration PR.
 
-The resulting candidate has no firmware version. The distribution allocates
+The resulting candidate sets `release_feed: true` for its newly prepared Feed.
+A root relay for an unchanged Feed sets that flag to false. The candidate has no firmware version. The distribution allocates
 that version after integration. The handoff retains the root request identity,
 selected component and Platform identities, exact signed Feed descriptor and
 bundle checksum, and selected publication projects.
