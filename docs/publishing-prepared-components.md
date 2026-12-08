@@ -10,8 +10,10 @@ Platform has its own publisher using the shared assembly gate.
 Configure the K2 Release App for the selected repositories, Package Feed,
 and K2 Unlocked. Verification needs contents, Actions, and pull request read
 access. Publication needs contents write access only in the selected component
-repositories. Standalone runs use `K2_RELEASE_APP_ID` and
-`K2_RELEASE_APP_PRIVATE_KEY`. A coordinator call supplies a short-lived
+repositories. Jobs use the `release-orchestration` environment. Configure its deployment
+branch policy for trusted control branches with automatic access and no
+routine approval. Store `K2_RELEASE_APP_PRIVATE_KEY` as an environment secret;
+keep `K2_RELEASE_APP_ID` as a repository variable. A coordinator call supplies a short-lived
 `release-token` covering the same reads and selected writes, or pass
 `K2_RELEASE_APP_PRIVATE_KEY` so the called job mints its own scoped tokens.
 Tokens stay within the job that uses them.

@@ -45,6 +45,7 @@ jobs:
     name: Verify assembly and publish the exact prepared bytes
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    environment: release-orchestration
     env:
       HAS_RELEASE_TOKEN: ${{ secrets.release-token != '' }}
     steps:
