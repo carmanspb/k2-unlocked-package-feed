@@ -37,8 +37,11 @@ def fingerprint(source, version, package, architecture):
         if not entry:
             continue
         path = entry.split(b'\t', 1)[1].decode('utf-8', errors='surrogateescape')
-        if path.startswith(('docs/', '.agents/')) or path in {
-                'README.md', 'AGENTS.md', 'CONTRIBUTING.md', 'CHANGELOG.md', 'CODE_OF_CONDUCT.md'}:
+        if path.startswith(('docs/', '.agents/', '.github/workflows/', '.github/rulesets/',
+                            '.github/ISSUE_TEMPLATE/', 'tests/')) or path in {
+                'README.md', 'AGENTS.md', 'CONTRIBUTING.md', 'CHANGELOG.md', 'CODE_OF_CONDUCT.md',
+                '.github/CODEOWNERS', '.github/pull_request_template.md', '.github/release.yml',
+                'release-metadata.json'}:
             continue
         relevant.append(entry)
     identity = json.dumps([version, package, architecture], separators=(',', ':')).encode()
