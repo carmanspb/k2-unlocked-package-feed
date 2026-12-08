@@ -348,6 +348,20 @@ def restore_selected(repository, source, version, package, architecture, identit
     return provenance
 
 
+def write_current_metadata(destination, path, original, notes, repository, source, version, changed):
+    metadata = dict(validate_metadata(json.loads(Path(path).read_text()), repository, source, version))
+    if metadata['commit'] != source:
+        raise ValueError('Current dependency metadata must identify the exact prepared source')
+    if original is not None:
+        metadata.setdefault('source_metadata_commit', original['commit'])
+        metadata.setdefault('source_metadata_requires', original['requires'])
+    (destination / 'release-metadata.json').write_text(json.dumps(metadata, indent=2) + '\n')
+    if not changed:
+        if original is None:
+            raise ValueError('Unchanged payload requires its verified original metadata')
+        (destination / 'release-notes.md').write_text(notes)
+
+
 def main():
     repository, source, version, package, architecture = [os.environ['CANDIDATE_' + key]
         for key in ('REPOSITORY', 'SOURCE', 'VERSION', 'PACKAGE', 'ARCHITECTURE')]
@@ -377,7 +391,10 @@ def main():
         rebuilt = provenance.pop('rebuilt', not provenance)
         metadata = provenance.pop('dependency_metadata', None)
         notes = provenance.pop('release_notes', '')
-        if not changed:
+        current = os.environ.get('CANDIDATE_METADATA_FILE', '')
+        if current:
+            write_current_metadata(destination, current, metadata, notes, repository, source, version, changed)
+        elif not changed:
             if metadata is None:
                 raise ValueError('Unchanged payload requires its verified dependency metadata')
             write_reused_metadata(destination, metadata, notes, repository, source, version)

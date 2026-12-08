@@ -87,7 +87,7 @@ jobs:
           change-path: '. :(exclude)docs/** :(exclude).agents/** :(top,exclude)README.md :(top,exclude)AGENTS.md :(top,exclude)CONTRIBUTING.md :(top,exclude)CHANGELOG.md :(top,exclude)CODE_OF_CONDUCT.md'
       - name: Detect unchanged same-channel release inputs
         id: baseline
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@fc9b29c4bbaa50cd4295b52674f35ba5b0b52eec
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@b89f546832d3c443fb2cf54ca6236fb447af0326
         with:
           mode: baseline
           source-sha: ${{ steps.source.outputs.source-sha }}
@@ -128,7 +128,7 @@ jobs:
           fi
       - name: Reuse verified identical payload bytes
         id: reuse
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@fc9b29c4bbaa50cd4295b52674f35ba5b0b52eec
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@b89f546832d3c443fb2cf54ca6236fb447af0326
         with:
           mode: restore
           source-sha: ${{ steps.source.outputs.source-sha }}
@@ -153,6 +153,16 @@ jobs:
               for asset in Path('release-assets').iterdir():
                   shutil.copy2(asset, staging / asset.name)
           PY
+      - name: Read current merged dependency declarations
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@b89f546832d3c443fb2cf54ca6236fb447af0326
+        with:
+          mode: metadata
+          source-sha: ${{ steps.source.outputs.source-sha }}
+          version: ${{ steps.selected.outputs.tag }}
+          package: ${{ inputs.package }}
+          architecture: ${{ inputs.architecture }}
+          changed: ${{ steps.selected.outputs.release-required }}
+          directory: candidate-inputs
       - name: Transfer verified inputs without exposing the release-write token
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -218,9 +228,10 @@ jobs:
         with:
           version: ${{ needs.resolve.outputs.tag }}
       - name: Record candidate identity, dependencies, and release notes
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@fc9b29c4bbaa50cd4295b52674f35ba5b0b52eec
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@b89f546832d3c443fb2cf54ca6236fb447af0326
         with:
           mode: finalize
+          metadata-file: candidate-inputs/release-metadata.json
           source-sha: ${{ needs.resolve.outputs.source-sha }}
           version: ${{ needs.resolve.outputs.tag }}
           package: ${{ inputs.package }}
