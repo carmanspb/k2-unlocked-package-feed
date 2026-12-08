@@ -83,3 +83,27 @@ class ChannelTests(unittest.TestCase):
         self.assertEqual(self.select('alpha', tag_prefix='k2-v', namespace='k2-network')['tag'],
                          'k2-v1.4.0-alpha.1-k2-network')
         with self.assertRaises(ValueError): self.select('stable', tag_prefix='../v')
+
+    def test_owner_major_overrides_native_minor_or_patch(self):
+        for native in ('1.0.1', '1.1.0'):
+            result = MODULE.select(native, 'alpha', [], [], previous='1.0.0', platform=True, manual='2.0.0')
+            self.assertEqual(result['tag'], 'v2.0.0-alpha.1')
+
+    def test_owner_major_before_first_stable_and_persisted_plan_crosses_channels(self):
+        self.assertEqual(MODULE.select('', 'alpha', [], [], platform=True, manual='2.0.0')['tag'], 'v2.0.0-alpha.1')
+        result = MODULE.select('0.0.1', 'alpha', [], [], initial='0.1.0', platform=True, manual='2.0.0')
+        self.assertEqual(result['tag'], 'v2.0.0-alpha.1')
+        for channel in ('alpha', 'beta', 'stable'):
+            continued = MODULE.select('0.0.1', channel, ['v2.0.0-alpha.1'], [], initial='0.1.0',
+                                      platform=True, planned='2.0.0')
+            self.assertEqual(continued['base-version'], '2.0.0')
+        self.assertEqual(MODULE.select('1.1.0', 'beta', [], [], previous='1.0.0', platform=True,
+                                      planned='2.0.0')['tag'], 'v2.0.0-beta.1')
+
+    def test_native_semver_resumes_after_approved_major_becomes_stable(self):
+        self.assertEqual(MODULE.select('2.0.1', 'alpha', [], [], previous='2.0.0',
+                                      platform=True, planned='2.0.0')['tag'], 'v2.0.1-alpha.1')
+        with self.assertRaisesRegex(ValueError, 'explicit manual'):
+            MODULE.select('3.0.0', 'alpha', [], [], previous='2.0.0', platform=True, planned='2.0.0')
+        with self.assertRaises(ValueError):
+            MODULE.select('1.1.0', 'alpha', [], [], previous='1.0.0', platform=True, manual='1.9.0')
