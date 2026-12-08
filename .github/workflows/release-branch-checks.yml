@@ -1,0 +1,37 @@
+name: Check release branches
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  source:
+    name: Check promotion source
+    runs-on: ubuntu-slim
+    steps:
+      - name: Validate development and stable PR sources
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+          event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
+          pull = event.get('pull_request')
+          if not pull:
+              sys.exit('Branch policy requires a pull request event')
+          base = pull['base']['ref']
+          if base == 'develop':
+              print('Development changes enter through a pull request')
+          elif base == 'main':
+              head = pull['head']
+              repository = (head.get('repo') or {}).get('full_name')
+              if head['ref'] != 'develop' or repository != os.environ['GITHUB_REPOSITORY']:
+                  sys.exit('Promote develop from this repository into main')
+              print('Stable promotion uses this repository\'s develop branch')
+          else:
+              sys.exit('Release branch policy supports develop and main')
+          PY
