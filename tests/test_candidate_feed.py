@@ -341,7 +341,7 @@ class CandidateFeedDockerTests(unittest.TestCase):
                 'repository': f'carmanspb/{FEED.SERVICES}', 'requires': []}))
         return outer
 
-    def run_channel(self, root, channel):
+    def run_channel(self, root, channel, staged=False):
         import candidate_sources
         version = '1.0.0' + (f'-{channel}.1' if channel != 'stable' else '')
         artifacts = {FEED.PLATFORM: self.platform_archive(root, version),
@@ -355,22 +355,36 @@ class CandidateFeedDockerTests(unittest.TestCase):
                      'components': {FEED.SERVICES: source(FEED.SERVICES)}}
         projects = {FEED.SERVICES: {'repository': f'carmanspb/{FEED.SERVICES}', 'services': ['k2-system']}}
         layout = {'k2-system': {'files': {'payload': '/usr/share/k2-system/payload'}}}
+        materializing = True
         def download(descriptor, project, destination):
+            if staged and not materializing and descriptor['repository'].endswith('/' + FEED.SERVICES):
+                self.fail('Read-only source collection and APK build must use the verified staged payload')
             return artifacts[descriptor['repository'].split('/')[-1]]
         with patch.object(candidate_sources, 'download_candidate', side_effect=download), \
                 patch.object(FEED, 'published') as published, patch.object(FEED, 'releases', return_value=[]):
+            baseline = None
+            if staged:
+                baseline = root / 'materialized'
+                folder = baseline / FEED.SERVICES
+                packages, requires = candidate_sources.load_component(selection['components'][FEED.SERVICES], projects[FEED.SERVICES], folder)
+                (folder / 'candidate-inputs.json').write_text(json.dumps({'schema_version': 1, 'source': selection['components'][FEED.SERVICES],
+                                                                      'packages': packages, 'requires': requires}))
+                (baseline / 'index.json').write_text(json.dumps({'schema_version': 1, 'projects': [FEED.SERVICES]}))
+                materializing = False
             selection_file = root / 'candidate-selection.json'
             selection_file.write_text(json.dumps(selection))
             sources_file, builder_file = root / 'package-sources.json', root / 'builder-image.txt'
             argv = [str(SCRIPT.with_name('collect_candidate_sources.py')), '--selection', str(selection_file),
                     '--output', str(sources_file), '--builder-image-output', str(builder_file)]
+            if staged:
+                argv += ['--component-baselines', str(baseline)]
             with patch.object(sys, 'argv', argv), patch.object(FEED.tomllib, 'loads', return_value={'projects': projects}):
                 runpy.run_path(str(SCRIPT.with_name('collect_candidate_sources.py')), run_name='__main__')
             plan, approved = approval(json.loads(sources_file.read_text()))
             with patch.object(FEED.tomllib, 'loads', side_effect=[{'projects': projects}, {'requires': {}}, {'packages': layout}]):
                 FEED.build_feed(version, None, root / 'feed.tar.gz', candidate_selection=selection,
                                 approved_plan=plan, approved_digest=approved,
-                                builder_image=builder_file.read_text().strip())
+                                builder_image=builder_file.read_text().strip(), component_baselines=baseline)
             published.assert_not_called()
         if channel == 'stable':
             key = root / 'temporary-signing.pem'
@@ -393,3 +407,7 @@ class CandidateFeedDockerTests(unittest.TestCase):
             for channel in ('alpha', 'beta', 'stable'):
                 with self.subTest(channel=channel), tempfile.TemporaryDirectory() as temp:
                     self.run_channel(Path(temp), channel)
+
+    def test_verified_staged_payload_builds_without_reading_its_expired_ci_source(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(sys, 'path', [str(SCRIPT.parent), *sys.path]):
+            self.run_channel(Path(temp), 'alpha', staged=True)
