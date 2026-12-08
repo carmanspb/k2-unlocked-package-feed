@@ -14,24 +14,28 @@ historical_optional_services = ["k2-unlocked-ngnix-config"]
 
 [projects.k2-unlocked-fluidd]
 repository = "carmanspb/k2-unlocked-fluidd"
+tag_prefix = "k2-v"
 package = "k2-unlocked-fluidd"
 architecture = "noarch"
 license = "GPL-3.0-only"
 
 [projects.k2-unlocked-mainsail]
 repository = "carmanspb/k2-unlocked-mainsail"
+tag_prefix = "k2-v"
 package = "k2-unlocked-mainsail"
 architecture = "noarch"
 license = "GPL-3.0-only"
 
 [projects.k2-unlocked-klipper]
 repository = "carmanspb/k2-unlocked-klipper"
+tag_prefix = "k2-v"
 package = "k2-unlocked-klipper"
 architecture = "armv7"
 license = "GPL-3.0-only"
 
 [projects.k2-unlocked-moonraker]
 repository = "carmanspb/k2-unlocked-moonraker"
+tag_prefix = "k2-v"
 package = "k2-unlocked-moonraker"
 architecture = "noarch"
 license = "GPL-3.0-only"
