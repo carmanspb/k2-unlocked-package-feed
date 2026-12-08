@@ -25,6 +25,9 @@ inputs:
   force-rebuild:
     description: Ignore previous successful candidate payloads
     default: 'false'
+  pending-draft:
+    description: Restore exact preserved stable candidate without regenerating it
+    default: 'false'
   metadata-file:
     description: Trusted current-source metadata transferred from the reader job
     default: ''
@@ -53,6 +56,7 @@ runs:
       env:
         GH_TOKEN: ${{ github.token }}
         CANDIDATE_CHANNEL: ${{ inputs.channel }}
+        CANDIDATE_PENDING_DRAFT: ${{ inputs.pending-draft }}
         CANDIDATE_METADATA_FILE: ${{ inputs.metadata-file }}
         CANDIDATE_MODE: ${{ inputs.mode }}
         CANDIDATE_SOURCE: ${{ inputs.source-sha }}

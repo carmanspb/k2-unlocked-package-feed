@@ -183,7 +183,7 @@ def write_reused_metadata(destination, metadata, notes, repository, source, vers
     (destination / 'release-notes.md').write_text(notes)
 
 
-def restore_release(repository, source, version, package, architecture, identity, destination, request=api):
+def restore_release(repository, source, version, package, architecture, identity, destination, request=api, *, pending=False):
     try:
         release = request(repository, f'releases/tags/{version}')
     except subprocess.CalledProcessError:
@@ -232,10 +232,26 @@ def restore_release(repository, source, version, package, architecture, identity
             if digest(extra_path) != checksum:
                 raise ValueError('Additional published payload checksum mismatch')
             (staging / extra).write_bytes(extra_path.read_bytes())
+        if pending:
+            if (not release['draft'] or release['prerelease'] or original != source
+                    or manifest.get('release_required') is not True or manifest.get('input_sha256') != identity):
+                raise ValueError('Pending stable draft differs from the selected exact source')
+            expected = {name, *additional_assets(manifest), 'component-manifest.json',
+                        'release-metadata.json', 'release-notes.md'}
+            if {asset['name'] for asset in release['assets']} != expected:
+                raise ValueError('Pending stable draft lacks the complete candidate asset set')
+            if any(not str(asset.get('digest', '')).startswith('sha256:') for asset in release['assets']):
+                raise ValueError('Pending stable draft requires verified asset digests')
+            for metadata_name in ('component-manifest.json', 'release-metadata.json', 'release-notes.md'):
+                path = Path(work) / metadata_name
+                if not path.exists():
+                    release_asset(repository, release['assets'], metadata_name, path)
+                (staging / metadata_name).write_bytes(path.read_bytes())
         notes = release.get('body') or ''
         if any(asset['name'] == 'release-notes.md' for asset in release['assets']):
             notes_path = Path(work) / 'release-notes.md'
-            release_asset(repository, release['assets'], notes_path.name, notes_path)
+            if not notes_path.exists():
+                release_asset(repository, release['assets'], notes_path.name, notes_path)
             notes = notes_path.read_text()
         install_assets(staging, destination)
     return {'build_source_commit': original_build,
@@ -340,7 +356,11 @@ def finalize(destination, repository, source, version, package, architecture, id
     (destination / 'component-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
 
 
-def restore_selected(repository, source, version, package, architecture, identity, destination, changed, force):
+def restore_selected(repository, source, version, package, architecture, identity, destination, changed, force, *, pending=False):
+    if pending:
+        if force:
+            raise ValueError('Do not force-rebuild an already preserved stable draft')
+        return restore_release(repository, source, version, package, architecture, identity, destination, pending=True)
     if force and changed:
         return None
     provenance = None
@@ -412,7 +432,8 @@ def main():
     changed = os.environ.get('CANDIDATE_CHANGED', 'true') == 'true'
     if os.environ['CANDIDATE_MODE'] == 'restore':
         provenance = restore_selected(repository, source, version, package, architecture, identity,
-                                      destination, changed, os.environ['CANDIDATE_FORCE'] == 'true')
+                                      destination, changed, os.environ['CANDIDATE_FORCE'] == 'true',
+                                      pending=os.environ.get('CANDIDATE_PENDING_DRAFT') == 'true')
         destination.mkdir(parents=True, exist_ok=True)
         state.write_text(json.dumps(provenance or {}))
         with open(os.environ['GITHUB_OUTPUT'], 'a') as output:

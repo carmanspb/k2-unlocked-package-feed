@@ -202,12 +202,17 @@ def preflight(record, release_id=None):
                else candidates.github_json(record['repository'], f'releases/{release_id}'))
     if release is not None:
         prerelease = record['channel'] != 'stable'
-        if (release['body'] != release_notes(record) or release['prerelease'] != prerelease
+        remote = {asset['name']: asset.get('digest') for asset in release['assets']}
+        expected = {name: 'sha256:' + checksum for name, checksum in actual.items()}
+        notes = release_notes(record)
+        marker = r'<!-- k2-prepared-artifact sha256:[0-9a-f]{64} -->\n$'
+        identical_pending = (record['channel'] == 'stable' and release['draft'] and remote == expected
+                             and re.search(marker, release['body'] or '') is not None
+                             and re.sub(marker, '', release['body']) == re.sub(marker, '', notes))
+        if ((release['body'] != notes and not identical_pending) or release['prerelease'] != prerelease
                 or (prerelease and not release['draft'])
                 or (release['draft'] and release['target_commitish'] != record['source']['source_commit'])):
             raise ValueError('Existing release differs from the approved prepared candidate')
-        remote = {asset['name']: asset.get('digest') for asset in release['assets']}
-        expected = {name: 'sha256:' + checksum for name, checksum in actual.items()}
         if any(expected.get(name) != checksum for name, checksum in remote.items()):
             raise ValueError('Existing release assets differ from the approved prepared bytes')
         if not release['draft'] and remote != expected:
@@ -250,8 +255,8 @@ def publish_one(record, release):
     checked = upload_release_assets(record, release)
     repository, release_id = record['repository'], checked['id']
     if record['channel'] == 'stable' and checked['draft']:
-        subprocess.run(['gh', 'api', '--method', 'PATCH', f'repos/{repository}/releases/{release_id}',
-                        '-F', 'draft=false'], check=True)
+        subprocess.run(['gh', 'api', '--method', 'PATCH', f'repos/{repository}/releases/{release_id}', '--input', '-'],
+                       input=json.dumps({'draft': False, 'body': release_notes(record)}), text=True, check=True)
 
 
 def preserve_component_draft(repository, package, channel, tag, source_commit, artifact_digest, assets):

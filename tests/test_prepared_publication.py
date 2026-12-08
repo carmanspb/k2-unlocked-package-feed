@@ -226,7 +226,7 @@ class PreparedPublicationTests(unittest.TestCase):
             repository, release_id = endpoint.removeprefix('repos/').split('/releases/')
             record = next(row for (repo, _), row in self.releases.items()
                           if repo == repository and row['id'] == int(release_id))
-            record['draft'] = False
+            record.update(json.loads(kwargs['input']))
         else:
             raise AssertionError(command)
 
@@ -281,6 +281,27 @@ class PreparedPublicationTests(unittest.TestCase):
                 self.tags.clear()
                 self.releases.clear()
                 shutil.rmtree(self.root / 'verified')
+
+    def test_stable_draft_retry_with_identical_assets_and_new_zip_digest_finalizes(self):
+        self.channel = 'stable'
+        self.fixture()
+        receipt = self.verify()
+        record = next(row for row in receipt['releases'] if row['repository'].endswith(CAMERA))
+        with (patch.object(publisher, 'projects', return_value=self.config),
+              patch.object(candidates, 'github_json', side_effect=self.api),
+              patch.object(publisher, 'existing_release', return_value=None),
+              patch.object(publisher.subprocess, 'check_output', side_effect=self.create),
+              patch.object(publisher.subprocess, 'run', side_effect=self.mutate)):
+            publisher.preserve_component_draft(record['repository'], CAMERA, 'stable', record['tag'],
+                record['source']['source_commit'], record['source']['sha256'], Path(record['assets']))
+        retry = deepcopy(record)
+        retry['source']['sha256'] = 'a' * 64
+        self.commands.clear()
+        self.publish({'schema_version': 1, 'releases': [retry]})
+        release = self.releases[record['repository'], record['tag']]
+        self.assertFalse(release['draft'])
+        self.assertEqual(release['body'], publisher.release_notes(retry))
+        self.assertFalse(any(command[4].startswith('https://uploads.github.com/') for command in self.commands))
 
     def test_services_draft_uses_same_shared_publisher_and_no_tags(self):
         self.fixture()
