@@ -88,6 +88,18 @@ class BuildChangesTests(unittest.TestCase):
         self.commit('scripts/build_feed.py')
         self.assertTrue(build_changes.needs_build(self.root, 'push', {'before': self.base}, ignored_paths=ignored))
 
+    def test_component_preparation_only_skips_service_apk_build(self):
+        workflow = (ROOT / '.github/workflows/ci.yml').read_text()
+        ignored = tuple(line.strip() for line in workflow.split('ignored-paths: |', 1)[1].split('\n\n', 1)[0].splitlines() if line.strip())
+        for name in ('.github/actions/component-candidate/action.yml',
+                     '.github/workflows/prepare-component-candidate.yml',
+                     'tests/test_component_candidate_workflow.py'):
+            self.commit(name)
+        event = {'before': self.base}
+        self.assertFalse(build_changes.needs_build(self.root, 'push', event, ignored_paths=ignored))
+        self.commit('scripts/build_feed.py')
+        self.assertTrue(build_changes.needs_build(self.root, 'push', event, ignored_paths=ignored))
+
     def test_ignored_path_rename_does_not_hide_original_runtime_input(self):
         (self.root / 'scripts').mkdir()
         self.git('mv', 'src/app.c', 'scripts/workflow_dispatch.py')
