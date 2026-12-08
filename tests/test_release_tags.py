@@ -36,3 +36,12 @@ class ReleaseTagTests(unittest.TestCase):
             bad['packages']['component'][field] = value
             with self.subTest(field=field, value=value), self.assertRaises(ValueError):
                 MODULE.validate_manifest(SOURCE, project, bad, metadata)
+
+    def test_explicit_component_overrides_use_each_projects_configured_prefix(self):
+        from build_feed import validate_component_tags
+        projects = {'fork': {'tag_prefix': 'k2-v'}, 'ordinary': {}}
+        validate_component_tags({'fork': 'k2-v1.0.0-alpha.4', 'ordinary': 'v1.0.0'}, projects)
+        validate_component_tags({'fork': 'v1.0.0-alpha.1'}, projects)
+        for tags in [{'fork': 'other-v1.0.0'}, {'ordinary': 'k2-v1.0.0'}, {'missing': 'v1.0.0'}]:
+            with self.subTest(tags=tags), self.assertRaises(ValueError):
+                validate_component_tags(tags, projects)

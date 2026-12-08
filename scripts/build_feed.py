@@ -509,6 +509,13 @@ def approved_candidate_dependencies(plan_record, sources, approved_digest):
     return dependencies
 
 
+def validate_component_tags(tags, projects):
+    for name, tag in tags.items():
+        if name not in projects:
+            raise ValueError(f'Unknown component project: {name}')
+        version_from_tag(tag, projects[name])
+
+
 def build_feed(platform_version, service_tag, output, previous_bundle=None, *, test_alpine=None,
                component_tags=None, selected_projects=None, candidate_selection=None,
                approved_plan=None, approved_digest=None, builder_image=None, component_baselines=None):
@@ -536,8 +543,7 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
     if component_tags is not None and not isinstance(component_tags, dict):
         raise ValueError("Component tags must be a project-to-tag JSON object")
     component_tags = dict(component_tags or {})
-    if any(not isinstance(tag, str) or not VERSION.fullmatch(tag) for tag in component_tags.values()):
-        raise ValueError("Invalid component release tag")
+    validate_component_tags(component_tags, projects)
     if service_tag:
         component_tags[SERVICES] = service_tag
     if selected_projects is None:
