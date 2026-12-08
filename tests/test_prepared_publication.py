@@ -282,6 +282,25 @@ class PreparedPublicationTests(unittest.TestCase):
                 self.releases.clear()
                 shutil.rmtree(self.root / 'verified')
 
+    def test_services_draft_uses_same_shared_publisher_and_no_tags(self):
+        self.fixture()
+        receipt = self.verify()
+        record = next(row for row in receipt['releases'] if row['repository'].endswith(SERVICES))
+        source = record['source']
+        with (patch.object(publisher, 'projects', return_value=self.config),
+              patch.object(candidates, 'github_json', side_effect=self.api),
+              patch.object(publisher, 'existing_release', return_value=None),
+              patch.object(publisher.subprocess, 'check_output', side_effect=self.create),
+              patch.object(publisher.subprocess, 'run', side_effect=self.mutate),
+              patch.dict(publisher.os.environ, GITHUB_SHA=source['workflow_commit'],
+                         GITHUB_RUN_ID=str(source['run_id']), GITHUB_REF_NAME=source['branch'])):
+            draft = publisher.preserve_component_draft(
+                record['repository'], SERVICES, 'alpha', record['tag'],
+                source['source_commit'], source['sha256'], Path(record['assets']))
+        self.assertTrue(draft['draft'])
+        self.assertFalse(self.tags)
+        self.assertEqual({asset['name'] for asset in draft['assets']}, set(record['checksums']))
+
     def test_stable_uses_canonical_tags_and_publishes_after_verified_uploads(self):
         self.channel = 'stable'
         self.fixture()

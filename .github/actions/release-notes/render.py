@@ -20,6 +20,7 @@ CATEGORIES = {
 }
 HEADING = re.compile(r"^## (.+?)\s*$")
 COMMIT_HEADER = re.compile(r"^(?P<kind>[a-z]+)(?:\([^)\r\n]+\))?(?P<breaking>!)?:\s+(?P<title>.+)$")
+INTERNAL_TYPES = {"ci", "docs", "test", "chore", "build", "style", "refactor", "repo", "maint", "deps", "revert"}
 BREAKING_FOOTER = re.compile(r"^BREAKING[ -]CHANGE:", re.MULTILINE)
 
 
@@ -59,12 +60,17 @@ def render(template, pulls, repository, tag, starting_tag, highlights=""):
         title = " ".join(pr["title"].splitlines())
         header = COMMIT_HEADER.fullmatch(title)
         breaking = BREAKING_FOOTER.search(pr.get("body") or "")
-        if not header and not breaking:
+        if breaking or (header and header["breaking"]):
+            kind = "breaking"
+        elif header and header["kind"] in INTERNAL_TYPES:
             continue
-        kind = "breaking" if breaking or header["breaking"] else header["kind"]
-        if kind in CATEGORIES:
-            text = header["title"] if header else title
-            sections[CATEGORIES[kind]].append("- " + text)
+        elif header and header["kind"] in CATEGORIES:
+            kind = header["kind"]
+        else:
+            # Historical titles without a conventional category belong to Features.
+            kind = "feat"
+        text = header["title"] if header and (header["kind"] in CATEGORIES or kind == "breaking") else title
+        sections[CATEGORIES[kind]].append("- " + text)
     parts = [f"## {heading}\n\n" + "\n".join(lines)
              for heading, lines in sections.items() if lines]
     base = f"https://github.com/{repository}"

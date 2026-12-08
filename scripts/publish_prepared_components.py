@@ -257,25 +257,45 @@ def publish_one(record, release):
 def preserve_component_draft(repository, package, channel, tag, source_commit, artifact_digest, assets):
     """Persist the verified same-run candidate without creating any Git tags."""
     project = projects([package])[package]
-    if project['repository'] != repository or 'services' in project:
+    if project['repository'] != repository:
         raise ValueError('Draft preparation must identify its configured component repository')
     if channel not in {'alpha', 'beta', 'stable'} or not candidates.SHA.fullmatch(source_commit):
         raise ValueError('Invalid draft source or channel')
     if not candidates.DIGEST.fullmatch(artifact_digest):
         raise ValueError('Invalid artifact digest')
     channel_tag(tag, channel, project=project)
-    manifest = json.loads((assets / 'component-manifest.json').read_text())
+    services = 'services' in project
+    manifest_name = 'services-manifest.json' if services else 'component-manifest.json'
+    manifest = json.loads((assets / manifest_name).read_text())
     metadata = json.loads((assets / 'release-metadata.json').read_text())
     source = {'repository': repository, 'source_commit': source_commit, 'sha256': artifact_digest}
-    if manifest['release_tag'] != tag or manifest.get('release_required') is not True:
-        raise ValueError('Expected a newly prepared release with the selected tag')
+    if manifest['release_tag'] != tag:
+        raise ValueError('Expected newly prepared assets with the selected tag')
     packages = candidates.validate_manifest(source, project, manifest, metadata)
     payloads = {entry['asset']: entry['sha256'] for entry in packages.values()}
-    extras = manifest.get('additional_assets', {})
-    if not isinstance(extras, dict) or payloads.keys() & extras.keys():
-        raise ValueError('Invalid additional asset inventory')
-    payloads.update(extras)
-    required = {'component-manifest.json', 'release-metadata.json', 'release-notes.md'}
+    required = {manifest_name, 'release-metadata.json', 'release-notes.md'}
+    if services:
+        build = json.loads((assets / 'candidate-build.json').read_text())
+        plan = json.loads((assets / 'service-version-plan.json').read_text())
+        source.update(workflow_commit=os.environ['GITHUB_SHA'], run_id=int(os.environ['GITHUB_RUN_ID']),
+                      branch=os.environ['GITHUB_REF_NAME'], workflow=gate.PREPARE)
+        changed, _ = service_tags(source, manifest, build, plan, metadata)
+        if not changed:
+            raise ValueError('Expected newly prepared Services release')
+        aggregate = 'k2-platform-services-linux-armv7.tar.gz'
+        checksum_file = aggregate + '.sha256'
+        checksum = (assets / checksum_file).read_text().split()
+        if len(checksum) != 2 or checksum[1] != aggregate or not candidates.DIGEST.fullmatch(checksum[0]):
+            raise ValueError('Invalid aggregate Services checksum record')
+        payloads[aggregate] = checksum[0]
+        required |= {'candidate-build.json', 'service-version-plan.json', checksum_file}
+    else:
+        if manifest.get('release_required') is not True:
+            raise ValueError('Expected a newly prepared component release')
+        extras = manifest.get('additional_assets', {})
+        if not isinstance(extras, dict) or payloads.keys() & extras.keys():
+            raise ValueError('Invalid additional asset inventory')
+        payloads.update(extras)
     actual = {path.name: candidates.digest(path) for path in assets.iterdir() if path.is_file()}
     if set(actual) != required | payloads.keys() or required & payloads.keys():
         raise ValueError('Unexpected or incomplete prepared component asset set')
