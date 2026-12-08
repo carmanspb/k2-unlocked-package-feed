@@ -62,6 +62,15 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertNotIn("feat(camera):", notes)
         self.assertNotIn("fix!:", notes)
 
+    def test_scope_prefix_preserves_parentheses_in_the_description(self):
+        notes = NOTES.render(NOTES.TEMPLATE.read_text(), [
+            pr(1, 'fix(camera): Handle "Error (code): message" responses', ['bug']),
+            pr(2, 'feat(ui)!: Support labels (example): details', ['breaking-change']),
+        ], 'owner/project', 'v1.2.0', 'v1.1.0')
+        self.assertIn('- Handle "Error (code): message" responses', notes)
+        self.assertIn('- Support labels (example): details', notes)
+        self.assertNotIn('fix(camera):', notes)
+
     def test_first_release_has_changelog_link(self):
         notes = NOTES.render(NOTES.TEMPLATE.read_text(), [], "owner/project", "v0.1.0-alpha.1", "")
         self.assertEqual(notes, "---\n\n**Full Changelog**: https://github.com/owner/project/commits/v0.1.0-alpha.1\n")
