@@ -83,13 +83,17 @@ runs:
           --output "$CANDIDATE_DIRECTORY/release-metadata.json"
     - name: Render current new-version release notes
       if: (inputs.mode == 'metadata' || (inputs.mode == 'finalize' && inputs.metadata-file == '')) && inputs.changed != 'false'
-      shell: bash
+      uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-notes@296bc030e19919113b84bcf3ad1d2a4da8de47fd
       env:
         GH_TOKEN: ${{ github.token }}
-        SOURCE_SHA: ${{ inputs.source-sha }}
-        RELEASE_TAG: ${{ inputs.version }}
+      with:
+        source-sha: ${{ inputs.source-sha }}
+        version: ${{ inputs.version }}
+    - name: Stage reviewed release notes beside candidate metadata
+      if: (inputs.mode == 'metadata' || (inputs.mode == 'finalize' && inputs.metadata-file == '')) && inputs.changed != 'false'
+      shell: bash
+      env:
         CANDIDATE_DIRECTORY: ${{ inputs.directory }}
       run: |
-        python3 "$GITHUB_ACTION_PATH/../release-notes/render.py" \
-          --repository "$GITHUB_REPOSITORY" --source "$SOURCE_SHA" \
-          --version "$RELEASE_TAG" > "$CANDIDATE_DIRECTORY/release-notes.md"
+        mkdir -p "$CANDIDATE_DIRECTORY"
+        mv release-notes.md "$CANDIDATE_DIRECTORY/release-notes.md"
