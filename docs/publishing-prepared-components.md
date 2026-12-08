@@ -12,7 +12,9 @@ and K2 Unlocked. Verification needs contents, Actions, and pull request read
 access. Publication needs contents write access only in the selected component
 repositories. Standalone runs use `K2_RELEASE_APP_ID` and
 `K2_RELEASE_APP_PRIVATE_KEY`. A coordinator call supplies a short-lived
-`release-token` covering the same reads and selected writes.
+`release-token` covering the same reads and selected writes, or pass
+`K2_RELEASE_APP_PRIVATE_KEY` so the called job mints its own scoped tokens.
+Tokens stay within the job that uses them.
 
 Prepare candidates with the component preparation workflow or the Services
 preparation workflow. Services candidates must include the explicit
@@ -36,7 +38,10 @@ reviewed develop-to-main promotion before publishing.
    drafts; stable becomes published after upload verification.
 
 The reusable workflow takes the same inputs. Pin it to the reviewed Package
-Feed commit and pass its `release-token` secret from the coordinator.
+Feed commit and pass one of those secret options from the coordinator.
+For resumable stable finalization, also pass the persisted `promotion-sha`
+and `assembly-artifact-id`; the gate verifies that approved promotion remains
+on main and refuses an artifact that differs from the checkpoint.
 
 ## Verification contract
 

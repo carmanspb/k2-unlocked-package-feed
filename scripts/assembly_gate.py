@@ -43,7 +43,7 @@ def documentation_path(value):
             (len(path.parts) == 1 and path.suffix.lower() == '.md'))
 
 
-def verify_promotion(firmware, channel):
+def verify_promotion(firmware, channel, promotion_sha=None):
     if channel in {'alpha', 'beta'}:
         if firmware['branch'] != 'develop':
             raise ValueError('Candidate releases require distribution assembly on develop')
@@ -51,7 +51,9 @@ def verify_promotion(firmware, channel):
         if not candidates.source_contains(DISTRIBUTION, firmware['source_commit'], target):
             raise ValueError('Assembly source no longer belongs to distribution develop')
         return
-    main = candidates.github_json(DISTRIBUTION, 'branches/main')['commit']['sha']
+    if promotion_sha and not candidates.SHA.fullmatch(promotion_sha):
+        raise ValueError('Expected an exact approved promotion snapshot SHA')
+    main = promotion_sha or candidates.github_json(DISTRIBUTION, 'branches/main')['commit']['sha']
     promoted = candidates.stable_source(DISTRIBUTION, main)
     comparison = candidates.github_json(DISTRIBUTION, f"compare/{firmware['source_commit']}...{promoted}")
     if comparison['status'] not in {'ahead', 'identical'} or len(comparison['files']) >= 300:
@@ -95,8 +97,10 @@ def verify_identity(firmware, selection, identity, candidate_sha256):
         raise ValueError('Firmware release tag or legacy version assertion differs from its identity')
 
 
-def read_receipt(run_id, destination):
+def read_receipt(run_id, destination, promotion_sha=None, artifact_id=None):
     firmware = artifact_source(DISTRIBUTION, run_id, ASSEMBLE, 'firmware-candidate')
+    if artifact_id is not None and firmware['artifact_id'] != int(artifact_id):
+        raise ValueError('Assembly artifact differs from the persisted finalization checkpoint')
     archive = candidates.download_candidate(firmware, {'repository': DISTRIBUTION}, destination / 'firmware.zip')
     with zipfile.ZipFile(archive) as bundle:
         files = candidates.members(bundle)
@@ -110,7 +114,7 @@ def read_receipt(run_id, destination):
     if selection.get('channel') not in {'alpha', 'beta', 'stable'}:
         raise ValueError('Invalid assembled release channel')
     verify_identity(firmware, selection, identity, checksum)
-    verify_promotion(firmware, selection['channel'])
+    verify_promotion(firmware, selection['channel'], promotion_sha)
     return selection, inputs
 
 
@@ -155,9 +159,9 @@ def verify_feed(selection, inputs, destination):
     return manifest
 
 
-def verify_assembly(run_id, destination):
+def verify_assembly(run_id, destination, promotion_sha=None, artifact_id=None):
     destination.mkdir(parents=True)
-    selection, inputs = read_receipt(run_id, destination)
+    selection, inputs = read_receipt(run_id, destination, promotion_sha, artifact_id)
     return selection, inputs, verify_feed(selection, inputs, destination)
 
 

@@ -44,6 +44,16 @@ class AssemblyPromotionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'promotion history'):
                 self.approve(comparison)
 
+    def test_retry_uses_the_verified_promotion_snapshot_after_main_advances(self):
+        snapshot = 'e' * 40
+        with (patch.object(gate.candidates, 'github_json', return_value={'status': 'ahead', 'files': []}) as request,
+              patch.object(gate.candidates, 'stable_source', return_value='promoted') as source):
+            gate.verify_promotion(self.firmware, 'stable', snapshot)
+            source.assert_called_once_with(gate.DISTRIBUTION, snapshot)
+            self.assertEqual(request.call_args.args[1], f"compare/{self.firmware['source_commit']}...promoted")
+        with self.assertRaisesRegex(ValueError, 'snapshot SHA'):
+            gate.verify_promotion(self.firmware, 'stable', 'main')
+
     def test_prereleases_require_develop_assembly(self):
         with self.assertRaisesRegex(ValueError, 'on develop'):
             gate.verify_promotion(dict(self.firmware, branch='main'), 'alpha')

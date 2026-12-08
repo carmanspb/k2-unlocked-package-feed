@@ -6,6 +6,14 @@ on:
         description: Successful distribution firmware candidate assembly run
         required: true
         type: string
+      promotion-sha:
+        description: Persisted approved main promotion snapshot for stable retries
+        type: string
+        default: ''
+      assembly-artifact-id:
+        description: Persisted exact firmware candidate artifact ID
+        type: string
+        default: ''
       projects-json:
         description: JSON array of selected component project names
         required: true
@@ -13,7 +21,10 @@ on:
     secrets:
       release-token:
         description: Scoped short-lived token for selected components, Feed and distribution
-        required: true
+        required: false
+      K2_RELEASE_APP_PRIVATE_KEY:
+        description: App key used to mint scoped tokens inside the called job
+        required: false
   workflow_dispatch:
     inputs:
       assembly-run-id:
@@ -34,6 +45,8 @@ jobs:
     name: Verify assembly and publish the exact prepared bytes
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      HAS_RELEASE_TOKEN: ${{ secrets.release-token != '' }}
     steps:
       - name: Verify release caller
         env:
@@ -56,7 +69,7 @@ jobs:
           PROJECTS_JSON: ${{ inputs.projects-json }}
         run: python3 scripts/publish_prepared_components.py repositories --projects-json "$PROJECTS_JSON"
       - name: Get standalone read access to selected candidates and assembly
-        if: github.repository == 'carmanspb/k2-unlocked-package-feed'
+        if: env.HAS_RELEASE_TOKEN != 'true'
         id: read
         uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
         with:
@@ -72,11 +85,14 @@ jobs:
           GH_TOKEN: ${{ secrets.release-token || steps.read.outputs.token }}
           ASSEMBLY_RUN_ID: ${{ inputs.assembly-run-id }}
           PROJECTS_JSON: ${{ inputs.projects-json }}
+          PROMOTION_SHA: ${{ inputs.promotion-sha }}
+          ASSEMBLY_ARTIFACT_ID: ${{ inputs.assembly-artifact-id }}
         run: |
           python3 scripts/publish_prepared_components.py verify \
-            --assembly-run-id "$ASSEMBLY_RUN_ID" --projects-json "$PROJECTS_JSON"
+            --assembly-run-id "$ASSEMBLY_RUN_ID" --projects-json "$PROJECTS_JSON" \
+            --promotion-sha "$PROMOTION_SHA" --assembly-artifact-id "$ASSEMBLY_ARTIFACT_ID"
       - name: Get standalone write access only for selected component repositories
-        if: github.repository == 'carmanspb/k2-unlocked-package-feed'
+        if: env.HAS_RELEASE_TOKEN != 'true'
         id: write
         uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
         with:
