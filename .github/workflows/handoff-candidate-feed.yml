@@ -1,0 +1,150 @@
+name: Hand off approved candidate feed
+on:
+  workflow_run:
+    workflows: [Prepare candidate APK feed]
+    types: [completed]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: candidate-feed-handoff-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    name: Verify sources, approval, signed feed, and active release request
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      active: ${{ steps.active.outputs.active }}
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Verify the exact successful Feed preparation and its approved artifacts
+        id: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          [[ "$GITHUB_REF" == refs/heads/main ]]
+          python3 -B scripts/handoff_candidate_feed.py prepare --run-id "$SOURCE_RUN_ID" --output handoff
+      - name: Read the root release request state
+        if: steps.candidate.outputs.handoff == 'true'
+        id: root-read
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ vars.K2_RELEASE_APP_ID }}
+          private-key: ${{ secrets.K2_RELEASE_APP_PRIVATE_KEY }}
+          owner: carmanspb
+          repositories: k2-unlocked
+          permission-contents: read
+      - name: Skip completed or canceled release requests
+        if: steps.candidate.outputs.handoff == 'true'
+        id: active
+        env:
+          GH_TOKEN: ${{ steps.root-read.outputs.token }}
+        run: python3 -B scripts/handoff_candidate_feed.py active --candidate handoff/candidate.json
+      - uses: actions/upload-artifact@v6
+        if: steps.active.outputs.active == 'true'
+        id: upload
+        with:
+          name: verified-feed-handoff-${{ github.run_attempt }}
+          path: handoff
+          if-no-files-found: error
+  dispatch:
+    name: Start or resume the exact firmware integration proposal
+    needs: verify
+    if: needs.verify.outputs.active == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      receipt-id: ${{ steps.dispatch.outputs.receipt-artifact-id }}
+      run-id: ${{ steps.dispatch.outputs.run-id }}
+      url: ${{ steps.dispatch.outputs.url }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          artifact-ids: ${{ needs.verify.outputs.artifact-id }}
+          merge-multiple: true
+          path: handoff
+      - name: Resume only a saved dispatch for this exact selection and notifier run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -B scripts/handoff_candidate_feed.py resume --candidate handoff/candidate.json \
+            --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --output handoff/previous-receipt.json
+      - name: Authorize only the firmware proposal dispatch
+        id: root-write
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ vars.K2_RELEASE_APP_ID }}
+          private-key: ${{ secrets.K2_RELEASE_APP_PRIVATE_KEY }}
+          owner: carmanspb
+          repositories: k2-unlocked
+          permission-actions: write
+          permission-contents: read
+      - name: Recheck the active request and read exact saved inputs
+        id: active
+        env:
+          GH_TOKEN: ${{ steps.root-write.outputs.token }}
+        run: |
+          python3 -B scripts/handoff_candidate_feed.py active --candidate handoff/candidate.json
+          printf 'inputs=%s\n' "$(cat handoff/workflow-inputs.json)" >> "$GITHUB_OUTPUT"
+          if [[ -f handoff/previous-receipt.json ]]; then
+            printf 'previous=%s\n' "$(cat handoff/previous-receipt.json)" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Dispatch or resume the recorded firmware proposal
+        if: steps.active.outputs.active == 'true'
+        id: dispatch
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/dispatch-workflow@2e2354f893860d8199de991183cb948a221d7394
+        with:
+          repository: carmanspb/k2-unlocked
+          workflow: propose-release-candidate.yml
+          ref: main
+          inputs-json: ${{ steps.active.outputs.inputs }}
+          existing-receipt-json: ${{ steps.active.outputs.previous }}
+          token: ${{ steps.root-write.outputs.token }}
+  wait:
+    name: Report the exact firmware proposal result
+    needs: dispatch
+    if: needs.dispatch.outputs.run-id != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: carmanspb/k2-unlocked-package-feed
+          ref: 2e2354f893860d8199de991183cb948a221d7394
+          path: .dispatch-tools
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          artifact-ids: ${{ needs.dispatch.outputs.receipt-id }}
+          merge-multiple: true
+          path: receipt
+      - name: Observe the proposal with a fresh read token
+        id: root-read
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ vars.K2_RELEASE_APP_ID }}
+          private-key: ${{ secrets.K2_RELEASE_APP_PRIVATE_KEY }}
+          owner: carmanspb
+          repositories: k2-unlocked
+          permission-actions: read
+          permission-contents: read
+      - name: Wait for preparation without repeating the Feed build
+        env:
+          GH_TOKEN: ${{ steps.root-read.outputs.token }}
+          PYTHONPATH: .dispatch-tools/scripts
+          PROPOSAL_URL: ${{ needs.dispatch.outputs.url }}
+        run: |
+          python3 -B scripts/handoff_candidate_feed.py wait --receipt receipt/dispatched-workflow.json
+          printf 'Firmware integration proposal completed: %s\n' "$PROPOSAL_URL" >> "$GITHUB_STEP_SUMMARY"
