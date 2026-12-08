@@ -26,6 +26,7 @@ def fixtures():
     payloads = {'rootfs.tar': b'approved rootfs', 'kernel-bundle.tar': b'approved kernel',
                 'platform-tools.tar': b'approved tools', 'kernel-test.py': b'checker',
                 'kernel-test.zip': b'checker archive', 'kernel-test.zip.sha256': b'checker archive checksum'}
+    payloads['kernel-test.zip.sha256'] = (hashlib.sha256(payloads['kernel-test.zip']).hexdigest() + '  kernel-test.zip\n').encode()
     hashes = {name: hashlib.sha256(data).hexdigest() for name, data in payloads.items()}
     manifest = {'schema': 1, 'platform_version': SELECTED['version'], 'source_revision': 'b' * 40,
                 'files': {name: hashes[name] for name in PLATFORM.PAYLOADS},
@@ -122,6 +123,18 @@ class PlatformBaselineTests(unittest.TestCase):
         for asset in values[2]['assets']:
             if asset['name'] == 'distribution-assets.json': asset['digest'] = 'sha256:' + hashlib.sha256(values[0][asset['name']]).hexdigest()
         with self.assertRaisesRegex(ValueError, 'full distribution manifest'): self.restore(values)
+        self.assertFalse((self.root / 'restored').exists())
+
+    def test_compatibility_zip_checksum_must_match_even_when_api_and_manifest_agree(self):
+        payloads, manifest, release, authority = fixtures()
+        payloads['kernel-test.zip.sha256'] = ('0' * 64 + '  kernel-test.zip\n').encode()
+        key = next(name for name in manifest['compatibility_check']['files'] if name.endswith('/kernel-test.zip.sha256'))
+        manifest['compatibility_check']['files'][key] = hashlib.sha256(payloads['kernel-test.zip.sha256']).hexdigest()
+        payloads['distribution-assets.json'] = json.dumps(manifest).encode()
+        for asset in release['assets']:
+            asset['digest'] = 'sha256:' + hashlib.sha256(payloads[asset['name']]).hexdigest()
+        with self.assertRaisesRegex(ValueError, 'compatibility archive checksum'):
+            self.restore((payloads, manifest, release, authority))
         self.assertFalse((self.root / 'restored').exists())
 
     def test_durable_tag_source_and_inventory_cannot_drift(self):
