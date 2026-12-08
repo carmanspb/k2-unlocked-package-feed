@@ -17,6 +17,7 @@ concurrency:
 jobs:
   sources:
     name: Verify complete candidate source selection
+    environment: release-orchestration
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
@@ -80,7 +81,7 @@ jobs:
   review:
     name: Resolve and approve complete dependencies
     needs: sources
-    uses: carmanspb/k2-unlocked-package-feed/.github/workflows/review-dependencies.yml@7f86e0ee731c9e4facbfdb6cba40c7f56123524a
+    uses: carmanspb/k2-unlocked-package-feed/.github/workflows/review-dependencies.yml@39e228c9b14559891d306f96a9bd0d35683ab338
     with:
       sources-artifact: candidate-package-sources
       builder-image: ${{ needs.sources.outputs.builder-image }}
@@ -117,6 +118,7 @@ jobs:
           if-no-files-found: error
   build:
     name: Reverify approved inputs and build affected APKs
+    environment: release-orchestration
     needs: [sources, review, previous]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
