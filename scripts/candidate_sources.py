@@ -45,13 +45,22 @@ def digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def stable_source(repository, workflow_commit):
+def stable_source(repository, workflow_commit, *, historical_bootstrap=False):
     script = Path(__file__).resolve().parents[1] / '.github/actions/release-source/resolve.py'
     spec = importlib.util.spec_from_file_location('release_source', script)
     resolver = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(resolver)
-    return resolver.resolve(repository, workflow_commit, 'stable', 'refs/heads/main',
-                            request=github_json)['source-sha']
+    try:
+        return resolver.resolve(repository, workflow_commit, 'stable', 'refs/heads/main',
+                                request=github_json)['source-sha']
+    except resolver.PromotionUnavailable:
+        if not historical_bootstrap:
+            raise
+        for branch in ('main', 'develop'):
+            target = github_json(repository, f'git/ref/heads/{branch}')['object']['sha']
+            if not source_contains(repository, workflow_commit, target):
+                raise ValueError('Historical bootstrap source must remain in both protected branch histories')
+        return workflow_commit
 
 
 def artifact_record(repository, artifact_id):
@@ -90,6 +99,9 @@ def validate_control_policy(source, control_policy, wait_timeout):
     if control_policy is None:
         if wait_timeout:
             raise ValueError('Only an explicit trusted Root relay may wait for completion')
+        if (source['repository'] == ROOT_RELAY_REPOSITORY
+                and source['workflow'] in {entry[0] for entry in ROOT_CONTROL_POLICIES.values()}):
+            raise ValueError('Root control artifacts require an explicit named policy')
         return
     if control_policy not in ROOT_CONTROL_POLICIES:
         raise ValueError('Unknown trusted control policy')
@@ -145,8 +157,12 @@ def validate_release_source(source, workflow_commit):
     elif source['branch'] == 'develop':
         if source['source_commit'] != workflow_commit:
             raise ValueError('Development candidate must identify its exact workflow source')
-    elif stable_source(repository, workflow_commit) != source['source_commit']:
-        raise ValueError('Stable candidate source differs from the verified promotion source')
+    else:
+        historical = source['source_commit'] == workflow_commit
+        resolved = (stable_source(repository, workflow_commit, historical_bootstrap=True) if historical
+                    else stable_source(repository, workflow_commit))
+        if resolved != source['source_commit']:
+            raise ValueError('Stable candidate source differs from the verified promotion source')
 
 
 def validate_source(source, project, *, control_policy=None, wait_timeout=0):
@@ -165,11 +181,22 @@ def validate_source(source, project, *, control_policy=None, wait_timeout=0):
             or run['head_sha'] != workflow_commit or run['head_branch'] != source['branch']
             or run['path'] != source['workflow']):
         raise ValueError('Candidate is not a successful trusted source build')
-    if control_policy is None:
+    historical = (control_policy is None and repository not in {'carmanspb/k2-unlocked-package-feed', ROOT_RELAY_REPOSITORY}
+                  and source['branch'] == 'main' and source['source_commit'] == workflow_commit)
+    if control_policy is None and not historical:
         validate_release_source(source, workflow_commit)
     if not source_contains(repository, source['source_commit'], workflow_commit):
         raise ValueError('Effective source is not on the trusted workflow history')
-    artifact = artifact_record(repository, source['artifact_id'])
+    validate_candidate_artifact(repository, source, run, workflow_commit, historical, control_policy)
+
+
+def validate_candidate_artifact(repository, source, run, workflow_commit, historical, control_policy):
+    try:
+        artifact = artifact_record(repository, source['artifact_id'])
+    except CandidateUnavailable:
+        if historical:
+            validate_release_source(source, workflow_commit)
+        raise
     if (artifact['workflow_run']['id'] != source['run_id']
             or artifact['workflow_run']['head_sha'] != workflow_commit
             or artifact['digest'] != f"sha256:{source['sha256']}"):
@@ -178,10 +205,14 @@ def validate_source(source, project, *, control_policy=None, wait_timeout=0):
             artifact.get('id') != source['artifact_id'] or artifact.get('name') != ROOT_CONTROL_POLICIES[control_policy][1]):
         raise ValueError('Root relay must select the exact signed-feed relay artifact')
     if artifact['expired']:
+        if historical:
+            validate_release_source(source, workflow_commit)
         raise CandidateUnavailable('Candidate artifact has expired')
     if 'run_attempt' in source:
         from candidate_artifacts import validate_artifact_attempt
         validate_artifact_attempt(repository, run, artifact, request=github_json)
+    if historical:
+        validate_release_source(source, workflow_commit)
 
 
 def download_candidate(source, project, destination, *, control_policy=None, wait_timeout=0):
