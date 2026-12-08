@@ -37,7 +37,7 @@ The selection JSON uses these fields:
 | `platform.release_tag` | Exact published tag, instead of `platform.source`; prerelease baselines are accepted for alpha/beta feeds |
 | `components` | Every project from `config/projects.toml` |
 | `components.PROJECT` | Candidate descriptor, or an object containing `release_tag` for an explicitly pinned unchanged published component; prerelease baselines are accepted for alpha/beta feeds |
-| `previous_feed` | Optional object with `release_tag` and the signed bundle's `sha256` |
+| `previous_feed` | Optional object with the signed bundle's `sha256`, a verified Feed `source` descriptor, and/or an exact durable `release_tag` |
 | `history` | Optional package-to-prior-entries map for dependency version floors |
 
 Use candidates from `develop` for alpha and beta, or `main` for stable.
@@ -57,6 +57,29 @@ dependency declarations, and optional history and previous feed identity. This
 step verifies downloaded candidate payloads and does not build APKs. To force a
 complete APK rebuild for troubleshooting, omit `previous_feed` before collecting
 and approving the sources.
+
+## Reuse a prior signed feed
+
+For `previous_feed`, select the exact signed bundle checksum. To reuse an
+unpublished feed, also provide its verified Feed Actions descriptor as `source`.
+You can include the exact `release_tag` as a durable fallback for an expired or
+removed CI artifact. Legacy selections can use `release_tag` and `sha256` alone.
+
+An isolated job reads the prior bundle with own-repository Actions read and
+Contents write permissions, so it can retrieve the exact draft release when
+needed. It never selects the latest release. A fallback release must identify
+the same Feed control commit when a CI source descriptor is present. Invalid
+run provenance, mismatched digests, or access errors fail preparation.
+
+The build job receives the verified baseline as a same-run artifact with read
+permissions. After dependency approval it checks the bundle checksum against
+the approved source map before reusing any APK. To inspect a baseline locally,
+run:
+
+```sh
+python3 scripts/read_previous_feed.py --selection candidate-selection.json \
+  --output previous/apk-feed.tar.gz
+```
 
 ## Approve the dependency plan
 

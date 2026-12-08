@@ -499,8 +499,10 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
                component_tags=None, selected_projects=None, candidate_selection=None,
                approved_plan=None, approved_digest=None, builder_image=None):
     candidate = candidate_selection is not None
-    if candidate and (test_alpine or service_tag or component_tags or selected_projects or previous_bundle):
+    if candidate and (test_alpine or service_tag or component_tags or selected_projects):
         raise ValueError('Candidate mode uses the complete explicit selection and its approved baseline')
+    if candidate and previous_bundle and not candidate_selection.get('previous_feed'):
+        raise ValueError('A local candidate baseline must be part of the approved selection')
     if not candidate and (approved_plan is not None or approved_digest):
         raise ValueError('Dependency approval options require candidate mode')
     if candidate and (approved_plan is None or not approved_digest):
@@ -642,9 +644,11 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
                                             unresolved_platform=unresolved_platform)
         if candidate and candidate_selection.get('previous_feed'):
             previous = candidate_selection['previous_feed']
-            prior_release = published(f'{OWNER}/k2-unlocked-package-feed', previous['release_tag'])
-            previous_bundle = download(f'{OWNER}/k2-unlocked-package-feed', prior_release, 'apk-feed.tar.gz',
-                                       work / 'previous', previous['sha256'])
+            if previous_bundle is None:
+                from read_previous_feed import read_previous
+                previous_bundle = read_previous(previous, work / 'previous/apk-feed.tar.gz')
+            elif digest(previous_bundle) != previous['sha256']:
+                raise ValueError('Local prior feed checksum differs from the approved baseline')
         if not test_only and not candidate and previous_bundle is None:
             feed_repo = f"{OWNER}/k2-unlocked-package-feed"
             pattern = re.compile(rf"platform-{major}\.[0-9]+\.[0-9]+(?:-[a-z]+\.?[0-9]*)?-feed-([1-9][0-9]*)")
