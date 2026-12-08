@@ -29,7 +29,9 @@ Every selected CI identity must match the attested package's `candidate_source`.
 The fallback tag must equal that project's prior `component_releases` entry.
 The API retrieves that exact draft or published release, verifies its manifests
 and source, then checks each payload's version, SHA-256, original build source,
-and consumer requirements against the signed snapshot.
+against the signed snapshot. Active consumer requirements come from that
+approved snapshot, including metadata-only dependency updates. The durable
+release's original requirements remain in `source_metadata_requires`.
 
 Ordinary components retain their attested collection source even when the
 durable tag identifies an earlier original build. Services retain each

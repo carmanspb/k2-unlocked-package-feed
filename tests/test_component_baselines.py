@@ -248,7 +248,7 @@ class ComponentBaselineTests(unittest.TestCase):
         cases = [('version', lambda v:v[3]['packages']['k2-unlocked-example'].update(version='9.0.0')),
                  ('build source', lambda v:v[3]['packages']['k2-unlocked-example'].update(build_source_commit='c' * 40)),
                  ('source', lambda v:v[3]['packages']['k2-unlocked-example'].update(source_commit='c' * 40)),
-                 ('requires', lambda v:v[4].update(requires=[])),
+                 ('requires', lambda v:v[4].update(requires=['malformed'])),
                  ('inventory', lambda v:v[3]['packages'].clear())]
         for name, mutate in cases:
             values = fixtures()
@@ -257,6 +257,18 @@ class ComponentBaselineTests(unittest.TestCase):
             self.assertFalse((self.root / 'materialized').exists())
         with self.assertRaisesRegex(ValueError, 'checksum mismatch'): self.recover(mutate_payload=True)
         self.assertFalse((self.root / 'materialized').exists())
+
+    def test_metadata_only_approved_dependency_update_keeps_payload_and_old_requires_provenance(self):
+        values = fixtures()
+        values[4]['requires'] = []
+        (packages, requires), output, lookup = self.recover(values)
+        metadata = json.loads((output / 'release-metadata.json').read_text())
+        self.assertEqual(requires, values[2]['candidate_sources']['requires'])
+        self.assertEqual(metadata['requires'], requires)
+        self.assertEqual(metadata['source_metadata_requires'], [])
+        self.assertEqual(packages['k2-unlocked-example']['sha256'],
+                         values[2]['candidate_sources']['packages']['k2-unlocked-example']['sha256'])
+        self.assertEqual((output / 'k2-unlocked-example.tar.gz').read_bytes(), PAYLOAD + b'\0')
 
     def test_services_cannot_change_an_original_payload_source(self):
         values = fixtures(services=True)
