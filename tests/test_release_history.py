@@ -100,7 +100,7 @@ class ReleaseHistoryTests(unittest.TestCase):
         releases = [{'tag_name': 'v1.0.0', 'draft': False, 'prerelease': False, 'published_at': '2026-01-01'}]
         pulls = [{'number': number, 'title': title, 'labels': [{'name': 'feature'}],
                   'merged_at': '2026-01-01', 'merge_commit_sha': commit}
-                 for number, title, commit in [(1, 'Already released', self.old), (2, 'New change', self.source)]]
+                 for number, title, commit in [(1, 'feat: Already released', self.old), (2, 'feat: New change', self.source)]]
         with chdir(self.checkout), patch.object(NOTES, 'github_rows', side_effect=[releases, pulls]):
             result = NOTES.generate(REPOSITORY, self.source, 'v1.1.0', '', '')
         self.assertIn('- New change', result)

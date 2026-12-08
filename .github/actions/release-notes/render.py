@@ -13,15 +13,14 @@ from release_history import baseline_commit
 
 TEMPLATE = Path(__file__).with_name("template.md")
 CATEGORIES = {
-    "breaking-change": "🚨 Breaking Changes",
-    "feature": "✨ New Features",
-    "enhancement": "⚡ Improvements",
-    "bug": "🐛 Bug Fixes",
+    "breaking": "🚨 Breaking Changes",
+    "feat": "✨ New Features",
+    "perf": "⚡ Improvements",
+    "fix": "🐛 Bug Fixes",
 }
-EXCLUDED = {"documentation", "repository", "ci", "testing", "refactoring",
-            "dependencies", "maintenance", "skip-changelog"}
 HEADING = re.compile(r"^## (.+?)\s*$")
-COMMIT_PREFIX = re.compile(r"^[a-z]+(?:\([^)\r\n]+\))?!?:\s+")
+COMMIT_HEADER = re.compile(r"^(?P<kind>[a-z]+)(?:\([^)\r\n]+\))?(?P<breaking>!)?:\s+(?P<title>.+)$")
+BREAKING_FOOTER = re.compile(r"^BREAKING[ -]CHANGE:", re.MULTILINE)
 
 
 def run(*args):
@@ -57,14 +56,15 @@ def render(template, pulls, repository, tag, starting_tag, highlights=""):
     if highlights.strip():
         sections["Highlights"].append(highlights.strip())
     for pr in sorted(pulls, key=lambda p: p["number"]):
-        labels = {label["name"] for label in pr["labels"]}
-        if EXCLUDED & labels:
+        title = " ".join(pr["title"].splitlines())
+        header = COMMIT_HEADER.fullmatch(title)
+        breaking = BREAKING_FOOTER.search(pr.get("body") or "")
+        if not header and not breaking:
             continue
-        for category, heading in CATEGORIES.items():
-            if category in labels:
-                title = " ".join(pr["title"].splitlines())
-                sections[heading].append("- " + COMMIT_PREFIX.sub("", title, count=1))
-                break
+        kind = "breaking" if breaking or header["breaking"] else header["kind"]
+        if kind in CATEGORIES:
+            text = header["title"] if header else title
+            sections[CATEGORIES[kind]].append("- " + text)
     parts = [f"## {heading}\n\n" + "\n".join(lines)
              for heading, lines in sections.items() if lines]
     base = f"https://github.com/{repository}"

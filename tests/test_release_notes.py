@@ -11,19 +11,19 @@ NOTES = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(NOTES)
 
 
-def pr(number, title, labels, commit="a" * 40):
+def pr(number, title, labels, commit="a" * 40, body=""):
     return {"number": number, "title": title, "labels": [{"name": name} for name in labels],
-            "merged_at": "2026-01-01", "merge_commit_sha": commit}
+            "merged_at": "2026-01-01", "merge_commit_sha": commit, "body": body}
 
 
 class ReleaseNotesTests(unittest.TestCase):
     def test_template_filters_internal_changes_and_omits_empty_sections(self):
         notes = NOTES.render(NOTES.TEMPLATE.read_text(), [
-            pr(1, "Added a feature", ["feature"]),
-            pr(2, "Changed the pipeline", ["ci", "feature"]),
-            pr(3, "Fixed a problem", ["bug"]),
-            pr(4, "Unknown category", []),
-            pr(5, "Breaking change", ["feature", "breaking-change"]),
+            pr(1, "feat: Added a feature", []),
+            pr(2, "ci: Changed the pipeline", ["feature"]),
+            pr(3, "fix: Fixed a problem", ["ci"]),
+            pr(4, "Unknown category", ["feature"]),
+            pr(5, "feat!: Breaking change", ["feature"]),
         ], "owner/project", "v1.2.0", "v1.1.0", "Better printer controls.")
         self.assertIn("## Highlights\n\nBetter printer controls.", notes)
         self.assertIn("## 🚨 Breaking Changes\n\n- Breaking change", notes)
@@ -40,9 +40,9 @@ class ReleaseNotesTests(unittest.TestCase):
         with (patch.object(NOTES, "ancestor", return_value=True),
               patch.object(NOTES, "run", return_value=sha),
               patch.object(NOTES, "github_rows", return_value=[
-                  pr(1, "Included", ["feature"], sha),
-                  pr(2, "Other branch", ["feature"], other),
-                  {**pr(3, "Not merged", ["feature"], sha), "merged_at": None},
+                  pr(1, "feat: Included", [], sha),
+                  pr(2, "feat: Other branch", [], other),
+                  {**pr(3, "feat: Not merged", [], sha), "merged_at": None},
               ])):
             notes = NOTES.generate("owner/project", sha, "v1.1.0", "v1.0.0", "")
         self.assertIn("- Included", notes)
@@ -54,7 +54,7 @@ class ReleaseNotesTests(unittest.TestCase):
             pr(1, "feat(camera): Added preview controls", ["feature"]),
             pr(2, "fix!: Restored network setup", ["breaking-change"]),
             pr(3, "perf(stream): Reduced memory use", ["enhancement"]),
-            pr(4, "Restored existing behavior", ["bug"]),
+            pr(4, "fix: Restored existing behavior", []),
         ], "owner/project", "v1.2.0", "v1.1.0")
         for title in ("Added preview controls", "Restored network setup",
                       "Reduced memory use", "Restored existing behavior"):
@@ -70,6 +70,16 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertIn('- Handle "Error (code): message" responses', notes)
         self.assertIn('- Support labels (example): details', notes)
         self.assertNotIn('fix(camera):', notes)
+
+    def test_breaking_footer_takes_precedence_over_feature_and_labels(self):
+        notes = NOTES.render(NOTES.TEMPLATE.read_text(), [
+            pr(1, "feat: Changed interface", ["ci"], body="Details.\n\nBREAKING CHANGE: Requires migration"),
+            pr(2, "fix: A normal fix", ["breaking-change"]),
+            pr(3, "chore: Internal maintenance", ["bug"]),
+        ], "owner/project", "v2.0.0", "v1.0.0")
+        self.assertIn("## 🚨 Breaking Changes\n\n- Changed interface", notes)
+        self.assertIn("## 🐛 Bug Fixes\n\n- A normal fix", notes)
+        self.assertNotIn("Internal maintenance", notes)
 
     def test_first_release_has_changelog_link(self):
         notes = NOTES.render(NOTES.TEMPLATE.read_text(), [], "owner/project", "v0.1.0-alpha.1", "")

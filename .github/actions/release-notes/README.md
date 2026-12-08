@@ -7,9 +7,27 @@ The default source is the workflow commit for existing callers.
 
 The action writes `release-notes.md` using the shared categorized template.
 It includes merged pull requests whose merge commits belong to the selected
-source range, and excludes internal classification labels. Use
+source range and classifies their Conventional Commit titles, independent of
+PR labels. Use
 `starting-tag` to choose a published baseline explicitly; otherwise it selects
 the most recently published stable release with a compatible baseline.
+
+## PR titles and categories
+
+| Conventional header | Release notes section |
+| --- | --- |
+| `feat:` or `feat(scope):` | New Features |
+| `perf:` or `perf(scope):` | Improvements |
+| `fix:` or `fix(scope):` | Bug Fixes |
+| Header with `!` or `BREAKING CHANGE:` footer | Breaking Changes |
+
+Other headers, including `ci:`, `docs:`, `test:`, `chore:`, and unclassified
+titles, are omitted. The generated entry omits the conventional prefix.
+Keep PR titles and merged commit headers consistent: semantic version
+calculation reads the actual Git commits. Keep the breaking-change footer in
+both the PR description and the merged commit body when applicable.
+Existing release drafts and published notes are not rewritten. Earlier PRs
+without a conventional title or breaking footer are not classified automatically.
 
 An ordinary baseline must be an ancestor of the source. A legacy release tag
 on a separate main promotion merge is also accepted when its single common
