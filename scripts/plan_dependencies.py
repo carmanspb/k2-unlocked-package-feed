@@ -102,6 +102,9 @@ def plan(sources, projects, defaults, compare):
               "sources": sources, "dependencies": dependencies}
     if original:
         result["original_dependencies"] = original
+    groups = feed.dependency_groups(dependencies)
+    if groups:
+        result["coordinated_dependency_groups"] = groups
     return result
 
 

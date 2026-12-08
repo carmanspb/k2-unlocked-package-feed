@@ -38,6 +38,19 @@ provider versions preserve an earlier sufficient minimum when one is available.
 A prior main promotion is accepted only after the shared verifier proves its
 identical develop source and that source belongs to the selected history.
 
+## Mutually dependent packages
+
+The planner identifies circular dependencies as coordinated package groups.
+For example, Config can require a minimum Klipper version while Klipper depends
+on Config. The plan lists both requirements and the members of the coordinated
+group; you do not need to remove either dependency. APK resolves the group in
+one transaction. During feed validation, the builder requests one member and
+checks that APK installs every member. The normal full-feed installation and
+upgrade checks still apply.
+
+Review version compatibility, rather than treating the presence of a group
+as an error. Use a dependency override only to correct an actual requirement.
+
 ## Approve a selection
 
 1. Open the planning job summary and inspect the Platform, package versions,

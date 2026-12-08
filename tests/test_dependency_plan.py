@@ -35,6 +35,19 @@ class DependencyPlanTests(unittest.TestCase):
         build.assert_not_called()
         PLAN.verify(result, sources(), PLAN.plan_digest(result))
 
+    def test_circular_requirements_keep_version_floors_and_form_a_group(self):
+        data = sources()
+        defaults = {"k2-unlocked-config": ["k2-unlocked-camera"]}
+        with patch.object(PLAN.feed, "merged_commit", return_value="c" * 40), \
+                patch.object(PLAN, "release_source_contains", return_value=True):
+            result = PLAN.plan(data, PROJECTS, defaults, lambda a, b: "=")
+        self.assertEqual(result["coordinated_dependency_groups"], [["k2-unlocked-camera", "k2-unlocked-config"]])
+        self.assertEqual(result["dependencies"]["k2-unlocked-camera"], ["k2-unlocked-config>=1.2.0-r0"])
+        self.assertEqual(result["dependencies"]["k2-unlocked-config"], ["k2-unlocked-camera"])
+        self.assertEqual(PLAN.feed.dependency_groups({"a": ["b"], "b": ["c"], "c": ["a"], "d": ["a"]}),
+                         [["a", "b", "c"]])
+        self.assertEqual(PLAN.feed.dependency_groups({"a": ["b"], "b": []}), [])
+
     def test_override_replaces_only_selected_row_and_requires_fresh_approval(self):
         data = sources()
         defaults = {"k2-unlocked-camera": ["k2-unlocked-config"],

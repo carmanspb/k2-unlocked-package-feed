@@ -124,6 +124,37 @@ class FeedTests(unittest.TestCase):
             """)
 
     @unittest.skipUnless(os.environ.get("K2_TEST_APK_TRANSACTION"), "requires Docker")
+    def test_mutually_dependent_apks_install_and_upgrade_together(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            image = "alpine:3.24.4"
+            architecture = FEED.docker(root, image, "apk", "--print-arch")
+            for version in ("1.0.0-r0", "1.1.0-r0"):
+                folder = root / version
+                folder.mkdir()
+                for name, provider in (("k2-fixture-config", "k2-fixture-engine"),
+                                       ("k2-fixture-engine", "k2-fixture-config")):
+                    payload = root / (name + version)
+                    payload.mkdir()
+                    (payload / name).write_text(version)
+                    FEED.build_package(root, image, name, version, payload,
+                                       [f"{provider}>={version}"], folder / f"{name}-{version}.apk",
+                                       architecture=architecture)
+                FEED.docker(root, image, "apk", "--allow-untrusted", "mkndx", "-o",
+                            f"/work/{version}/Packages.adb",
+                            *(f"/work/{version}/{path.name}" for path in sorted(folder.glob("*.apk"))))
+            FEED.docker(root, image, "sh", "-ec", """
+                apk --repositories-file /dev/null --repository /work/1.0.0-r0/Packages.adb \
+                    --allow-untrusted --no-network add k2-fixture-config
+                test "$(cat /k2-fixture-config)" = 1.0.0-r0
+                test "$(cat /k2-fixture-engine)" = 1.0.0-r0
+                apk --repositories-file /dev/null --repository /work/1.1.0-r0/Packages.adb \
+                    --allow-untrusted --no-network upgrade
+                test "$(cat /k2-fixture-config)" = 1.1.0-r0
+                test "$(cat /k2-fixture-engine)" = 1.1.0-r0
+            """)
+
+    @unittest.skipUnless(os.environ.get("K2_TEST_APK_TRANSACTION"), "requires Docker")
     def test_config_apk_upgrade_exposes_new_marker_before_restarting(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
