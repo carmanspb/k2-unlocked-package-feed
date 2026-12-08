@@ -72,6 +72,7 @@ restart_services = ["k2-klipper"]
 "runtime" = "/usr/lib/k2-unlocked/klipper"
 
 [packages.k2-unlocked-moonraker]
+settings_scope = "moonraker"
 replaces = ["k2-unlocked-config"]
 restart_services = ["k2-moonraker"]
 
@@ -83,6 +84,7 @@ restart_services = ["k2-moonraker"]
 "runtime" = "/usr/lib/k2-unlocked/moonraker"
 
 [packages.k2-unlocked-touchscreen]
+settings_scope = "touchscreen"
 replaces = ["k2-unlocked-config"]
 restart_services = ["k2-touchscreen-backend", "k2-touchscreen"]
 
@@ -95,6 +97,7 @@ restart_services = ["k2-touchscreen-backend", "k2-touchscreen"]
 "runtime" = "/usr/lib/k2-unlocked/touchscreen"
 
 [packages.k2-unlocked-camera]
+settings_scope = "camera"
 replaces = ["k2-unlocked-config"]
 restart_services = ["k2-camera"]
 
@@ -107,6 +110,7 @@ restart_services = ["k2-camera"]
 "licenses" = "/usr/share/licenses/k2-unlocked-camera"
 
 [packages.k2-unlocked-creality-bridge]
+settings_scope = "creality-bridge"
 replaces = ["k2-unlocked-config"]
 restart_services = ["k2-creality-bridge"]
 
@@ -120,7 +124,9 @@ restart_services = ["k2-creality-bridge"]
 
 [packages.k2-unlocked-config]
 version_file = "/etc/k2-unlocked/defaults/config-version"
-restart_services = ["k2-application-settings", "k2-klipper", "k2-moonraker", "k2-camera", "k2-touchscreen-backend", "k2-touchscreen", "k2-creality-bridge"]
+settings_scope = "printer"
+settings_models = { "klipper/{model}.cfg" = "klipper/printer.cfg", "klipper/cartographer-{model}.cfg" = "klipper/cartographer.cfg" }
+restart_services = ["k2-klipper"]
 restart_fail_fast = true
 
 [packages.k2-unlocked-config.files]
