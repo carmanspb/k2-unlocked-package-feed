@@ -120,20 +120,71 @@ def read_receipt(run_id, destination, promotion_sha=None, artifact_id=None):
 
 def signed_manifest(bundle):
     with tarfile.open(bundle, 'r:gz') as archive:
-        members = [item for item in archive.getmembers() if item.name == 'manifest.json']
-        if len(members) != 1 or not members[0].isfile() or members[0].size > 4 * 1024 * 1024:
+        files = {}
+        for member in archive.getmembers():
+            path = PurePosixPath(member.name)
+            if path.is_absolute() or '..' in path.parts or not (member.isdir() or member.isfile()):
+                raise ValueError('Missing or unsafe signed feed manifest or member')
+            if member.isdir():
+                continue
+            if str(path) in files or member.size > candidates.MAX_FILE_SIZE:
+                raise ValueError('Missing or unsafe signed feed manifest or member')
+            files[str(path)] = member
+        if 'manifest.json' not in files or files['manifest.json'].size > 4 * 1024 * 1024:
             raise ValueError('Missing or unsafe signed feed manifest')
-        return json.load(archive.extractfile(members[0]))
+        manifest = json.load(archive.extractfile(files['manifest.json']))
+        if manifest.get('signed') is not True or manifest.get('test_only') or manifest.get('architecture') != 'armv7':
+            raise ValueError('Expected a production signed feed')
+        expected = {'armv7/Packages.adb': manifest['index_sha256'],
+                    'keys/k2-unlocked.rsa.pub': manifest['signing_key_sha256']}
+        for entry in manifest['packages'].values():
+            if Path(entry['asset']).name != entry['asset']:
+                raise ValueError('Unsafe signed APK asset')
+            name = 'armv7/' + entry['asset']
+            if name in expected:
+                raise ValueError('Duplicate signed APK asset')
+            expected[name] = entry['sha256']
+        if set(files) != {'manifest.json', *expected}:
+            raise ValueError('Signed feed inventory differs from its manifest')
+        for name, checksum in expected.items():
+            if (not candidates.DIGEST.fullmatch(checksum)
+                    or hashlib.file_digest(archive.extractfile(files[name]), 'sha256').hexdigest() != checksum):
+                raise ValueError('Signed feed member checksum differs')
+    return manifest
+
+
+def feed_transport(selection):
+    source = selection['feed']['source']
+    if source['repository'] == FEED and source['workflow'] == PREPARE:
+        return FEED, 'candidate-apk-feed', {}
+    request = selection.get('orchestration', {})
+    if (source['repository'] != DISTRIBUTION or selection.get('release_feed') is not False
+            or source['run_id'] != request.get('request_id')
+            or source['source_commit'] != request.get('workflow_commit')):
+        raise ValueError('Reused signed feed differs from its exact Root request relay')
+    return DISTRIBUTION, 'reused-signed-feed', {
+        'control_policy': candidates.ROOT_SIGNED_FEED_RELAY, 'wait_timeout': 180}
+
+
+def verify_stable_inventory(selection, manifest):
+    if selection['channel'] != 'stable':
+        return
+    number = r'(?:0|[1-9][0-9]*)'
+    version = rf'{number}\.{number}\.{number}'
+    if not re.fullmatch(version, selection['platform']['version']):
+        raise ValueError('Stable firmware requires a stable Platform version')
+    for package, entry in manifest['packages'].items():
+        if not isinstance(entry.get('version'), str) or not re.fullmatch(version + r'-r[0-9]+', entry['version']):
+            raise ValueError(f'Stable firmware requires a stable APK version: {package}')
 
 
 def verify_feed(selection, inputs, destination):
     selected = selection['feed']
     source = selected['source']
-    if source['workflow'] != PREPARE:
-        raise ValueError('Feed requires the preparation workflow')
-    archive = candidates.download_candidate(source, {'repository': FEED}, destination / 'feed.zip')
-    artifact = candidates.github_json(FEED, f"actions/artifacts/{source['artifact_id']}")
-    if artifact['name'] != 'candidate-apk-feed':
+    repository, artifact_name, policy = feed_transport(selection)
+    archive = candidates.download_candidate(source, {'repository': repository}, destination / 'feed.zip', **policy)
+    artifact = candidates.github_json(repository, f"actions/artifacts/{source['artifact_id']}")
+    if artifact['name'] != artifact_name:
         raise ValueError('Incorrect signed feed artifact name')
     with zipfile.ZipFile(archive) as bundle:
         files = candidates.members(bundle)
@@ -141,15 +192,16 @@ def verify_feed(selection, inputs, destination):
         with bundle.open(files['apk-feed.tar.gz']) as incoming, target.open('xb') as output:
             shutil.copyfileobj(incoming, output)
     checksum = candidates.digest(target)
-    required = {'repository': FEED, 'branch': source['branch'], 'revision': source['source_commit'],
+    required = {'repository': repository, 'branch': source['branch'], 'revision': source['source_commit'],
                 'filename': target.name, 'sha256': checksum}
     if selected['bundle_sha256'] != checksum or any(
             inputs['artifacts']['apk-feed'].get(key) != value for key, value in required.items()):
         raise ValueError('Assembled APK feed differs from the approved signed candidate')
     manifest = signed_manifest(target)
     if (manifest.get('schema_version') != 1 or manifest.get('signed') is not True
-            or manifest.get('candidate_channel') != selection['channel']):
+            or (repository == FEED and manifest.get('candidate_channel') != selection['channel'])):
         raise ValueError('Expected the signed feed for the assembled release channel')
+    verify_stable_inventory(selection, manifest)
     platform = inputs['artifacts']['platform']
     recorded = manifest['candidate_sources']['platform']
     if (manifest['platform_rootfs_sha256'] != platform['sha256']

@@ -122,12 +122,20 @@ class PreparedPublicationTests(unittest.TestCase):
                     'platform_rootfs_sha256': 'b' * 64,
                     'candidate_sources': {'packages': packages, 'platform': {
                         'version': '1.0.0', 'sha256': 'b' * 64, 'source_commit': 'a' * 40}}}
+        signed = {'armv7/Packages.adb': b'signed index', 'keys/k2-unlocked.rsa.pub': b'public key'}
+        manifest.update(architecture='armv7', index_sha256=digest(signed['armv7/Packages.adb']),
+                        signing_key_sha256=digest(signed['keys/k2-unlocked.rsa.pub']), packages={})
+        for name in packages:
+            data = ('signed ' + name).encode()
+            manifest['packages'][name] = {'asset': name + '.apk', 'sha256': digest(data), 'version': packages[name]['version'] + '-r0'}
+            signed['armv7/' + name + '.apk'] = data
+        signed['manifest.json'] = encoded(manifest)
         buffer = io.BytesIO()
         with tarfile.open(fileobj=buffer, mode='w:gz') as archive:
-            data = encoded(manifest)
-            info = tarfile.TarInfo('manifest.json')
-            info.size = len(data)
-            archive.addfile(info, io.BytesIO(data))
+            for name, data in signed.items():
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                archive.addfile(info, io.BytesIO(data))
         bundle = buffer.getvalue()
         feed = self.source('k2-unlocked-package-feed', 3, {'apk-feed.tar.gz': bundle}, branch='main')
         self.selection = {'schema_version': 1, 'channel': self.channel, 'components': {CAMERA: camera, SERVICES: services},
@@ -145,7 +153,7 @@ class PreparedPublicationTests(unittest.TestCase):
                     'assembly-inputs.json': encoded(self.assembly),
                     'release-identity.json': encoded(identity)}, branch='develop')
 
-    def api(self, repository, endpoint):
+    def api(self, repository, endpoint, **kwargs):
         if endpoint.startswith('actions/runs/'):
             run = int(endpoint.split('/')[2])
             if endpoint.endswith('/artifacts?name=firmware-candidate'):
@@ -165,8 +173,8 @@ class PreparedPublicationTests(unittest.TestCase):
             return [{'ref': 'refs/tags/' + tag, 'object': {'type': 'commit', 'sha': source}}] if source else []
         raise AssertionError(endpoint)
 
-    def download(self, source, project, destination):
-        candidates.validate_source(source, project)
+    def download(self, source, project, destination, **policy):
+        candidates.validate_source(source, project, **policy)
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(self.root / f"{source['artifact_id']}.zip", destination)
         if candidates.digest(destination) != source['sha256']:

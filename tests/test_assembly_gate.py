@@ -87,6 +87,29 @@ class AssemblyPromotionTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'unsafe signed feed manifest'):
                     gate.signed_manifest(bundle)
 
+    def test_cross_channel_root_relay_is_bound_to_the_exact_root_request(self):
+        source = {'repository': gate.DISTRIBUTION, 'run_id': 123, 'source_commit': 'a' * 40,
+                  'workflow': gate.candidates.ROOT_RELAY_WORKFLOW}
+        selection = {'release_feed': False, 'feed': {'source': source},
+                     'orchestration': {'request_id': 123, 'workflow_commit': 'a' * 40}}
+        repository, name, policy = gate.feed_transport(selection)
+        self.assertEqual((repository, name), (gate.DISTRIBUTION, 'reused-signed-feed'))
+        self.assertEqual(policy['control_policy'], gate.candidates.ROOT_SIGNED_FEED_RELAY)
+        for changed in (dict(selection, release_feed=True), dict(selection, orchestration={'request_id': 124})):
+            with self.assertRaisesRegex(ValueError, 'exact Root request relay'):
+                gate.feed_transport(changed)
+
+    def test_stable_relay_cannot_promote_prerelease_packages_or_platform(self):
+        selected = {'channel': 'stable', 'platform': {'version': '1.2.3'}}
+        manifest = {'packages': {'camera': {'version': '1.2.3-r0'}}}
+        gate.verify_stable_inventory(selected, manifest)
+        for version in ('1.2.3_alpha1-r0', '1.2.3-beta.1-r0', None):
+            with self.assertRaisesRegex(ValueError, 'stable APK'):
+                gate.verify_stable_inventory(selected, {'packages': {'camera': {'version': version}}})
+        selected['platform']['version'] = '1.2.3-alpha.1'
+        with self.assertRaisesRegex(ValueError, 'stable Platform'):
+            gate.verify_stable_inventory(selected, manifest)
+
 
 class ReleaseIdentityTests(unittest.TestCase):
     def setUp(self):
