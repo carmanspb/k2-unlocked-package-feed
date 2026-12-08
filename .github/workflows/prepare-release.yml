@@ -7,6 +7,10 @@ on:
         description: Complete candidate selection JSON, including unchanged components
         type: string
         required: true
+      dependency-overrides-json:
+        description: Optional JSON mapping package names to replacement dependency lists
+        type: string
+        default: '{}'
 permissions:
   contents: read
   actions: read
@@ -28,12 +32,21 @@ jobs:
       - name: Read complete candidate selection
         env:
           SELECTION_JSON: ${{ inputs.selection-json }}
+          DEPENDENCY_OVERRIDES_JSON: ${{ inputs.dependency-overrides-json }}
         run: |
           [[ "$GITHUB_REF" == refs/heads/main ]]
           python3 - <<'PYCODE'
           import json, os
           from pathlib import Path
-          Path('candidate-selection.json').write_text(json.dumps(json.loads(os.environ['SELECTION_JSON'])))
+          selection = json.loads(os.environ['SELECTION_JSON'])
+          overrides = json.loads(os.environ['DEPENDENCY_OVERRIDES_JSON'])
+          if not isinstance(overrides, dict):
+              raise ValueError('Dependency overrides must be a JSON object')
+          if overrides:
+              if 'dependency_overrides' in selection and selection['dependency_overrides'] != overrides:
+                  raise ValueError('Conflicting dependency overrides in selection and workflow input')
+              selection['dependency_overrides'] = overrides
+          Path('candidate-selection.json').write_text(json.dumps(selection))
           PYCODE
       - name: Limit fallback reads to configured source repositories
         id: request
@@ -107,10 +120,11 @@ jobs:
   review:
     name: Resolve and approve complete dependencies
     needs: sources
-    uses: carmanspb/k2-unlocked-package-feed/.github/workflows/review-dependencies.yml@39e228c9b14559891d306f96a9bd0d35683ab338
+    uses: ./.github/workflows/review-dependencies.yml
     with:
       sources-artifact: candidate-package-sources
       builder-image: ${{ needs.sources.outputs.builder-image }}
+      tooling-ref: ${{ github.sha }}
     secrets: inherit
   previous:
     name: Retrieve the exact approved prior signed feed

@@ -496,7 +496,7 @@ def prepare_candidate_inputs(selection, projects, work, component_baselines=None
     sources = {'schema_version': 1,
                'platform': {'version': version, 'source_commit': platform_commit, 'sha256': digest(archive)},
                'packages': services, 'requires': requirements}
-    for key in ('history', 'previous_feed'):
+    for key in ('history', 'previous_feed', 'dependency_overrides'):
         if key in selection:
             sources[key] = selection[key]
     return {'platform': platform, 'archive': archive, 'sources': sources,

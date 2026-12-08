@@ -39,6 +39,7 @@ The selection JSON uses these fields:
 | `components.PROJECT` | Candidate descriptor, or an object containing `release_tag` for an explicitly pinned unchanged published component; prerelease baselines are accepted for alpha/beta feeds |
 | `previous_feed` | Optional object with the signed bundle's `sha256`, a verified Feed `source` descriptor, and/or an exact durable `release_tag` |
 | `history` | Optional package-to-prior-entries map for dependency version floors |
+| `dependency_overrides` | Optional package-to-replacement-dependency-list map for this release |
 
 Use candidates from `develop` for alpha and beta, or `main` for stable.
 Stable selections cannot contain prerelease Platform or package versions.
@@ -124,6 +125,28 @@ Approve the displayed dependency plan in that environment. The protected job
 returns the exact plan artifact ID and its canonical JSON SHA-256 to APK
 preparation. Dispatch callers cannot supply an approval claim or skip the gate.
 There is one dependency review per preparation run.
+
+### Correct a dependency plan
+
+If a dependency needs correction, reject the pending approval. Start **Prepare
+candidate APK feed** again with the same `selection-json` and set
+`dependency-overrides-json` to the corrected package rows, for example:
+
+```json
+{"k2-unlocked-config":["k2-application-settings>=0.1.0_alpha1-r0"]}
+```
+
+Specify the complete dependency list for each package you change. All other rows
+retain their automatically resolved dependencies. An empty list removes all
+package dependencies from that row. Use package names or minimum APK version
+constraints (`package>=version-r0`). The planner still verifies the original
+declared provider changes and Platform compatibility, validates the override
+against the selected inventory, and displays the original and revised rows.
+Review and approve this new plan before APK generation.
+
+The override applies to this selection only and does not change the shared
+defaults or a component's source metadata. The same component artifacts are
+retrieved and verified; you do not need to rerun component preparation.
 
 After approval, the workflow downloads that exact plan artifact, fetches and
 verifies the selected sources again, and requires their complete source map to

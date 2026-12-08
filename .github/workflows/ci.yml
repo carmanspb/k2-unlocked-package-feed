@@ -98,15 +98,29 @@ jobs:
       - name: Test service restart on APK upgrade
         if: needs.changes.result != 'success' || needs.changes.outputs.build == 'true'
         run: K2_TEST_APK_TRANSACTION=1 python3 -B -m unittest discover -s tests -p test_build_feed.py
-      - name: Build and install published service test APKs
+      - name: Select a published stable service baseline
         if: needs.changes.result != 'success' || needs.changes.outputs.build == 'true'
+        id: baseline
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -o pipefail
+          tag=$(gh api --paginate 'repos/carmanspb/k2-unlocked-platform-services/releases?per_page=100' |
+            jq -sr '[.[][] | select(.draft == false and .prerelease == false)] | sort_by(.published_at) | last | .tag_name // empty')
+          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+          if [[ -z "$tag" ]]; then
+            echo "::notice::No published stable Services release; skipping release-based APK testing. Local APK transaction tests still run."
+          fi
+      - name: Build and install published service test APKs
+        if: steps.baseline.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SERVICE_TAG: ${{ steps.baseline.outputs.tag }}
+        run: |
           python3 scripts/build_feed.py --test-alpine 3.24.4 \
-            --service-tag v0.1.0-alpha.3 --output unsigned-apk-feed.tar.gz
+            --service-tag "$SERVICE_TAG" --output unsigned-apk-feed.tar.gz
       - name: Sign and verify test repository
-        if: needs.changes.result != 'success' || needs.changes.outputs.build == 'true'
+        if: steps.baseline.outputs.tag != ''
         run: |
           key="$RUNNER_TEMP/test-signing.pem"
           trap 'rm -f "$key"' EXIT
@@ -117,7 +131,7 @@ jobs:
             --private-key "$key" --output apk-feed.tar.gz
           sha256sum apk-feed.tar.gz > apk-feed.tar.gz.sha256
       - uses: actions/upload-artifact@v6
-        if: needs.changes.result != 'success' || needs.changes.outputs.build == 'true'
+        if: steps.baseline.outputs.tag != ''
         with:
           name: test-apk-feed
           path: |
