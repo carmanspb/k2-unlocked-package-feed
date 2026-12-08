@@ -74,7 +74,7 @@ jobs:
           persist-credentials: false
       - name: Verify release branch and effective source
         id: source
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-source@5a3809ff88acac84a0ba55b0755414ef0ac08841
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-source@fa9b85758a7956b065b025fc17b496cb3f4df433
         with:
           channel: ${{ inputs.channel }}
       - name: Select effective source checkout
@@ -83,7 +83,7 @@ jobs:
         run: git checkout --detach "$SOURCE_SHA"
       - name: Read the centrally configured component tag prefix
         id: configuration
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@27c6f1d6f4f12830f8055532f2864c0247419d38
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@603ae91ecca778836af7b8240cd45b4d9240e242
         with:
           mode: configuration
           source-sha: ${{ steps.source.outputs.source-sha }}
@@ -98,7 +98,7 @@ jobs:
           change-path: '. :(exclude)docs/** :(exclude).agents/** :(top,exclude)README.md :(top,exclude)AGENTS.md :(top,exclude)CONTRIBUTING.md :(top,exclude)CHANGELOG.md :(top,exclude)CODE_OF_CONDUCT.md'
       - name: Detect unchanged same-channel release inputs
         id: baseline
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@27c6f1d6f4f12830f8055532f2864c0247419d38
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@603ae91ecca778836af7b8240cd45b4d9240e242
         with:
           mode: baseline
           source-sha: ${{ steps.source.outputs.source-sha }}
@@ -143,7 +143,7 @@ jobs:
           echo "release-required=$required" >> "$GITHUB_OUTPUT"
       - name: Reuse verified identical payload bytes
         id: reuse
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@27c6f1d6f4f12830f8055532f2864c0247419d38
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@603ae91ecca778836af7b8240cd45b4d9240e242
         with:
           mode: restore
           source-sha: ${{ steps.source.outputs.source-sha }}
@@ -169,7 +169,7 @@ jobs:
                   shutil.copy2(asset, staging / asset.name)
           PY
       - name: Read current merged dependency declarations
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@27c6f1d6f4f12830f8055532f2864c0247419d38
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@603ae91ecca778836af7b8240cd45b4d9240e242
         with:
           mode: metadata
           source-sha: ${{ steps.source.outputs.source-sha }}
@@ -246,7 +246,7 @@ jobs:
           version: ${{ needs.resolve.outputs.tag }}
           package-version: ${{ needs.resolve.outputs.version }}
       - name: Record candidate identity, dependencies, and release notes
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@27c6f1d6f4f12830f8055532f2864c0247419d38
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@603ae91ecca778836af7b8240cd45b4d9240e242
         with:
           mode: finalize
           metadata-file: candidate-inputs/release-metadata.json
