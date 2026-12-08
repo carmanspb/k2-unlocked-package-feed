@@ -65,6 +65,22 @@ class FeedTests(unittest.TestCase):
             env["STARTED"] = "yes"
             self.assertEqual(subprocess.check_output(["/bin/sh", hook], env=env), b"restarted\n")
 
+    def test_application_defaults_are_owned_by_component_packages(self):
+        import tomllib
+
+        packages = tomllib.loads((SCRIPT.parents[1] / "config/package-layouts.toml").read_text())["packages"]
+        config = packages["k2-unlocked-config"]
+        self.assertTrue(all(path == "LICENSE" or path.startswith("printer/klipper/")
+                            for path in config["files"]))
+        self.assertFalse(config.get("directories"))
+        for component, filename in (("camera", "camera.json"), ("moonraker", "moonraker.conf"),
+                                     ("touchscreen", "native-screen.cfg"),
+                                     ("creality-bridge", "creality-bridge.json")):
+            layout = packages["k2-unlocked-" + component]
+            self.assertEqual(layout["files"][filename],
+                             f"/etc/k2-unlocked/defaults/{component}/{filename}")
+            self.assertEqual(layout["replaces"], ["k2-unlocked-config"])
+
     def test_config_component_version_and_activation_order(self):
         import tomllib
 

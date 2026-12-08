@@ -72,18 +72,22 @@ restart_services = ["k2-klipper"]
 "runtime" = "/usr/lib/k2-unlocked/klipper"
 
 [packages.k2-unlocked-moonraker]
+replaces = ["k2-unlocked-config"]
 restart_services = ["k2-moonraker"]
 
 [packages.k2-unlocked-moonraker.files]
+"moonraker.conf" = "/etc/k2-unlocked/defaults/moonraker/moonraker.conf"
 "k2-moonraker.init" = "/etc/init.d/k2-moonraker"
 
 [packages.k2-unlocked-moonraker.directories]
 "runtime" = "/usr/lib/k2-unlocked/moonraker"
 
 [packages.k2-unlocked-touchscreen]
+replaces = ["k2-unlocked-config"]
 restart_services = ["k2-touchscreen-backend", "k2-touchscreen"]
 
 [packages.k2-unlocked-touchscreen.files]
+"native-screen.cfg" = "/etc/k2-unlocked/defaults/touchscreen/native-screen.cfg"
 "k2-touchscreen.init" = "/etc/init.d/k2-touchscreen"
 "k2-touchscreen-backend.init" = "/etc/init.d/k2-touchscreen-backend"
 
@@ -91,9 +95,11 @@ restart_services = ["k2-touchscreen-backend", "k2-touchscreen"]
 "runtime" = "/usr/lib/k2-unlocked/touchscreen"
 
 [packages.k2-unlocked-camera]
+replaces = ["k2-unlocked-config"]
 restart_services = ["k2-camera"]
 
 [packages.k2-unlocked-camera.files]
+"camera.json" = "/etc/k2-unlocked/defaults/camera/camera.json"
 "k2-camera.init" = "/etc/init.d/k2-camera"
 
 [packages.k2-unlocked-camera.directories]
@@ -101,9 +107,11 @@ restart_services = ["k2-camera"]
 "licenses" = "/usr/share/licenses/k2-unlocked-camera"
 
 [packages.k2-unlocked-creality-bridge]
+replaces = ["k2-unlocked-config"]
 restart_services = ["k2-creality-bridge"]
 
 [packages.k2-unlocked-creality-bridge.files]
+"creality-bridge.json" = "/etc/k2-unlocked/defaults/creality-bridge/creality-bridge.json"
 "k2-creality-bridge.init" = "/etc/init.d/k2-creality-bridge"
 "LICENSE" = "/usr/share/licenses/k2-unlocked-creality-bridge/LICENSE"
 
@@ -129,12 +137,6 @@ restart_fail_fast = true
 "printer/klipper/macros.cfg" = "/etc/k2-unlocked/defaults/klipper/macros.cfg"
 "printer/klipper/prtouch.cfg" = "/etc/k2-unlocked/defaults/klipper/prtouch.cfg"
 "printer/klipper/cfs.cfg" = "/etc/k2-unlocked/defaults/klipper/cfs.cfg"
-"printer/creality-bridge/bridge.json" = "/etc/k2-unlocked/defaults/creality-bridge/creality-bridge.json"
-
-[packages.k2-unlocked-config.directories]
-"printer/camera" = "/etc/k2-unlocked/defaults/camera"
-"printer/moonraker" = "/etc/k2-unlocked/defaults/moonraker"
-"printer/touchscreen" = "/etc/k2-unlocked/defaults/touchscreen"
 
 [packages.k2-unlocked-ngnix-config]
 restart_services = ["nginx"]
