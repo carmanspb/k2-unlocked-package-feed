@@ -18,6 +18,7 @@ from urllib.parse import urlencode
 import assembly_gate as gate
 import candidate_sources as candidates
 from release_tags import version_from_tag
+from release_assets import redundant_web_asset
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = r'(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)'
@@ -89,7 +90,8 @@ def inventory(bundle, files, source, project, manifest, metadata):
         if type(manifest.get('release_required')) is not bool:
             raise ValueError('Component preparation must record release_required explicitly')
         release_required, tags = manifest['release_required'], {}
-        checksums.update(manifest.get('additional_assets', {}))
+        checksums.update({name: checksum for name, checksum in manifest.get('additional_assets', {}).items()
+                          if name in files or not redundant_web_asset(source['repository'], name)})
         required.add('component-manifest.json')
     if required & checksums.keys() or set(files) != required | checksums.keys():
         raise ValueError('Unexpected or incomplete prepared release asset set')
@@ -188,8 +190,12 @@ def release_notes(record):
     return notes.read_text()
 
 
-def public_checksums(checksums):
-    return {name: checksum for name, checksum in checksums.items() if name != 'release-notes.md'}
+def internal_only(repository, name):
+    return name == 'release-notes.md' or redundant_web_asset(repository, name)
+
+
+def public_checksums(repository, checksums):
+    return {name: checksum for name, checksum in checksums.items() if not internal_only(repository, name)}
 
 
 def preflight(record, release_id=None):
@@ -204,10 +210,11 @@ def preflight(record, release_id=None):
     release = (existing_release(record['repository'], record['tag']) if release_id is None
                else candidates.github_json(record['repository'], f'releases/{release_id}'))
     if release is not None:
+        repository = record['repository']
         prerelease = record['channel'] != 'stable'
         remote = {asset['name']: asset.get('digest') for asset in release['assets']
-                  if asset['name'] != 'release-notes.md'}
-        expected = {name: 'sha256:' + checksum for name, checksum in public_checksums(actual).items()}
+                  if not internal_only(repository, asset['name'])}
+        expected = {name: 'sha256:' + checksum for name, checksum in public_checksums(repository, actual).items()}
         if (release['prerelease'] != prerelease
                 or (prerelease and not release['draft'])
                 or (release['draft'] and release['target_commitish'] != record['source']['source_commit'])):
@@ -236,19 +243,19 @@ def upload_release_assets(record, release):
             input=json.dumps(payload), text=True))
     release_id = release['id']
     remote = {asset['name'] for asset in release['assets']}
-    missing = sorted(public_checksums(record['checksums']).keys() - remote)
+    missing = sorted(public_checksums(repository, record['checksums']).keys() - remote)
     for name in missing:
         upload = f'https://uploads.github.com/repos/{repository}/releases/{release_id}/assets'
         subprocess.run(['gh', 'api', '--method', 'POST', f'{upload}?{urlencode({"name": name})}',
                         '-H', 'Content-Type: application/octet-stream', '--input',
                         str(Path(record['assets']) / name)], check=True)
     checked = preflight(record, release_id)
-    expected = {name: 'sha256:' + checksum for name, checksum in public_checksums(record['checksums']).items()}
-    if {asset['name']: asset['digest'] for asset in checked['assets'] if asset['name'] != 'release-notes.md'} != expected:
+    expected = {name: 'sha256:' + checksum for name, checksum in public_checksums(repository, record['checksums']).items()}
+    if {asset['name']: asset['digest'] for asset in checked['assets'] if not internal_only(repository, asset['name'])} != expected:
         raise ValueError('Uploaded release does not contain the exact prepared asset set')
     if checked['draft']:
         for asset in checked['assets']:
-            if asset['name'] == 'release-notes.md':
+            if internal_only(repository, asset['name']):
                 subprocess.run(['gh', 'api', '--method', 'DELETE',
                                 f"repos/{repository}/releases/assets/{asset['id']}"], check=True)
     return checked
@@ -304,7 +311,8 @@ def preserve_component_draft(repository, package, channel, tag, source_commit, a
         extras = manifest.get('additional_assets', {})
         if not isinstance(extras, dict) or payloads.keys() & extras.keys():
             raise ValueError('Invalid additional asset inventory')
-        payloads.update(extras)
+        payloads.update({name: checksum for name, checksum in extras.items()
+                         if (assets / name).is_file() or not redundant_web_asset(repository, name)})
     actual = {path.name: candidates.digest(path) for path in assets.iterdir() if path.is_file()}
     if set(actual) != required | payloads.keys() or required & payloads.keys():
         raise ValueError('Unexpected or incomplete prepared component asset set')
