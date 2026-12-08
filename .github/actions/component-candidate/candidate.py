@@ -9,6 +9,11 @@ import subprocess
 import tempfile
 import importlib.util
 import zipfile
+import sys
+import tomllib
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+from release_tags import tag_prefix, version_from_tag
 
 SHA = re.compile(r'[0-9a-f]{40}')
 DIGEST = re.compile(r'[0-9a-f]{64}')
@@ -106,14 +111,15 @@ def normalize_payloads(destination):
     normalizer.normalize_payloads(destination)
 
 
-def unchanged_release(repository, source, channel, package, architecture, request=api):
+def unchanged_release(repository, source, channel, package, architecture, request=api, *, prefix="v"):
     identity = fingerprint(source, '', package, architecture)
-    pattern = re.compile(r'v[0-9]+\.[0-9]+\.[0-9]+' +
+    pattern = re.compile(r'[0-9]+\.[0-9]+\.[0-9]+' +
                          (r'$' if channel == 'stable' else rf'-{channel}\.[0-9]+$'))
     for release in request(repository, 'releases?per_page=100'):
-        if not pattern.fullmatch(release['tag_name']) or (channel == 'stable' and release['draft']):
-            continue
         try:
+            numeric = version_from_tag(release['tag_name'], prefix)
+            if not pattern.fullmatch(numeric) or (channel == 'stable' and release['draft']):
+                continue
             original = release_source(repository, release, package)
             if (not subprocess.run(['git', 'merge-base', '--is-ancestor', original, source],
                                    capture_output=True).returncode
@@ -293,7 +299,7 @@ def restore_artifact(repository, selected_source, run, artifact, package, identi
                             'source_commit': source}}
 
 
-def finalize(destination, repository, source, version, package, architecture, identity, provenance, changed=True, normalize=False):
+def finalize(destination, repository, source, version, package, architecture, identity, provenance, changed=True, normalize=False, *, prefix="v"):
     if normalize:
         normalize_payloads(destination)
     assets = [p for p in destination.iterdir() if p.is_file() and p.name.endswith('.tar.gz')]
@@ -311,7 +317,7 @@ def finalize(destination, repository, source, version, package, architecture, id
         raise ValueError('Rebuilt additional assets differ from the previously verified payloads')
     if expected and digest(asset) != expected:
         raise ValueError('Rebuilt bytes differ from the previously verified payload')
-    entry = {'asset': asset.name, 'sha256': digest(asset), 'version': version.removeprefix('v'),
+    entry = {'asset': asset.name, 'sha256': digest(asset), 'version': version_from_tag(version, prefix),
              'release_tag': version, 'source_commit': source, 'architecture': architecture,
              'build_source_commit': source, **provenance}
     manifest = {'schema_version': 1, 'repository': repository, 'source_commit': source,
@@ -362,18 +368,31 @@ def write_current_metadata(destination, path, original, notes, repository, sourc
         (destination / 'release-notes.md').write_text(notes)
 
 
+def configured_prefix(repository, package, architecture):
+    path = Path(__file__).resolve().parents[3] / 'config/projects.toml'
+    projects = tomllib.loads(path.read_text())['projects']
+    selected = [project for project in projects.values() if project['repository'] == repository]
+    if len(selected) != 1 or selected[0].get('package') != package or selected[0].get('architecture') != architecture:
+        raise ValueError('Component identity differs from the shared project configuration')
+    return tag_prefix(selected[0])
+
+
 def main():
     repository, source, version, package, architecture = [os.environ['CANDIDATE_' + key]
         for key in ('REPOSITORY', 'SOURCE', 'VERSION', 'PACKAGE', 'ARCHITECTURE')]
+    prefix = configured_prefix(repository, package, architecture)
+    if os.environ['CANDIDATE_MODE'] == 'configuration':
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+            output.write(f'tag-prefix={prefix}\n')
+        return
     if not SHA.fullmatch(source):
         raise ValueError('Expected an immutable source')
     if os.environ['CANDIDATE_MODE'] == 'baseline':
-        tag = unchanged_release(repository, source, os.environ['CANDIDATE_CHANNEL'], package, architecture)
+        tag = unchanged_release(repository, source, os.environ['CANDIDATE_CHANNEL'], package, architecture, prefix=prefix)
         with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
             output.write(f'unchanged-tag={tag}\n')
         return
-    if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta)\.[0-9]+)?', version):
-        raise ValueError('Expected a selected release tag')
+    version_from_tag(version, prefix)
     destination = Path(os.environ['CANDIDATE_DIRECTORY'])
     identity = fingerprint(source, version, package, architecture)
     state = Path(os.environ['RUNNER_TEMP']) / 'component-candidate-provenance.json'
@@ -399,7 +418,7 @@ def main():
                 raise ValueError('Unchanged payload requires its verified dependency metadata')
             write_reused_metadata(destination, metadata, notes, repository, source, version)
         finalize(destination, repository, source, version, package, architecture, identity,
-                 provenance, changed, normalize=rebuilt)
+                 provenance, changed, normalize=rebuilt, prefix=prefix)
     else:
         raise ValueError('Expected restore or finalize mode')
 
