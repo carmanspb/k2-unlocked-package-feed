@@ -81,3 +81,37 @@ Run the focused checks from Package Feed.
 ```sh
 python3 -B -m unittest discover -s tests -p test_candidate_sources.py -v
 ```
+
+## Consume a Root signed-feed relay
+
+Root consumers can use the fixed `ROOT_SIGNED_FEED_RELAY` control policy when a
+firmware preparation reuses an approved signed feed without rebuilding APKs:
+
+```python
+from candidate_sources import ROOT_SIGNED_FEED_RELAY, download_candidate
+
+archive = download_candidate(
+    source,
+    {'repository': 'carmanspb/k2-unlocked'},
+    destination,
+    control_policy=ROOT_SIGNED_FEED_RELAY,
+    wait_timeout=180,
+)
+```
+
+This policy accepts the `reused-signed-feed` artifact from the selected
+successful `workflow_dispatch` run of
+`.github/workflows/prepare-selected-release.yml` in `carmanspb/k2-unlocked` on
+`main`. Both source commits identify that exact Root workflow commit. The API
+verifies the run, artifact ID, artifact name, run association, and ZIP checksum.
+
+Completion polling defaults to zero seconds. An explicit timeout can wait up
+to 180 seconds for that known Root control run to finish. Its identity is
+checked before waiting; failed or unrelated runs fail immediately. Run API
+requests share the same bounded wait. This API only observes the existing run.
+
+The Root consumer must also bind the descriptor to its orchestration request
+and workflow commit, then verify the signed feed against the pinned registry.
+Preserve the original Package Feed descriptor separately for durable fallback;
+future preparation retrieves that original feed rather than chaining Root
+relay artifacts. Ordinary component calls retain their existing source policy.
