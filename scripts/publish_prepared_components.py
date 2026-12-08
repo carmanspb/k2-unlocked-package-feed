@@ -202,11 +202,17 @@ def preflight(record, release_id=None):
                else candidates.github_json(record['repository'], f'releases/{release_id}'))
     if release is not None:
         prerelease = record['channel'] != 'stable'
-        if (release['body'] != release_notes(record) or release['prerelease'] != prerelease
-                or (prerelease and not release['draft'])):
-            raise ValueError('Existing release differs from the approved prepared candidate')
         remote = {asset['name']: asset.get('digest') for asset in release['assets']}
         expected = {name: 'sha256:' + checksum for name, checksum in actual.items()}
+        notes = release_notes(record)
+        marker = r'<!-- k2-prepared-artifact sha256:[0-9a-f]{64} -->\n$'
+        identical_pending = (record['channel'] == 'stable' and release['draft'] and remote == expected
+                             and re.search(marker, release['body'] or '') is not None
+                             and re.sub(marker, '', release['body']) == re.sub(marker, '', notes))
+        if ((release['body'] != notes and not identical_pending) or release['prerelease'] != prerelease
+                or (prerelease and not release['draft'])
+                or (release['draft'] and release['target_commitish'] != record['source']['source_commit'])):
+            raise ValueError('Existing release differs from the approved prepared candidate')
         if any(expected.get(name) != checksum for name, checksum in remote.items()):
             raise ValueError('Existing release assets differ from the approved prepared bytes')
         if not release['draft'] and remote != expected:
@@ -221,9 +227,8 @@ def ensure_tags(record):
                             '-f', 'ref=refs/tags/' + tag, '-f', 'sha=' + source, '--silent'], check=True)
 
 
-def publish_one(record, release):
+def upload_release_assets(record, release):
     repository, tag = record['repository'], record['tag']
-    ensure_tags(record)
     if release is None:
         payload = {'tag_name': tag, 'name': tag, 'target_commitish': record['source']['source_commit'],
                    'body': release_notes(record), 'draft': True, 'prerelease': record['channel'] != 'stable'}
@@ -242,9 +247,73 @@ def publish_one(record, release):
     expected = {name: 'sha256:' + checksum for name, checksum in record['checksums'].items()}
     if {asset['name']: asset['digest'] for asset in checked['assets']} != expected:
         raise ValueError('Uploaded release does not contain the exact prepared asset set')
+    return checked
+
+
+def publish_one(record, release):
+    ensure_tags(record)
+    checked = upload_release_assets(record, release)
+    repository, release_id = record['repository'], checked['id']
     if record['channel'] == 'stable' and checked['draft']:
-        subprocess.run(['gh', 'api', '--method', 'PATCH', f'repos/{repository}/releases/{release_id}',
-                        '-F', 'draft=false'], check=True)
+        subprocess.run(['gh', 'api', '--method', 'PATCH', f'repos/{repository}/releases/{release_id}', '--input', '-'],
+                       input=json.dumps({'draft': False, 'body': release_notes(record)}), text=True, check=True)
+
+
+def preserve_component_draft(repository, package, channel, tag, source_commit, artifact_digest, assets):
+    """Persist the verified same-run candidate without creating any Git tags."""
+    project = projects([package])[package]
+    if project['repository'] != repository:
+        raise ValueError('Draft preparation must identify its configured component repository')
+    if channel not in {'alpha', 'beta', 'stable'} or not candidates.SHA.fullmatch(source_commit):
+        raise ValueError('Invalid draft source or channel')
+    if not candidates.DIGEST.fullmatch(artifact_digest):
+        raise ValueError('Invalid artifact digest')
+    channel_tag(tag, channel, project=project)
+    services = 'services' in project
+    manifest_name = 'services-manifest.json' if services else 'component-manifest.json'
+    manifest = json.loads((assets / manifest_name).read_text())
+    metadata = json.loads((assets / 'release-metadata.json').read_text())
+    source = {'repository': repository, 'source_commit': source_commit, 'sha256': artifact_digest}
+    if manifest['release_tag'] != tag:
+        raise ValueError('Expected newly prepared assets with the selected tag')
+    packages = candidates.validate_manifest(source, project, manifest, metadata)
+    payloads = {entry['asset']: entry['sha256'] for entry in packages.values()}
+    required = {manifest_name, 'release-metadata.json', 'release-notes.md'}
+    if services:
+        build = json.loads((assets / 'candidate-build.json').read_text())
+        plan = json.loads((assets / 'service-version-plan.json').read_text())
+        source.update(workflow_commit=os.environ['GITHUB_SHA'], run_id=int(os.environ['GITHUB_RUN_ID']),
+                      branch=os.environ['GITHUB_REF_NAME'], workflow=gate.PREPARE)
+        changed, _ = service_tags(source, manifest, build, plan, metadata)
+        if not changed:
+            raise ValueError('Expected newly prepared Services release')
+        aggregate = 'k2-platform-services-linux-armv7.tar.gz'
+        checksum_file = aggregate + '.sha256'
+        checksum = (assets / checksum_file).read_text().split()
+        if len(checksum) != 2 or checksum[1] != aggregate or not candidates.DIGEST.fullmatch(checksum[0]):
+            raise ValueError('Invalid aggregate Services checksum record')
+        payloads[aggregate] = checksum[0]
+        required |= {'candidate-build.json', 'service-version-plan.json', checksum_file}
+    else:
+        if manifest.get('release_required') is not True:
+            raise ValueError('Expected a newly prepared component release')
+        extras = manifest.get('additional_assets', {})
+        if not isinstance(extras, dict) or payloads.keys() & extras.keys():
+            raise ValueError('Invalid additional asset inventory')
+        payloads.update(extras)
+    actual = {path.name: candidates.digest(path) for path in assets.iterdir() if path.is_file()}
+    if set(actual) != required | payloads.keys() or required & payloads.keys():
+        raise ValueError('Unexpected or incomplete prepared component asset set')
+    if any(actual[name] != checksum for name, checksum in payloads.items()):
+        raise ValueError('Prepared component checksum mismatch')
+    if not (assets / 'release-notes.md').read_text().strip():
+        raise ValueError('Missing prepared release notes')
+    record = {'repository': repository, 'tag': tag, 'source': source, 'tags': {tag: source_commit},
+              'assets': str(assets), 'checksums': actual, 'channel': channel}
+    release = preflight(record)
+    if release is not None and not release['draft']:
+        raise ValueError('Refusing to replace a published release')
+    return upload_release_assets(record, release)
 
 
 def publish(receipt):
@@ -258,7 +327,7 @@ def publish(receipt):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('mode', choices=('verify', 'publish', 'repositories'))
+    parser.add_argument('mode', choices=('verify', 'publish', 'repositories', 'draft'))
     parser.add_argument('--assembly-run-id')
     parser.add_argument('--promotion-sha', default='')
     parser.add_argument('--assembly-artifact-id', default='')
@@ -274,6 +343,12 @@ def main():
         with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
             output.write('write=' + ','.join(names) + '\n')
             output.write('read=' + ','.join(sorted(set(names) | {'k2-unlocked', 'k2-unlocked-package-feed'})) + '\n')
+    elif args.mode == 'draft':
+        release = preserve_component_draft(
+            os.environ['GITHUB_REPOSITORY'], os.environ['PACKAGE'], os.environ['CHANNEL'],
+            os.environ['RELEASE_TAG'], os.environ['SOURCE_SHA'], os.environ['ARTIFACT_DIGEST'], args.work)
+        with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+            summary.write(f"Draft release: [{release['tag_name']}]({release['html_url']})\n")
     elif args.mode == 'verify':
         verify(args.assembly_run_id, json.loads(args.projects_json), args.work.resolve(),
                args.promotion_sha or None, args.assembly_artifact_id or None, args.assembly_run_attempt or None)

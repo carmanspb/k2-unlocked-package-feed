@@ -226,7 +226,7 @@ class PreparedPublicationTests(unittest.TestCase):
             repository, release_id = endpoint.removeprefix('repos/').split('/releases/')
             record = next(row for (repo, _), row in self.releases.items()
                           if repo == repository and row['id'] == int(release_id))
-            record['draft'] = False
+            record.update(json.loads(kwargs['input']))
         else:
             raise AssertionError(command)
 
@@ -256,6 +256,71 @@ class PreparedPublicationTests(unittest.TestCase):
                 self.assertNotIn(('carmanspb/' + SERVICES, 'v0.4.0-k2-network'), self.tags)
                 self.assertNotIn(('carmanspb/' + SERVICES, 'v' + self.version() + '-k2-system'), self.tags)
                 shutil.rmtree(self.root / 'verified')
+
+    def test_prepare_draft_preserves_candidate_without_tags_and_finalizes_later(self):
+        for channel in ("alpha", "stable"):
+            with self.subTest(channel=channel):
+                self.channel = channel
+                self.fixture()
+                receipt = self.verify()
+                record = next(row for row in receipt['releases'] if row['repository'].endswith(CAMERA))
+                with (patch.object(publisher, 'projects', return_value=self.config),
+                      patch.object(candidates, 'github_json', side_effect=self.api),
+                      patch.object(publisher, 'existing_release', return_value=None),
+                      patch.object(publisher.subprocess, 'check_output', side_effect=self.create),
+                      patch.object(publisher.subprocess, 'run', side_effect=self.mutate)):
+                    draft = publisher.preserve_component_draft(
+                        record['repository'], CAMERA, channel, record['tag'],
+                        record['source']['source_commit'], record['source']['sha256'], Path(record['assets']))
+                self.assertTrue(draft['draft'])
+                self.assertEqual(draft['prerelease'], channel != 'stable')
+                self.assertFalse(self.tags)
+                self.assertEqual({asset['name'] for asset in draft['assets']}, set(record['checksums']))
+                self.publish(receipt)
+                self.assertEqual(self.releases[record['repository'], record['tag']]['draft'], channel != 'stable')
+                self.tags.clear()
+                self.releases.clear()
+                shutil.rmtree(self.root / 'verified')
+
+    def test_stable_draft_retry_with_identical_assets_and_new_zip_digest_finalizes(self):
+        self.channel = 'stable'
+        self.fixture()
+        receipt = self.verify()
+        record = next(row for row in receipt['releases'] if row['repository'].endswith(CAMERA))
+        with (patch.object(publisher, 'projects', return_value=self.config),
+              patch.object(candidates, 'github_json', side_effect=self.api),
+              patch.object(publisher, 'existing_release', return_value=None),
+              patch.object(publisher.subprocess, 'check_output', side_effect=self.create),
+              patch.object(publisher.subprocess, 'run', side_effect=self.mutate)):
+            publisher.preserve_component_draft(record['repository'], CAMERA, 'stable', record['tag'],
+                record['source']['source_commit'], record['source']['sha256'], Path(record['assets']))
+        retry = deepcopy(record)
+        retry['source']['sha256'] = 'a' * 64
+        self.commands.clear()
+        self.publish({'schema_version': 1, 'releases': [retry]})
+        release = self.releases[record['repository'], record['tag']]
+        self.assertFalse(release['draft'])
+        self.assertEqual(release['body'], publisher.release_notes(retry))
+        self.assertFalse(any(command[4].startswith('https://uploads.github.com/') for command in self.commands))
+
+    def test_services_draft_uses_same_shared_publisher_and_no_tags(self):
+        self.fixture()
+        receipt = self.verify()
+        record = next(row for row in receipt['releases'] if row['repository'].endswith(SERVICES))
+        source = record['source']
+        with (patch.object(publisher, 'projects', return_value=self.config),
+              patch.object(candidates, 'github_json', side_effect=self.api),
+              patch.object(publisher, 'existing_release', return_value=None),
+              patch.object(publisher.subprocess, 'check_output', side_effect=self.create),
+              patch.object(publisher.subprocess, 'run', side_effect=self.mutate),
+              patch.dict(publisher.os.environ, GITHUB_SHA=source['workflow_commit'],
+                         GITHUB_RUN_ID=str(source['run_id']), GITHUB_REF_NAME=source['branch'])):
+            draft = publisher.preserve_component_draft(
+                record['repository'], SERVICES, 'alpha', record['tag'],
+                source['source_commit'], source['sha256'], Path(record['assets']))
+        self.assertTrue(draft['draft'])
+        self.assertFalse(self.tags)
+        self.assertEqual({asset['name'] for asset in draft['assets']}, set(record['checksums']))
 
     def test_stable_uses_canonical_tags_and_publishes_after_verified_uploads(self):
         self.channel = 'stable'

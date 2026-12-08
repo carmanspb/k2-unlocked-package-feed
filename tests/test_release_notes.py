@@ -31,7 +31,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertIn("## 🐛 Bug Fixes\n\n- Fixed a problem", notes)
         self.assertNotIn("⚡ Improvements", notes)
         self.assertNotIn("Changed the pipeline", notes)
-        self.assertNotIn("Unknown category", notes)
+        self.assertIn("- Unknown category", notes)
         self.assertTrue(notes.endswith("**Full Changelog**: https://github.com/owner/project/compare/v1.1.0...v1.2.0\n"))
 
     def test_revision_range_excludes_unmerged_or_other_branch_prs(self):

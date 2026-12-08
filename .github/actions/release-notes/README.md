@@ -21,13 +21,12 @@ the most recently published stable release with a compatible baseline.
 | `fix:` or `fix(scope):` | Bug Fixes |
 | Header with `!` or `BREAKING CHANGE:` footer | Breaking Changes |
 
-Other headers, including `ci:`, `docs:`, `test:`, `chore:`, and unclassified
-titles, are omitted. The generated entry omits the conventional prefix.
+Internal headers, including `ci:`, `docs:`, `test:`, and `chore:`, are omitted.
+Unclassified historical titles appear under New Features. The generated entry omits the conventional prefix.
 Keep PR titles and merged commit headers consistent: semantic version
 calculation reads the actual Git commits. Keep the breaking-change footer in
 both the PR description and the merged commit body when applicable.
-Existing release drafts and published notes are not rewritten. Earlier PRs
-without a conventional title or breaking footer are not classified automatically.
+Existing release drafts and published notes are not rewritten. Use conventional headers for all new PRs.
 
 An ordinary baseline must be an ancestor of the source. A legacy release tag
 on a separate main promotion merge is also accepted when its single common

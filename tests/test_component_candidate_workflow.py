@@ -11,14 +11,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class SelectedVersionTests(unittest.TestCase):
-    def select(self, selected='', unchanged='', previous='', exists='false', prefix='v'):
+    def select(self, selected='', unchanged='', previous='', exists='false', prefix='v', pending='false'):
         workflow = (ROOT / '.github/workflows/prepare-component-candidate.yml').read_text()
         step = workflow.split('      - name: Retain unchanged version identity\n', 1)[1]
         script = textwrap.dedent(step.split('        run: |\n', 1)[1].split('      - name:', 1)[0])
         with tempfile.NamedTemporaryFile() as output:
             result = subprocess.run(['bash', '-e', '-c', script], capture_output=True, text=True,
                 env={**os.environ, 'GITHUB_OUTPUT': output.name, 'SELECTED_TAG': selected,
-                     'UNCHANGED_TAG': unchanged, 'PREVIOUS_VERSION': previous, 'SELECTED_EXISTS': exists, 'TAG_PREFIX': prefix})
+                     'UNCHANGED_TAG': unchanged, 'PREVIOUS_VERSION': previous, 'SELECTED_EXISTS': exists, 'TAG_PREFIX': prefix, 'SELECTED_PENDING': pending})
             values = dict(line.split('=', 1) for line in Path(output.name).read_text().splitlines())
         return result.returncode, values
 
@@ -41,6 +41,11 @@ class SelectedVersionTests(unittest.TestCase):
         code, values = self.select(selected='v1.0.0', exists='true')
         self.assertEqual(code, 0)
         self.assertEqual(values['release-required'], 'false')
+
+    def test_pending_stable_draft_still_requires_finalization(self):
+        code, values = self.select(selected='v1.0.0', exists='true', pending='true')
+        self.assertEqual(code, 0)
+        self.assertEqual(values['release-required'], 'true')
 
     def test_missing_initial_version_cannot_form_an_empty_tag(self):
         code, values = self.select()

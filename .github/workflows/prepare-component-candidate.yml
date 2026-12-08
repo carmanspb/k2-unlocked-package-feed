@@ -65,6 +65,7 @@ jobs:
       version: ${{ steps.selected.outputs.version }}
       release-required: ${{ steps.selected.outputs.release-required }}
       reused: ${{ steps.reuse.outputs.reused }}
+      pending-draft: ${{ steps.pending.outputs.pending }}
       payload-inputs-artifact-id: ${{ steps.transfer.outputs.artifact-id }}
     steps:
       - name: Check out workflow source history
@@ -83,7 +84,7 @@ jobs:
         run: git checkout --detach "$SOURCE_SHA"
       - name: Read the centrally configured component tag prefix
         id: configuration
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@98564be3f56c8b8fac359e28948e36811a319c78
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@d72f15ae3e4c7fb626247f4d8d6d2403da65e16e
         with:
           mode: configuration
           source-sha: ${{ steps.source.outputs.source-sha }}
@@ -98,7 +99,7 @@ jobs:
           change-path: '. :(exclude)docs/** :(exclude).agents/** :(top,exclude)README.md :(top,exclude)AGENTS.md :(top,exclude)CONTRIBUTING.md :(top,exclude)CHANGELOG.md :(top,exclude)CODE_OF_CONDUCT.md'
       - name: Detect unchanged same-channel release inputs
         id: baseline
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@98564be3f56c8b8fac359e28948e36811a319c78
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@d72f15ae3e4c7fb626247f4d8d6d2403da65e16e
         with:
           mode: baseline
           source-sha: ${{ steps.source.outputs.source-sha }}
@@ -115,12 +116,35 @@ jobs:
           previous-version: ${{ steps.version.outputs.previous-version }}
           initial-version: ${{ steps.version.outputs.previous-version == '' && (inputs.initial-version || vars.K2_INITIAL_VERSION) || '' }}
           tag-prefix: ${{ steps.configuration.outputs.tag-prefix }}
+      - name: Identify a previously preserved stable draft
+        id: pending
+        if: inputs.channel == 'stable' && steps.channel.outputs.exists == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SELECTED_TAG: ${{ steps.channel.outputs.tag }}
+          SOURCE_SHA: ${{ steps.source.outputs.source-sha }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+          repo = os.environ['GITHUB_REPOSITORY']
+          lines = subprocess.check_output(['gh', 'api', '--paginate', f'repos/{repo}/releases?per_page=100',
+                                           '--jq', '.[] | @json'], text=True).splitlines()
+          matches = [row for line in lines if (row := json.loads(line))['tag_name'] == os.environ['SELECTED_TAG']]
+          if len(matches) > 1:
+              raise ValueError('Multiple releases use the selected stable version')
+          pending = bool(matches and matches[0]['draft'])
+          if pending and (matches[0]['prerelease'] or matches[0]['target_commitish'] != os.environ['SOURCE_SHA']):
+              raise ValueError('Existing stable draft identifies a different source; finish or retire it before preparing new source')
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write(f'pending={str(pending).lower()}\n')
+          PY
       - name: Retain unchanged version identity
         id: selected
         env:
           SELECTED_TAG: ${{ steps.channel.outputs.tag }}
           UNCHANGED_TAG: ${{ steps.baseline.outputs.unchanged-tag }}
           SELECTED_EXISTS: ${{ steps.channel.outputs.exists }}
+          SELECTED_PENDING: ${{ steps.pending.outputs.pending }}
           PREVIOUS_VERSION: ${{ steps.version.outputs.previous-version }}
           TAG_PREFIX: ${{ steps.configuration.outputs.tag-prefix }}
         run: |
@@ -130,7 +154,7 @@ jobs:
           elif [ -n "$SELECTED_TAG" ]; then
             tag="$SELECTED_TAG"
             required=true
-            if [ "$SELECTED_EXISTS" = true ]; then required=false; fi
+            if [ "$SELECTED_EXISTS" = true ] && [ "${SELECTED_PENDING:-}" != true ]; then required=false; fi
           else
             test -n "$PREVIOUS_VERSION"
             tag="$TAG_PREFIX$PREVIOUS_VERSION"
@@ -143,7 +167,7 @@ jobs:
           echo "release-required=$required" >> "$GITHUB_OUTPUT"
       - name: Reuse verified identical payload bytes
         id: reuse
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@98564be3f56c8b8fac359e28948e36811a319c78
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@d72f15ae3e4c7fb626247f4d8d6d2403da65e16e
         with:
           mode: restore
           source-sha: ${{ steps.source.outputs.source-sha }}
@@ -152,6 +176,7 @@ jobs:
           architecture: ${{ inputs.architecture }}
           changed: ${{ steps.selected.outputs.release-required }}
           force-rebuild: ${{ inputs.force-rebuild }}
+          pending-draft: ${{ steps.pending.outputs.pending }}
       - name: Stage verified bytes and provenance for the read-only build job
         env:
           REUSED: ${{ steps.reuse.outputs.reused }}
@@ -169,7 +194,8 @@ jobs:
                   shutil.copy2(asset, staging / asset.name)
           PY
       - name: Read current merged dependency declarations
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@98564be3f56c8b8fac359e28948e36811a319c78
+        if: steps.pending.outputs.pending != 'true'
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@d72f15ae3e4c7fb626247f4d8d6d2403da65e16e
         with:
           mode: metadata
           source-sha: ${{ steps.source.outputs.source-sha }}
@@ -188,7 +214,7 @@ jobs:
           retention-days: 1
 
   prepare:
-    name: Prepare component payload
+    name: Prepare component payload ${{ needs.resolve.outputs.tag }}
     needs: resolve
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -200,6 +226,7 @@ jobs:
       source-sha: ${{ needs.resolve.outputs.source-sha }}
       tag: ${{ needs.resolve.outputs.tag }}
       release-required: ${{ needs.resolve.outputs.release-required }}
+      pending-draft: ${{ needs.resolve.outputs.pending-draft }}
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
       artifact-sha256: ${{ steps.upload.outputs.artifact-digest }}
     steps:
@@ -246,7 +273,8 @@ jobs:
           version: ${{ needs.resolve.outputs.tag }}
           package-version: ${{ needs.resolve.outputs.version }}
       - name: Record candidate identity, dependencies, and release notes
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@98564be3f56c8b8fac359e28948e36811a319c78
+        if: needs.resolve.outputs.pending-draft != 'true'
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@d72f15ae3e4c7fb626247f4d8d6d2403da65e16e
         with:
           mode: finalize
           metadata-file: candidate-inputs/release-metadata.json
@@ -277,3 +305,36 @@ jobs:
                                  ('Reused payload', 'REUSED'), ('Request', 'REQUEST_ID')]:
                   report.write(f'{label}: `{os.environ[key]}`\n\n')
           PY
+
+  draft:
+    name: Preserve verified draft ${{ needs.prepare.outputs.tag }}
+    needs: prepare
+    if: needs.prepare.outputs.release-required == 'true' && needs.prepare.outputs.pending-draft != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+      pull-requests: read
+    steps:
+      - name: Check out trusted shared release tooling
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: carmanspb/k2-unlocked-package-feed
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+      - name: Download exact verified component assets
+        uses: actions/download-artifact@v7
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.artifact-id }}
+          merge-multiple: true
+          path: release-assets
+      - name: Preserve prepared assets without publishing or tagging
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE: ${{ inputs.package }}
+          CHANNEL: ${{ inputs.channel }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          SOURCE_SHA: ${{ needs.prepare.outputs.source-sha }}
+          ARTIFACT_DIGEST: ${{ needs.prepare.outputs.artifact-sha256 }}
+        run: python3 scripts/publish_prepared_components.py draft --work release-assets

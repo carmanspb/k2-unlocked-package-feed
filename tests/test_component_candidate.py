@@ -197,6 +197,58 @@ class CandidateTests(unittest.TestCase):
         self.assertEqual(result['reused_from']['release_id'], 77)
         self.assertEqual(result['expected_payload_sha256'], hashlib.sha256(payload).hexdigest())
 
+    def test_untagged_alpha_draft_is_restored_from_release_listing(self):
+        version = 'v1.0.0-alpha.1'
+        identity = candidate.fingerprint(self.source, version, 'example', 'noarch')
+        archive, _, _ = self.artifact()
+        with zipfile.ZipFile(archive) as bundle:
+            manifest = json.loads(bundle.read('component-manifest.json'))
+            payload = bundle.read('component.tar.gz')
+        manifest['release_tag'] = version
+        manifest['input_sha256'] = identity
+        manifest['packages']['example']['release_tag'] = version
+        release = {'draft': True, 'tag_name': version, 'id': 77, 'target_commitish': self.source,
+                   'assets': [{'name': 'release-notes.md'}]}
+        metadata = {'schema_version': 1, 'repository': 'owner/repo', 'release_tag': version,
+                    'commit': self.source, 'requires': []}
+
+        def request(repository, endpoint):
+            if endpoint.startswith('releases/tags/'):
+                raise subprocess.CalledProcessError(1, 'gh')
+            return [release]
+
+        def download(repo, assets, name, destination):
+            content = {'component-manifest.json': json.dumps(manifest).encode(),
+                       'release-metadata.json': json.dumps(metadata).encode(),
+                       'release-notes.md': b'Original notes', 'component.tar.gz': payload}
+            destination.write_bytes(content[name])
+            return {'id': 88}
+
+        with patch.object(candidate, 'release_asset', side_effect=download):
+            provenance = candidate.restore_release('owner/repo', self.source, version, 'example',
+                'noarch', identity, self.root / 'restored', request)
+        self.assertEqual(provenance['release_notes'], 'Original notes')
+        self.assertEqual((self.root / 'restored/component.tar.gz').read_bytes(), payload)
+
+    def test_pending_stable_draft_restores_exact_candidate_files(self):
+        archive, _, _ = self.artifact()
+        with zipfile.ZipFile(archive) as bundle:
+            contents = {name: bundle.read(name) for name in bundle.namelist()}
+        manifest = json.loads(contents['component-manifest.json'])
+        manifest['release_required'] = True
+        contents['component-manifest.json'] = json.dumps(manifest).encode()
+        release = {'draft': True, 'prerelease': False, 'tag_name': 'v1.0.0', 'id': 77,
+                   'target_commitish': self.source,
+                   'assets': [{'name': name, 'digest': 'sha256:' + hashlib.sha256(data).hexdigest()}
+                              for name, data in contents.items()]}
+        def download(repo, assets, name, destination):
+            destination.write_bytes(contents[name])
+            return {'id': 88}
+        with patch.object(candidate, 'release_asset', side_effect=download):
+            candidate.restore_release('owner/repo', self.source, 'v1.0.0', 'example', 'noarch',
+                                      self.identity, self.root / 'restored', lambda *args: release, pending=True)
+        self.assertEqual({path.name: path.read_bytes() for path in (self.root / 'restored').iterdir()}, contents)
+
     def test_unchanged_source_fails_if_no_verified_payload_survives(self):
         with patch.object(candidate, 'restore_release', return_value=None), \
                 patch.object(candidate, 'restore', return_value=None):
