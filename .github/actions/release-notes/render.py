@@ -17,7 +17,7 @@ CATEGORIES = {
 EXCLUDED = {"documentation", "repository", "ci", "testing", "refactoring",
             "dependencies", "maintenance", "skip-changelog"}
 HEADING = re.compile(r"^## (.+?)\s*$")
-COMMIT_PREFIX = re.compile(r"^[a-z]+(?:\([^\r\n]+\))?!?:\s+")
+COMMIT_PREFIX = re.compile(r"^[a-z]+(?:\([^)\r\n]+\))?!?:\s+")
 
 
 def run(*args):
