@@ -81,3 +81,8 @@ refuses changed notes, conflicting tags, or replaced bytes. It verifies the
 complete uploaded asset set before publishing stable. Rerun the same inputs
 after an interrupted upload. Resolve a conflicting version through release
 planning; the workflow does not overwrite it.
+
+Saved assembly artifact IDs must include their matching successful
+`assembly-run-attempt`. The Root finalizer stores and forwards both
+automatically. Calls without a saved artifact select the current successful
+attempt; they do not assign a later attempt to a saved artifact ID.

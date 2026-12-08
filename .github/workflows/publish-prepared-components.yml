@@ -11,7 +11,7 @@ on:
         type: string
         default: ''
       assembly-run-attempt:
-        description: Persisted successful assembly workflow attempt
+        description: Successful attempt required with a saved assembly artifact ID
         type: string
         default: ''
       assembly-artifact-id:
