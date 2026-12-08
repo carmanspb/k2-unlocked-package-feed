@@ -278,10 +278,6 @@ class CandidateTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
 
 
-if __name__ == '__main__':
-    unittest.main()
-
-
     def test_fork_manifest_separates_numeric_version_from_exact_release_tag(self):
         assets = self.root / 'release-assets'
         assets.mkdir()
@@ -306,3 +302,7 @@ if __name__ == '__main__':
             selected = candidate.unchanged_release('owner/repo', self.source, 'alpha', 'example',
                 'noarch', lambda *args: releases, prefix='k2-v')
         self.assertEqual(selected, 'v1.0.0-alpha.4')
+
+
+if __name__ == '__main__':
+    unittest.main()
