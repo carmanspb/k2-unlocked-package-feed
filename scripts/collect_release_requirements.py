@@ -5,6 +5,10 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from release_history import baseline_commit
 
 NAME = r"k2-unlocked(?:-[a-z0-9]+)*"
 PACKAGE = r"[a-z0-9]+(?:-[a-z0-9]+)*"
@@ -25,7 +29,7 @@ def requirements(repository, number, body):
         yield match["consumer"], match["provider"], int(match["pull_request"])
 
 
-def collect(checkout, repository, commit, previous=None, start_commit=None):
+def collect(checkout, repository, commit, previous=None, start_commit=None, *, refresh=False):
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError("Provide the full source commit SHA")
     active = set()
@@ -48,7 +52,8 @@ def collect(checkout, repository, commit, previous=None, start_commit=None):
             ["git", "-C", str(checkout), "merge-base", "--is-ancestor", base, commit],
             check=True,
         )
-        revision = f"{base}..{commit}"
+        if not refresh:
+            revision = f"{base}..{commit}"
     commits = set(subprocess.check_output(
         ["git", "-C", str(checkout), "rev-list", revision],
         text=True,
@@ -67,49 +72,66 @@ def collect(checkout, repository, commit, previous=None, start_commit=None):
     ]
 
 
-def release_baseline(checkout, repository, commit, starting_tag, target_tag):
-    response = subprocess.check_output(
-        ["gh", "api", "--paginate", f"repos/{repository}/releases", "--jq", ".[] | @json"],
-        text=True,
-    )
-    releases = [
-        release for line in response.splitlines()
-        if not (release := json.loads(line))["draft"]
-    ]
-    if any(release["tag_name"] == target_tag for release in releases):
-        raise ValueError(f"Release {target_tag} is already published")
+def baseline_releases(records, starting_tag, target_tag, allow_existing_version):
+    published = [release for release in records if not release['draft']]
+    existing = [release for release in records if release['tag_name'] == target_tag]
+    if allow_existing_version and existing:
+        if len(existing) != 1 or (starting_tag and starting_tag != target_tag):
+            raise ValueError('Existing version requires its one exact target metadata baseline')
+        return existing, True
+    if any(release['tag_name'] == target_tag for release in published):
+        raise ValueError(f'Release {target_tag} is already published')
     if starting_tag:
-        releases = [release for release in releases if release["tag_name"] == starting_tag]
-        if not releases:
-            raise ValueError(f"{starting_tag} is not a published release")
+        published = [release for release in published if release['tag_name'] == starting_tag]
+        if not published:
+            raise ValueError(f'{starting_tag} is not a published release')
     else:
-        releases = [release for release in releases if not release["prerelease"]]
-    for release in sorted(releases, key=lambda item: item["published_at"], reverse=True):
-        tag = release["tag_name"]
-        base = subprocess.check_output(
-            ["git", "-C", str(checkout), "rev-parse", f"refs/tags/{tag}^{{commit}}"], text=True
-        ).strip()
-        if subprocess.run(
-            ["git", "-C", str(checkout), "merge-base", "--is-ancestor", base, commit],
-            check=False,
-        ).returncode != 0:
-            if starting_tag:
-                raise ValueError(f"{tag} is not an ancestor of {commit}")
+        published = [release for release in published if not release['prerelease']]
+    return sorted(published, key=lambda item: item['published_at'], reverse=True), bool(starting_tag)
+
+
+def released_source(checkout, release):
+    if release['draft']:
+        source = release['target_commitish']
+        if not isinstance(source, str) or not re.fullmatch(r'[0-9a-f]{40}', source):
+            raise ValueError('Existing draft requires an exact immutable source commit')
+        subprocess.run(['git', '-C', str(checkout), 'cat-file', '-e', source + '^{commit}'], check=True)
+        return source
+    return subprocess.check_output(
+        ['git', '-C', str(checkout), 'rev-parse', f"refs/tags/{release['tag_name']}^{{commit}}"], text=True
+    ).strip()
+
+
+def prior_metadata(checkout, repository, release, released):
+    if not any(asset['name'] == 'release-metadata.json' for asset in release['assets']):
+        return None
+    previous = json.loads(subprocess.check_output(
+        ['gh', 'release', 'download', release['tag_name'], '--repo', repository,
+         '--pattern', 'release-metadata.json', '--output', '-'], text=True))
+    if (previous.get('schema_version') != 1 or previous.get('repository') != repository
+            or previous.get('release_tag') != release['tag_name']
+            or not re.fullmatch(r'[0-9a-f]{40}', previous.get('commit', ''))
+            or not isinstance(previous.get('requires'), list)):
+        raise ValueError(f"Invalid prior metadata for {release['tag_name']}")
+    if baseline_commit(checkout, previous['commit'], released) is None:
+        raise ValueError('Prior metadata source differs from its verified release history')
+    return previous
+
+
+def release_baseline(checkout, repository, commit, starting_tag, target_tag, *, allow_existing_version=False):
+    response = subprocess.check_output(
+        ['gh', 'api', '--paginate', f'repos/{repository}/releases', '--jq', '.[] | @json'], text=True)
+    records = [json.loads(line) for line in response.splitlines()]
+    selected, strict = baseline_releases(records, starting_tag, target_tag, allow_existing_version)
+    for release in selected:
+        released = released_source(checkout, release)
+        base = baseline_commit(checkout, released, commit)
+        if base is None:
+            if strict:
+                raise ValueError(f"{release['tag_name']} has no equivalent released baseline in {commit}")
             continue
-        previous = None
-        if any(asset["name"] == "release-metadata.json" for asset in release["assets"]):
-            previous = json.loads(subprocess.check_output(
-                ["gh", "release", "download", tag, "--repo", repository,
-                 "--pattern", "release-metadata.json", "--output", "-"], text=True
-            ))
-            if previous["release_tag"] != tag:
-                raise ValueError(f"Invalid prior metadata for {tag}")
-            subprocess.run(
-                ["git", "-C", str(checkout), "merge-base", "--is-ancestor", previous["commit"], base],
-                check=True,
-            )
-        return tag, base, previous
-    return "", None, None
+        return release['tag_name'], base, prior_metadata(checkout, repository, release, released)
+    return '', None, None
 
 
 if __name__ == "__main__":
@@ -120,16 +142,22 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--release-tag", required=True)
     parser.add_argument("--starting-tag", default="")
+    parser.add_argument("--allow-existing-version", action="store_true",
+                        help="Read the exact existing version baseline without publishing or changing it")
     args = parser.parse_args()
     tag, base, previous = release_baseline(
-        args.checkout, args.repository, args.commit, args.starting_tag, args.release_tag
+        args.checkout, args.repository, args.commit, args.starting_tag, args.release_tag,
+        allow_existing_version=args.allow_existing_version
     )
     # A legacy release has no reviewed dependency list. Reconstruct it once.
-    args.output.write_text(json.dumps({
+    metadata = {
         "schema_version": 1,
         "repository": args.repository,
         "release_tag": args.release_tag,
         "starting_tag": tag,
         "commit": args.commit,
-        "requires": collect(args.checkout, args.repository, args.commit, previous, base if previous else None),
-    }, indent=2) + "\n")
+        "requires": collect(args.checkout, args.repository, args.commit, previous, base if previous else None, refresh=True),
+    }
+    if previous:
+        metadata.update(source_metadata_commit=previous["commit"], source_metadata_requires=previous["requires"])
+    args.output.write_text(json.dumps(metadata, indent=2) + "\n")
