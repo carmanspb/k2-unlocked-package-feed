@@ -1,0 +1,120 @@
+name: Review package dependencies
+on:
+  workflow_call:
+    inputs:
+      sources-artifact:
+        description: Artifact containing package-sources.json for the complete feed
+        type: string
+        required: true
+      builder-image:
+        description: Pinned Alpine image digest selected for this feed
+        type: string
+        required: true
+      tooling-ref:
+        description: Immutable Package Feed commit containing dependency planning scripts
+        type: string
+        default: 10504f2bbfe6e29dccaf58b0175c42e5a133753d
+    secrets:
+      K2_RELEASE_APP_PRIVATE_KEY:
+        description: Optional GitHub App key for cross-repository source reads
+        required: false
+    outputs:
+      artifact-id:
+        description: Immutable artifact ID of the approved plan
+        value: ${{ jobs.approve.outputs.artifact-id }}
+      digest:
+        description: Canonical digest binding the reviewed dependency map and sources
+        value: ${{ jobs.approve.outputs.digest }}
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+jobs:
+  plan:
+    name: Resolve and display complete package dependencies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      RELEASE_APP_CONFIGURED: ${{ vars.K2_RELEASE_APP_ID != '' && secrets.K2_RELEASE_APP_PRIVATE_KEY != '' }}
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      digest: ${{ steps.resolve.outputs.digest }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: carmanspb/k2-unlocked-package-feed
+          ref: ${{ inputs.tooling-ref }}
+          persist-credentials: false
+      - name: Select dependency source repositories
+        id: repositories
+        run: |
+          python3 - <<'PYCODE'
+          import os, tomllib
+          from pathlib import Path
+          projects = tomllib.loads(Path('config/projects.toml').read_text())['projects']
+          names = {'k2-unlocked-platform', os.environ['GITHUB_REPOSITORY'].split('/')[1]}
+          for project in projects.values():
+              owner, name = project['repository'].split('/')
+              if owner != os.environ['GITHUB_REPOSITORY_OWNER']:
+                  raise ValueError('Dependency repositories must belong to the release owner')
+              names.add(name)
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write('names=' + ','.join(sorted(names)) + '\n')
+          PYCODE
+      - name: Read dependency sources with a scoped GitHub App token
+        if: env.RELEASE_APP_CONFIGURED == 'true'
+        id: access
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ vars.K2_RELEASE_APP_ID }}
+          private-key: ${{ secrets.K2_RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ steps.repositories.outputs.names }}
+          permission-contents: read
+          permission-pull-requests: read
+          permission-environments: read
+      - name: Require an explicit reviewer for dependency approval
+        env:
+          GH_TOKEN: ${{ steps.access.outputs.token || github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/environments/release-dependencies" \
+            --jq '.protection_rules | any(.type == "required_reviewers" and (.reviewers | length > 0))' \
+            | grep -Fx true
+      - uses: actions/download-artifact@v7
+        with:
+          name: ${{ inputs.sources-artifact }}
+          path: selected
+      - name: Resolve dependencies without generating APKs
+        id: resolve
+        env:
+          GH_TOKEN: ${{ steps.access.outputs.token || github.token }}
+          BUILDER_IMAGE: ${{ inputs.builder-image }}
+        run: |
+          digest=$(python3 -B scripts/plan_dependencies.py \
+            --sources selected/package-sources.json --builder-image "$BUILDER_IMAGE" \
+            --output dependency-plan.json)
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+          {
+            echo '## Review package dependencies before APK generation'
+            printf 'Plan digest: `%s`\n' "$digest"
+            echo '```json'
+            python3 -m json.tool dependency-plan.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v6
+        id: upload
+        with:
+          name: dependency-plan
+          path: dependency-plan.json
+          if-no-files-found: error
+  approve:
+    name: Approve the resolved dependency map
+    needs: plan
+    runs-on: ubuntu-latest
+    environment: release-dependencies
+    outputs:
+      artifact-id: ${{ needs.plan.outputs.artifact-id }}
+      digest: ${{ needs.plan.outputs.digest }}
+    steps:
+      - name: Pass the reviewed input identity to APK preparation
+        run: echo 'Dependency review completed.'

@@ -1,0 +1,126 @@
+# Prepare an approved candidate APK feed
+
+For release workflow maintainers, this guide describes the source selection and
+dependency approval contract for `.github/workflows/prepare-release.yml`. The
+workflow builds affected APKs, reuses unchanged APKs from an explicit baseline,
+and signs the complete repository for firmware assembly.
+
+## Before you begin
+
+Configure `APK_SIGNING_PRIVATE_KEY` in the existing `package-signing` environment.
+For cross-repository source and artifact access,
+configure `K2_RELEASE_APP_ID` as a repository variable and
+`K2_RELEASE_APP_PRIVATE_KEY` as a repository secret. Install the App on Package
+Feed, Platform, and every configured component repository, with Actions,
+Contents, Pull requests, and Environments read access. The workflow mints
+separate scoped tokens for source verification, dependency planning, and APK
+preparation. GitHub's workflow token alone cannot download other repositories'
+Actions artifacts, including public artifacts.
+
+Obtain a verified candidate descriptor for each changed component and Platform
+from its preparation workflow. See [candidate build inputs](candidate-build-inputs.md)
+for the descriptor fields and artifact checks.
+
+## Select the complete source set
+
+The selection JSON uses these fields:
+
+| Field | Value |
+| --- | --- |
+| `schema_version` | `1` |
+| `channel` | `alpha`, `beta`, or `stable` |
+| `platform.version` | Exact Platform version without `v` |
+| `platform.source` | Verified Platform candidate descriptor |
+| `platform.release_tag` | Exact published tag, instead of `platform.source`; prerelease baselines are accepted for alpha/beta feeds |
+| `components` | Every project from `config/projects.toml` |
+| `components.PROJECT` | Candidate descriptor, or an object containing `release_tag` for an explicitly pinned unchanged published component; prerelease baselines are accepted for alpha/beta feeds |
+| `previous_feed` | Optional object with the signed bundle's `sha256`, a verified Feed `source` descriptor, and/or an exact durable `release_tag` |
+| `history` | Optional package-to-prior-entries map for dependency version floors |
+
+Use candidates from `develop` for alpha and beta, or `main` for stable.
+Stable selections cannot contain prerelease Platform or package versions.
+Each Platform Services candidate includes the complete configured service set,
+with independently versioned payloads and their original source checksums.
+
+To collect verified source identities before dependency review, run:
+
+```sh
+python3 scripts/collect_candidate_sources.py \
+  --selection candidate-selection.json --output candidate-sources.json
+```
+
+The output contains the selected Platform identity, complete package inventory,
+dependency declarations, and optional history and previous feed identity. This
+step verifies downloaded candidate payloads and does not build APKs. To force a
+complete APK rebuild for troubleshooting, omit `previous_feed` before collecting
+and approving the sources.
+
+## Reuse a prior signed feed
+
+For `previous_feed`, select the exact signed bundle checksum. To reuse an
+unpublished feed, also provide its verified Feed Actions descriptor as `source`.
+You can include the exact `release_tag` as a durable fallback for an expired or
+removed CI artifact. Legacy selections can use `release_tag` and `sha256` alone.
+
+An isolated job reads the prior bundle with own-repository Actions read and
+Contents write permissions, so it can retrieve the exact draft release when
+needed. It never selects the latest release. A fallback release must identify
+the same Feed control commit when a CI source descriptor is present. Invalid
+run provenance, mismatched digests, or access errors fail preparation.
+
+The build job receives the verified baseline as a same-run artifact with read
+permissions. After dependency approval it checks the bundle checksum against
+the approved source map before reusing any APK. To inspect a baseline locally,
+run:
+
+```sh
+python3 scripts/read_previous_feed.py --selection candidate-selection.json \
+  --output previous/apk-feed.tar.gz
+```
+
+## Approve the dependency plan
+
+Send the complete selection to **Prepare candidate APK feed** on Package
+Feed's `main` branch as `selection-json`. The workflow collects the verified
+sources and pins the Alpine builder, then calls the centralized dependency
+planner. It displays the complete package versions, sources, checksums, and
+resolved runtime dependencies before the `release-dependencies` environment
+approval. Configure that environment with at least one required reviewer;
+preparation fails if the reviewer requirement is absent.
+
+Approve the displayed dependency plan in that environment. The protected job
+returns the exact plan artifact ID and its canonical JSON SHA-256 to APK
+preparation. Dispatch callers cannot supply an approval claim or skip the gate.
+There is one dependency review per preparation run.
+
+After approval, the workflow downloads that exact plan artifact, fetches and
+verifies the selected sources again, and requires their complete source map to
+match the approved plan before building any APK. Changed inputs require a
+fresh preparation run and dependency review.
+
+For local verification with an already approved plan, run:
+
+```sh
+python3 scripts/build_feed.py --platform-version PLATFORM_VERSION \
+  --candidate-selection candidate-selection.json \
+  --approved-plan approved-plan.json --approved-digest APPROVED_DIGEST \
+  --output unsigned-apk-feed.tar.gz
+```
+
+Replace `PLATFORM_VERSION` with the selected Platform version and
+`APPROVED_DIGEST` with the reviewed plan's canonical SHA-256.
+
+## Verify the signed result
+
+Confirm that the workflow succeeds and returns the `candidate-apk-feed` artifact
+containing `apk-feed.tar.gz` and `apk-feed.tar.gz.sha256`. Record its run ID,
+artifact ID, and artifact digest for the firmware assembly source descriptor.
+The bundle manifest records the approved plan digest, source map, package
+checksums, and compatible Platform bases. Signature verification uses the
+existing production key. This workflow creates no GitHub Release or tag.
+
+To verify the candidate builder's approval and payload checks, run:
+
+```sh
+python3 -B -m unittest discover -s tests -p 'test_candidate*.py'
+```

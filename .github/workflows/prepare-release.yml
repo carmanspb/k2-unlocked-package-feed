@@ -1,0 +1,229 @@
+name: Prepare candidate APK feed
+run-name: Prepare and approve candidate APK feed
+on:
+  workflow_dispatch:
+    inputs:
+      selection-json:
+        description: Complete candidate selection JSON, including unchanged components
+        type: string
+        required: true
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+concurrency:
+  group: prepare-candidate-apk-feed
+  cancel-in-progress: false
+jobs:
+  sources:
+    name: Verify complete candidate source selection
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      builder-image: ${{ steps.sources.outputs.builder-image }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Read complete candidate selection
+        env:
+          SELECTION_JSON: ${{ inputs.selection-json }}
+        run: |
+          [[ "$GITHUB_REF" == refs/heads/main ]]
+          python3 - <<'PYCODE'
+          import json, os
+          from pathlib import Path
+          Path('candidate-selection.json').write_text(json.dumps(json.loads(os.environ['SELECTION_JSON'])))
+          PYCODE
+      - name: Select component repositories for read access
+        id: repositories
+        run: |
+          python3 - <<'PYCODE'
+          import os, tomllib
+          from pathlib import Path
+          projects = tomllib.loads(Path('config/projects.toml').read_text())['projects']
+          names = {'k2-unlocked-platform', 'k2-unlocked-package-feed'}
+          for project in projects.values():
+              owner, name = project['repository'].split('/')
+              if owner != os.environ['GITHUB_REPOSITORY_OWNER']:
+                  raise ValueError('Candidate repositories must belong to the release owner')
+              names.add(name)
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write('names=' + ','.join(sorted(names)) + '\n')
+          PYCODE
+      - name: Read selected candidate artifacts with a scoped GitHub App token
+        id: access
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ vars.K2_RELEASE_APP_ID }}
+          private-key: ${{ secrets.K2_RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ steps.repositories.outputs.names }}
+          permission-actions: read
+          permission-contents: read
+          permission-pull-requests: read
+      - name: Verify selected payloads and collect their source identities
+        id: sources
+        env:
+          GH_TOKEN: ${{ steps.access.outputs.token }}
+        run: |
+          python3 scripts/collect_candidate_sources.py --selection candidate-selection.json \
+            --output package-sources.json --builder-image-output builder-image.txt
+          printf 'builder-image=%s\n' "$(cat builder-image.txt)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: candidate-package-sources
+          path: |
+            package-sources.json
+            candidate-selection.json
+          if-no-files-found: error
+  review:
+    name: Resolve and approve complete dependencies
+    needs: sources
+    uses: carmanspb/k2-unlocked-package-feed/.github/workflows/review-dependencies.yml@7f86e0ee731c9e4facbfdb6cba40c7f56123524a
+    with:
+      sources-artifact: candidate-package-sources
+      builder-image: ${{ needs.sources.outputs.builder-image }}
+    secrets: inherit
+  previous:
+    name: Retrieve the exact approved prior signed feed
+    needs: sources
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    outputs:
+      present: ${{ steps.previous.outputs.present }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: candidate-package-sources
+      - name: Read the selected CI artifact or its exact durable release fallback
+        id: previous
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/read_previous_feed.py --selection candidate-selection.json \
+            --output previous/apk-feed.tar.gz
+      - uses: actions/upload-artifact@v6
+        if: steps.previous.outputs.present == 'true'
+        with:
+          name: previous-signed-feed
+          path: previous/apk-feed.tar.gz
+          if-no-files-found: error
+  build:
+    name: Reverify approved inputs and build affected APKs
+    needs: [sources, review, previous]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: candidate-package-sources
+      - uses: actions/download-artifact@v7
+        if: needs.previous.outputs.present == 'true'
+        with:
+          name: previous-signed-feed
+          path: previous
+      - name: Download the exact approved dependency plan
+        uses: actions/download-artifact@v7
+        with:
+          artifact-ids: ${{ needs.review.outputs.artifact-id }}
+          merge-multiple: true
+          path: approved
+      - name: Select component repositories for read access
+        id: repositories
+        run: |
+          python3 - <<'PYCODE'
+          import os, tomllib
+          from pathlib import Path
+          projects = tomllib.loads(Path('config/projects.toml').read_text())['projects']
+          names = {'k2-unlocked-platform', 'k2-unlocked-package-feed'}
+          for project in projects.values():
+              owner, name = project['repository'].split('/')
+              if owner != os.environ['GITHUB_REPOSITORY_OWNER']:
+                  raise ValueError('Candidate repositories must belong to the release owner')
+              names.add(name)
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write('names=' + ','.join(sorted(names)) + '\n')
+          PYCODE
+      - name: Read selected candidate artifacts with a scoped GitHub App token
+        id: access
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ vars.K2_RELEASE_APP_ID }}
+          private-key: ${{ secrets.K2_RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ steps.repositories.outputs.names }}
+          permission-actions: read
+          permission-contents: read
+          permission-pull-requests: read
+      - name: Verify sources again and prepare the approved APK repository
+        env:
+          GH_TOKEN: ${{ steps.access.outputs.token }}
+          APPROVED_DIGEST: ${{ needs.review.outputs.digest }}
+          BUILDER_IMAGE: ${{ needs.sources.outputs.builder-image }}
+          PREVIOUS_PRESENT: ${{ needs.previous.outputs.present }}
+        run: |
+          args=()
+          if [[ "$PREVIOUS_PRESENT" == true ]]; then args+=(--previous-bundle previous/apk-feed.tar.gz); fi
+          version=$(python3 -c 'import json; print(json.load(open("candidate-selection.json"))["platform"]["version"])')
+          python3 scripts/build_feed.py --platform-version "$version" \
+            --candidate-selection candidate-selection.json --approved-plan approved/dependency-plan.json \
+            --approved-digest "$APPROVED_DIGEST" --builder-image "$BUILDER_IMAGE" \
+            --output unsigned-apk-feed.tar.gz "${args[@]}"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: unsigned-candidate-apk-feed
+          path: unsigned-apk-feed.tar.gz
+          if-no-files-found: error
+  sign:
+    name: Sign and verify candidate APK repository
+    needs: [build, review]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: package-signing
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: unsigned-candidate-apk-feed
+      - name: Sign candidate repository
+        env:
+          APK_SIGNING_PRIVATE_KEY: ${{ secrets.APK_SIGNING_PRIVATE_KEY }}
+        run: |
+          key="$RUNNER_TEMP/k2-apk-signing.pem"
+          trap 'rm -f "$key"' EXIT
+          umask 077
+          [[ -n "$APK_SIGNING_PRIVATE_KEY" ]]
+          printf '%s\n' "$APK_SIGNING_PRIVATE_KEY" > "$key"
+          unset APK_SIGNING_PRIVATE_KEY
+          umask 022
+          python3 scripts/sign_feed.py --bundle unsigned-apk-feed.tar.gz \
+            --private-key "$key" --output apk-feed.tar.gz
+          sha256sum apk-feed.tar.gz > apk-feed.tar.gz.sha256
+      - uses: actions/upload-artifact@v6
+        id: upload
+        with:
+          name: candidate-apk-feed
+          path: |
+            apk-feed.tar.gz
+            apk-feed.tar.gz.sha256
+          if-no-files-found: error
+      - name: Record immutable signed artifact identity
+        env:
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.upload.outputs.artifact-digest }}
+          APPROVED_DIGEST: ${{ needs.review.outputs.digest }}
+        run: |
+          printf 'Signed candidate artifact `%s`, SHA-256 `%s`\n' "$ARTIFACT_ID" "$ARTIFACT_DIGEST" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Approved dependency plan SHA-256 `%s`\n' "$APPROVED_DIGEST" >> "$GITHUB_STEP_SUMMARY"
