@@ -27,8 +27,11 @@ stable preparations use `main`. Selecting Platform adds its preparation run.
 An approved Platform major must be an exact `X.0.0` version and requires explicit
 Platform selection. Initial versions remain source repository migration settings.
 
-Configure the caller's `K2_RELEASE_APP_ID` variable and pass the
-`K2_RELEASE_APP_PRIVATE_KEY` secret. The dispatch job requests Actions write only
+Configure the caller's `K2_RELEASE_APP_ID` variable and store
+`K2_RELEASE_APP_PRIVATE_KEY` in its `release-orchestration` environment. Restrict
+that environment to `main` and leave reviewer approval disabled, so access is
+automatic for the trusted coordinator. The optional workflow-call secret remains
+available for callers with an existing protected credential setup. The dispatch job requests Actions write only
 on selected source repositories. Each wait job requests Actions read only.
 The caller also needs contents and Actions read permission for the shared
 workflow checkout and its own checkpoint artifacts.

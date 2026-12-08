@@ -12,7 +12,7 @@ on:
         default: 56ab77280294747da1341def64d5ca66c0c66171
     secrets:
       K2_RELEASE_APP_PRIVATE_KEY:
-        required: true
+        required: false
     outputs:
       artifact-id:
         description: Checkpoint artifact containing exact preparation workflow run IDs
@@ -25,6 +25,7 @@ permissions:
   actions: read
 jobs:
   start:
+    environment: release-orchestration
     name: Start or resume selected preparation runs
     runs-on: ubuntu-24.04
     timeout-minutes: 15
