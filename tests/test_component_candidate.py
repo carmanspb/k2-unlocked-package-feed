@@ -238,15 +238,16 @@ class CandidateTests(unittest.TestCase):
         manifest['release_required'] = True
         contents['component-manifest.json'] = json.dumps(manifest).encode()
         release = {'draft': True, 'prerelease': False, 'tag_name': 'v1.0.0', 'id': 77,
-                   'target_commitish': self.source,
+                   'target_commitish': self.source, 'body': 'Owner edited notes',
                    'assets': [{'name': name, 'digest': 'sha256:' + hashlib.sha256(data).hexdigest()}
-                              for name, data in contents.items()]}
+                              for name, data in contents.items() if name != 'release-notes.md']}
         def download(repo, assets, name, destination):
             destination.write_bytes(contents[name])
             return {'id': 88}
         with patch.object(candidate, 'release_asset', side_effect=download):
             candidate.restore_release('owner/repo', self.source, 'v1.0.0', 'example', 'noarch',
                                       self.identity, self.root / 'restored', lambda *args: release, pending=True)
+        contents['release-notes.md'] = b'Owner edited notes'
         self.assertEqual({path.name: path.read_bytes() for path in (self.root / 'restored').iterdir()}, contents)
 
     def test_unchanged_source_fails_if_no_verified_payload_survives(self):

@@ -71,8 +71,8 @@ def render(template, pulls, repository, tag, starting_tag, highlights=""):
             kind = "feat"
         text = header["title"] if header and (header["kind"] in CATEGORIES or kind == "breaking") else title
         sections[CATEGORIES[kind]].append("- " + text)
-    parts = [f"## {heading}\n\n" + "\n".join(lines)
-             for heading, lines in sections.items() if lines]
+    parts = [(f"## {heading}\n\n" + "\n".join(lines)).rstrip()
+             for heading, lines in sections.items()]
     base = f"https://github.com/{repository}"
     url = (f"{base}/compare/{quote(starting_tag, safe='')}...{quote(tag, safe='')}"
            if starting_tag else f"{base}/commits/{quote(tag, safe='')}")

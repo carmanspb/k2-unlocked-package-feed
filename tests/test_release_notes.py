@@ -17,7 +17,7 @@ def pr(number, title, labels, commit="a" * 40, body=""):
 
 
 class ReleaseNotesTests(unittest.TestCase):
-    def test_template_filters_internal_changes_and_omits_empty_sections(self):
+    def test_template_filters_internal_changes_and_retains_empty_sections(self):
         notes = NOTES.render(NOTES.TEMPLATE.read_text(), [
             pr(1, "feat: Added a feature", []),
             pr(2, "ci: Changed the pipeline", ["feature"]),
@@ -29,7 +29,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertIn("## 🚨 Breaking Changes\n\n- Breaking change", notes)
         self.assertIn("## ✨ New Features\n\n- Added a feature", notes)
         self.assertIn("## 🐛 Bug Fixes\n\n- Fixed a problem", notes)
-        self.assertNotIn("⚡ Improvements", notes)
+        self.assertIn("## ⚡ Improvements\n\n## 🐛 Bug Fixes", notes)
         self.assertNotIn("Changed the pipeline", notes)
         self.assertIn("- Unknown category", notes)
         self.assertTrue(notes.endswith("**Full Changelog**: https://github.com/owner/project/compare/v1.1.0...v1.2.0\n"))
@@ -83,4 +83,6 @@ class ReleaseNotesTests(unittest.TestCase):
 
     def test_first_release_has_changelog_link(self):
         notes = NOTES.render(NOTES.TEMPLATE.read_text(), [], "owner/project", "v0.1.0-alpha.1", "")
-        self.assertEqual(notes, "---\n\n**Full Changelog**: https://github.com/owner/project/commits/v0.1.0-alpha.1\n")
+        self.assertTrue(notes.endswith("---\n\n**Full Changelog**: https://github.com/owner/project/commits/v0.1.0-alpha.1\n"))
+        for heading in ("Highlights", *NOTES.CATEGORIES.values()):
+            self.assertIn(f"## {heading}\n", notes)

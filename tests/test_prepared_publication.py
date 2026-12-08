@@ -275,7 +275,7 @@ class PreparedPublicationTests(unittest.TestCase):
                 self.assertTrue(draft['draft'])
                 self.assertEqual(draft['prerelease'], channel != 'stable')
                 self.assertFalse(self.tags)
-                self.assertEqual({asset['name'] for asset in draft['assets']}, set(record['checksums']))
+                self.assertEqual({asset['name'] for asset in draft['assets']}, set(record['checksums']) - {'release-notes.md'})
                 self.publish(receipt)
                 self.assertEqual(self.releases[record['repository'], record['tag']]['draft'], channel != 'stable')
                 self.tags.clear()
@@ -294,13 +294,14 @@ class PreparedPublicationTests(unittest.TestCase):
               patch.object(publisher.subprocess, 'run', side_effect=self.mutate)):
             publisher.preserve_component_draft(record['repository'], CAMERA, 'stable', record['tag'],
                 record['source']['source_commit'], record['source']['sha256'], Path(record['assets']))
+        self.releases[record['repository'], record['tag']]['body'] = 'Edited release description'
         retry = deepcopy(record)
         retry['source']['sha256'] = 'a' * 64
         self.commands.clear()
         self.publish({'schema_version': 1, 'releases': [retry]})
         release = self.releases[record['repository'], record['tag']]
         self.assertFalse(release['draft'])
-        self.assertEqual(release['body'], publisher.release_notes(retry))
+        self.assertEqual(release['body'], 'Edited release description')
         self.assertFalse(any(command[4].startswith('https://uploads.github.com/') for command in self.commands))
 
     def test_services_draft_uses_same_shared_publisher_and_no_tags(self):
@@ -320,7 +321,7 @@ class PreparedPublicationTests(unittest.TestCase):
                 source['source_commit'], source['sha256'], Path(record['assets']))
         self.assertTrue(draft['draft'])
         self.assertFalse(self.tags)
-        self.assertEqual({asset['name'] for asset in draft['assets']}, set(record['checksums']))
+        self.assertEqual({asset['name'] for asset in draft['assets']}, set(record['checksums']) - {'release-notes.md'})
 
     def test_stable_uses_canonical_tags_and_publishes_after_verified_uploads(self):
         self.channel = 'stable'
@@ -404,7 +405,7 @@ class PreparedPublicationTests(unittest.TestCase):
         self.assertTrue(self.commands[0][4].startswith('https://uploads.github.com/'))
         self.assertEqual(Path(self.commands[0][-1]).name, removed['name'])
 
-    def test_modified_remote_notes_or_extra_assets_are_rejected(self):
+    def test_modified_remote_notes_are_preserved_and_extra_assets_are_rejected(self):
         self.fixture()
         receipt = self.verify()
         self.publish(receipt)
@@ -417,8 +418,12 @@ class PreparedPublicationTests(unittest.TestCase):
             else:
                 self.releases[key]['assets'].append({'name': 'unexpected', 'digest': 'sha256:' + '0' * 64})
             self.commands.clear()
-            with self.assertRaisesRegex(ValueError, 'differs|differ'):
+            if field == 'body':
                 self.publish(receipt)
+                self.assertEqual(self.releases[key]['body'], original['body'] + 'changed notes')
+            else:
+                with self.assertRaisesRegex(ValueError, 'differs|differ'):
+                    self.publish(receipt)
             self.assertFalse(self.commands)
 
     def test_another_valid_zip_descriptor_cannot_replace_the_assembled_component(self):
