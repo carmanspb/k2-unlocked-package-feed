@@ -2,7 +2,7 @@ name: Reuse component candidate payload
 description: Reuse identical verified payload bytes or record a freshly built candidate
 inputs:
   mode:
-    description: baseline before allocation, restore before packaging, finalize after packaging
+    description: baseline, restore, metadata in the trusted reader, or finalize after packaging
     required: true
   source-sha:
     description: Verified effective source commit
@@ -25,6 +25,9 @@ inputs:
   force-rebuild:
     description: Ignore previous successful candidate payloads
     default: 'false'
+  metadata-file:
+    description: Trusted current-source metadata transferred from the reader job
+    default: ''
   directory:
     description: Candidate output directory
     default: release-assets
@@ -42,10 +45,12 @@ runs:
   using: composite
   steps:
     - id: candidate
+      if: inputs.mode != 'metadata'
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
         CANDIDATE_CHANNEL: ${{ inputs.channel }}
+        CANDIDATE_METADATA_FILE: ${{ inputs.metadata-file }}
         CANDIDATE_MODE: ${{ inputs.mode }}
         CANDIDATE_SOURCE: ${{ inputs.source-sha }}
         CANDIDATE_VERSION: ${{ inputs.version }}
@@ -57,7 +62,24 @@ runs:
         CANDIDATE_REPOSITORY: ${{ github.repository }}
       run: python3 "$GITHUB_ACTION_PATH/candidate.py"
     - name: Collect selected source dependencies and release notes
-      if: inputs.mode == 'finalize' && inputs.changed != 'false'
+      if: inputs.mode == 'metadata' || (inputs.mode == 'finalize' && inputs.metadata-file == '' && inputs.changed != 'false')
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        SOURCE_SHA: ${{ inputs.source-sha }}
+        RELEASE_TAG: ${{ inputs.version }}
+        CANDIDATE_DIRECTORY: ${{ inputs.directory }}
+        ALLOW_EXISTING: ${{ inputs.changed == 'false' }}
+      run: |
+        mkdir -p "$CANDIDATE_DIRECTORY"
+        options=()
+        if [ "$ALLOW_EXISTING" = true ]; then options+=(--allow-existing-version); fi
+        python3 "$GITHUB_ACTION_PATH/../../../scripts/collect_release_requirements.py" \
+          --repository "$GITHUB_REPOSITORY" --commit "$SOURCE_SHA" \
+          --release-tag "$RELEASE_TAG" --checkout "$GITHUB_WORKSPACE" "${options[@]}" \
+          --output "$CANDIDATE_DIRECTORY/release-metadata.json"
+    - name: Render current new-version release notes
+      if: (inputs.mode == 'metadata' || (inputs.mode == 'finalize' && inputs.metadata-file == '')) && inputs.changed != 'false'
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
@@ -65,10 +87,6 @@ runs:
         RELEASE_TAG: ${{ inputs.version }}
         CANDIDATE_DIRECTORY: ${{ inputs.directory }}
       run: |
-        python3 "$GITHUB_ACTION_PATH/../../../scripts/collect_release_requirements.py" \
-          --repository "$GITHUB_REPOSITORY" --commit "$SOURCE_SHA" \
-          --release-tag "$RELEASE_TAG" --checkout "$GITHUB_WORKSPACE" \
-          --output "$CANDIDATE_DIRECTORY/release-metadata.json"
         python3 "$GITHUB_ACTION_PATH/../release-notes/render.py" \
           --repository "$GITHUB_REPOSITORY" --source "$SOURCE_SHA" \
           --version "$RELEASE_TAG" > "$CANDIDATE_DIRECTORY/release-notes.md"
