@@ -379,6 +379,48 @@ def resolve_dependencies(config, services, requirements, platform_commit, provid
     }
 
 
+def dependency_groups(dependencies):
+    """Identify mutually dependent packages without deleting their requirements."""
+    graph = {name: {value.split(">=", 1)[0] for value in values}
+             for name, values in dependencies.items()}
+
+    def reachable(start):
+        visited, pending = set(), [start]
+        while pending:
+            node = pending.pop()
+            if node not in visited:
+                visited.add(node)
+                pending.extend(graph[node] - visited)
+        return visited
+
+    reach = {name: reachable(name) for name in graph}
+    groups, remaining = [], set(graph)
+    while remaining:
+        start = min(remaining)
+        group = sorted(name for name in reach[start] if start in reach[name])
+        remaining.difference_update(group)
+        if len(group) > 1 or start in graph[start]:
+            groups.append(group)
+    return groups
+
+
+def validate_dependency_groups(work, image, folder, dependencies, database):
+    """Prove the APK solver installs every member when one group member is requested."""
+    index = f"/work/{folder.relative_to(work)}/Packages.adb"
+    for group in dependency_groups(dependencies):
+        print(f"Validate coordinated APK group: {', '.join(group)}", flush=True)
+        docker(work, image, "sh", "-ec", """
+            cp -a "$1" /tmp/root
+            index="$2"
+            shift 2
+            apk --root /tmp/root --arch armv7 --repositories-file /dev/null \
+                --repository "$index" --allow-untrusted --no-network add --no-scripts "$1"
+            for package in "$@"; do
+                apk --root /tmp/root --arch armv7 --repositories-file /dev/null info --exists "$package"
+            done
+        """, "group", f"/work/{database.relative_to(work)}", index, *group)
+
+
 def compatible_platforms(releases, platform_version, selected, previous_versions=()):
     major = platform_version.split(".", 1)[0]
     compatible = {
@@ -790,6 +832,7 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
                               "reboot_required": layouts[name].get("reboot_required", False)}
         for database in ([entry["database"] for entry in platforms.values()] or [work / "platform-db"]):
             index_and_validate(work, image, folder, packages, database=database)
+            validate_dependency_groups(work, image, folder, dependencies, database)
             if prior_folder and prior_same_major:
                 index_and_validate(work, image, folder, packages, prior_folder, database=database)
         manifest = {"schema_version": 1, "platform_version": platform_version, "architecture": ARCH,
