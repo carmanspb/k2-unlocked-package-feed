@@ -1,0 +1,91 @@
+name: 04 Deploy testing APK feeds
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: development-apk-pages
+  cancel-in-progress: false
+jobs:
+  prepare:
+    name: Verify approved alpha and beta feeds
+    if: github.ref == 'refs/heads/main'
+    environment: release-orchestration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact_id }}
+    steps:
+      - name: Check out trusted distribution tooling
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: carmanspb/k2-unlocked
+          ref: main
+          path: distribution
+          persist-credentials: false
+      - name: Read the reviewed development registry
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: carmanspb/k2-unlocked
+          ref: develop
+          path: development
+          persist-credentials: false
+      - name: Read finalized draft Feed release assets
+        id: access
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349
+        with:
+          app-id: ${{ vars.K2_RELEASE_APP_ID }}
+          private-key: ${{ secrets.K2_RELEASE_APP_PRIVATE_KEY }}
+          owner: carmanspb
+          repositories: k2-unlocked-package-feed
+          # GitHub requires push-authorized contents visibility for drafts.
+          permission-contents: write
+      - name: Stage both approved testing channels
+        env:
+          GH_TOKEN: ${{ steps.access.outputs.token }}
+        run: |
+          mkdir site
+          for channel in alpha beta; do
+            python3 -B distribution/packaging/apk_feed.py \
+              --registry development/config/apk-feeds.json --site site --channel "$channel"
+          done
+          test -d site/alpha || test -d site/beta
+      - uses: actions/upload-pages-artifact@v5.0.0
+        id: upload
+        with:
+          name: github-pages-${{ github.run_attempt }}
+          path: site
+  deploy:
+    name: Deploy testing APK feeds
+    needs: prepare
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Wait for the exact verified Pages artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_NAME: github-pages-${{ github.run_attempt }}
+          ARTIFACT_ID: ${{ needs.prepare.outputs.artifact-id }}
+        run: |
+          for attempt in {1..12}; do
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$ARTIFACT_NAME" |
+                jq -e --arg id "$ARTIFACT_ID" '.artifacts | length == 1 and (.[0].id | tostring) == $id' >/dev/null; then
+              exit 0
+            fi
+            sleep 5
+          done
+          echo '::error::Uploaded testing Pages artifact did not become visible.'
+          exit 1
+      - name: Deploy verified testing site
+        id: deploy
+        uses: actions/deploy-pages@v5.0.1
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
