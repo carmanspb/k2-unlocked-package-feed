@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
+import time
 import tomllib
 
 API_VERSION = '2026-03-10'
@@ -16,7 +18,13 @@ def api(repository, endpoint, payload=None):
             f'repos/{repository}/{endpoint}']
     if payload is not None:
         args += ['--method', 'POST', '--input', '-']
-    response = subprocess.check_output(args, input=json.dumps(payload, allow_nan=False) if payload is not None else None, text=True)
+    try:
+        response = subprocess.check_output(args, input=json.dumps(payload, allow_nan=False) if payload is not None else None,
+                                           text=True, stderr=subprocess.PIPE)
+    except subprocess.CalledProcessError as error:
+        if error.stderr:
+            print(error.stderr.rstrip(), file=sys.stderr)
+        raise
     return json.loads(response)
 
 
@@ -50,7 +58,17 @@ def dispatch(repository, workflow, ref, inputs, allowed_repositories, previous=N
 def observe(receipt, *, run=None):
     repository, workflow, ref, run_id = (receipt[key] for key in ('repository', 'workflow', 'ref', 'run_id'))
     if run is None:
-        run = api(repository, f'actions/runs/{run_id}')
+        # The dispatch response can precede visibility of its exact run in the API.
+        # Retry only the read of the accepted handle, never the dispatch POST.
+        delays = (1, 2, 4, 8, 16)
+        for attempt in range(len(delays) + 1):
+            try:
+                run = api(repository, f'actions/runs/{run_id}')
+                break
+            except subprocess.CalledProcessError as error:
+                if 'HTTP 404' not in (error.stderr or '') or attempt == len(delays):
+                    raise
+                time.sleep(delays[attempt])
     if (run['event'] != 'workflow_dispatch' or run['head_branch'] != ref
             or run['head_repository']['full_name'] != repository
             or run['path'] != f'.github/workflows/{workflow}'
