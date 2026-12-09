@@ -21,27 +21,25 @@ Pass a JSON object as `request-json` with this shape:
 }
 ```
 
-Set `request_id` to the calling coordinator's `github.run_id`. Component names
+Set `request_id` to the calling release orchestration workflow's `github.run_id`. Component names
 come from `config/projects.toml`. Alpha and beta preparations use `develop`;
 stable preparations use `main`. Selecting Platform adds its preparation run.
 An approved Platform major must be an exact `X.0.0` version and requires explicit
 Platform selection. Initial versions remain source repository migration settings.
 
-Configure the caller's `K2_RELEASE_APP_ID` variable and store
-`K2_RELEASE_APP_PRIVATE_KEY` in its `release-orchestration` environment. Restrict
-that environment to `main` and leave reviewer approval disabled, so access is
-automatic for the trusted coordinator. The optional workflow-call secret remains
-available for callers with an existing protected credential setup. The dispatch job requests Actions write only
-on selected source repositories. Each wait job requests Actions read only.
-The caller also needs contents and Actions read permission for the shared
-workflow checkout and its own checkpoint artifacts.
+Complete the centralized [release pipeline setup](https://github.com/carmanspb/k2-unlocked/blob/develop/docs/release-orchestration/setup/release-setup.md).
+The optional reusable-workflow secret supports callers with existing protected
+credentials. The dispatch job requests Actions write access only in the
+selected source repositories. Each waiting job requests Actions read access.
+The caller also needs Contents and Actions read access for shared workflow
+checkout and its own checkpoint artifacts.
 
 ## Resume and wait
 
 The dispatcher compares the complete saved batch selection before resuming.
 Removing every selected component cannot bypass that check. It saves each intent before its POST and each accepted run ID
 before its first status read. It uploads these files even if observation fails.
-Rerunning the coordinator restores checkpoints from earlier attempts of the
+Rerunning the release orchestration workflow restores checkpoints from earlier attempts of the
 same run. Matching receipts resume their original runs; conflicting run IDs or
 changed requests fail before another dispatch. A saved intent without a run ID
 means acceptance is unknown. Inspect that source workflow before repeating it.

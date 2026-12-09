@@ -5,27 +5,23 @@ successful Package Feed preparation to the distribution integration proposal.
 It runs after **Prepare candidate APK feed** completes and does not repeat APK
 builds or create releases.
 
-## Configure the control workflows
+## Permissions
 
-Merge the Feed preparation and native dispatch providers, then deploy the
-distribution proposal workflow on its `main` control branch before enabling the
-handoff. Configure `K2_RELEASE_APP_ID` and `K2_RELEASE_APP_PRIVATE_KEY` in Feed.
-Store the App key in the `release-orchestration` environment, restrict that
-environment to `main`, and configure no required reviewers. Do not expose the
-key as a repository secret. The App installation needs Actions and Contents access to `k2-unlocked`.
-Verification and monitoring request read permissions. Only the dispatch job
-requests Actions write, restricted to the distribution repository.
+Complete the centralized [release pipeline setup](https://github.com/carmanspb/k2-unlocked/blob/develop/docs/release-orchestration/setup/release-setup.md).
+The handoff verifies and monitors the K2 Unlocked request with Actions and
+Contents read access. Only the dispatch job requests Actions write access in
+K2 Unlocked.
 
 ## Supply the release request context
 
-The root coordinator adds `orchestration` to the complete Feed selection. The
+The release orchestration workflow adds `orchestration` to the complete Feed selection. The
 preparation workflow preserves this object in `candidate-package-sources`.
 It contains these fields:
 
 | Field | Value |
 | --- | --- |
-| `request_id` | Positive root coordinator run ID |
-| `workflow_commit` | Exact root coordinator commit |
+| `request_id` | Original release orchestration run ID |
+| `workflow_commit` | Exact release orchestration workflow commit |
 | `full_firmware` | Whether to prepare full firmware |
 | `feed_release_tag` | Exact reserved feed release tag |
 | `release_projects` | Selected component project names |
@@ -34,9 +30,9 @@ It contains these fields:
 Direct manual Feed preparation without `orchestration` skips this handoff.
 The root request remains active only while
 `refs/heads/repo/release-request-REQUEST_ID` points to `workflow_commit`.
-Replace `REQUEST_ID` with the root coordinator run ID. Completed or canceled
+Replace `REQUEST_ID` with the release orchestration run ID. Completed or canceled
 requests skip dispatch. An active ref alone cannot authorize a manual Feed run:
-the notifier also requires a successful own-main root coordinator run and its
+the notifier also requires a successful release orchestration run from K2 Unlocked `main` and its
 immutable native dispatch receipt for this exact Feed run. The receipt's complete
 `selection-json` must equal the stored Feed selection. Matching receipts across
 root attempts are accepted; conflicting receipts fail verification.

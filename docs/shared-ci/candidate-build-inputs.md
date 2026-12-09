@@ -104,7 +104,7 @@ and its selected asset checksums before assembly. The transport helper does
 not interpret Platform's distribution manifest.
 
 For complete source selection, dependency approval, APK reuse, and signing, see
-[Prepare an approved candidate APK feed](approved-candidate-feed.md).
+[Prepare an approved candidate APK feed](../apk-packaging/approved-candidate-feed.md).
 
 ## Verify the loader
 

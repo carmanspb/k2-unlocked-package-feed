@@ -7,21 +7,13 @@ and signs the complete repository for firmware assembly.
 
 ## Before you begin
 
-Configure `APK_SIGNING_PRIVATE_KEY` in the existing `package-signing` environment.
-For cross-repository source and artifact access,
-configure `K2_RELEASE_APP_ID` as a repository variable and
-`K2_RELEASE_APP_PRIVATE_KEY` as a `release-orchestration` environment secret.
-Restrict that environment to the `main` branch and configure no required
-reviewers, so routine orchestration remains automatic. Keep the App key out of
-repository secrets. Install the App on Package
-Feed, Platform, and every configured component repository, with Actions,
-Contents, Pull requests, and Environments read access. The workflow mints
-separate scoped tokens for source verification, dependency planning, and APK
-preparation. GitHub's workflow token alone cannot download other repositories'
-Actions artifacts, including public artifacts.
+Complete the centralized [release pipeline setup](https://github.com/carmanspb/k2-unlocked/blob/develop/docs/release-orchestration/setup/release-setup.md).
+The workflow uses separate scoped tokens for source verification, dependency
+planning, and APK preparation. GitHub's ordinary workflow token cannot download
+other repositories' Actions artifacts, including public artifacts.
 
 Obtain a verified candidate descriptor for each changed component and Platform
-from its preparation workflow. See [candidate build inputs](candidate-build-inputs.md)
+from its preparation workflow. See [candidate build inputs](../shared-ci/candidate-build-inputs.md)
 for the descriptor fields and artifact checks.
 
 ## Select the complete source set
@@ -128,7 +120,8 @@ There is one dependency review per preparation run.
 
 ### Correct a dependency plan
 
-If a dependency needs correction, reject the pending approval. Start **Prepare
+If a dependency needs correction, reject the pending approval. For a
+standalone diagnostic, start **Prepare
 candidate APK feed** again with the same `selection-json` and set
 `dependency-overrides-json` to the corrected package rows, for example:
 
@@ -143,6 +136,12 @@ constraints (`package>=version-r0`). The planner still verifies the original
 declared provider changes and Platform compatibility, validates the override
 against the selected inventory, and displays the original and revised rows.
 Review and approve this new plan before APK generation.
+
+A manually dispatched run with altered inputs cannot complete the automatic
+integration of the original release request, because the handoff verifies
+the original exact dispatch receipt. For a coordinated release, follow
+[Correct a rejected dependency plan](https://github.com/carmanspb/k2-unlocked/blob/develop/docs/release-orchestration/release.md#correct-a-rejected-dependency-plan)
+instead of trying to replace its saved selection.
 
 The override applies to this selection only and does not change the shared
 defaults or a component's source metadata. The same component artifacts are

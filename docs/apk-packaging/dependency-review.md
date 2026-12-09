@@ -5,18 +5,11 @@ before APK generation. The candidate preparation workflow supplies the complete 
 selection, including unchanged packages, as a `package-sources.json` artifact.
 It supplies the same pinned Alpine builder image used for APK preparation.
 
-Configure the Package Feed environment `release-dependencies` with at least one
-required reviewer before enabling the workflow. The planning job checks that
-protection exists and fails if the environment or required reviewers are absent.
-The owner reviews this one-time environment setup with the repository protection
-changes. For cross-repository source reads, configure `K2_RELEASE_APP_ID` and
-store `K2_RELEASE_APP_PRIVATE_KEY` as an environment secret in
-`release-orchestration`, restricted to the `main` branch with no required
-reviewers; the workflow mints a scoped App token for Contents,
-Pull requests, and Environments read access. Callers pass the key with
-`secrets: inherit` or the optional named reusable-workflow secret. The planning
-job reads the protected environment secret when it starts. Keep the separate
-`release-dependencies` environment approval requirement.
+Configure the `release-dependencies` environment as described in the
+[release pipeline setup](https://github.com/carmanspb/k2-unlocked/blob/develop/docs/release-orchestration/setup/release-setup.md).
+The planning job verifies that at least one required reviewer is configured.
+It uses an App token scoped to Contents, Pull requests, and Environments read
+access and does not use the APK signing key.
 
 ## Package source contract
 
@@ -57,8 +50,9 @@ as an error. Use a dependency override only to correct an actual requirement.
    source identities, and resolved dependency map.
 2. Approve the waiting `release-dependencies` environment job when the selection
    is compatible. Reject it when requirements or selected artifacts need changes.
-   For dependency-only corrections, reuse the selection with an override as
-   described in [Correct a dependency plan](approved-candidate-feed.md#correct-a-dependency-plan).
+   For an isolated dependency-only diagnostic, see
+   [Correct a dependency plan](approved-candidate-feed.md#correct-a-dependency-plan).
+   A coordinated request must retain its verified dispatch identity.
 3. Let APK preparation consume the workflow's returned artifact ID and plan
    digest. The caller must wait for this workflow to succeed before building.
 
