@@ -20,6 +20,7 @@ from release_tags import version_from_tag
 OWNER = "carmanspb"
 PLATFORM = "k2-unlocked-platform"
 SERVICES = "k2-unlocked-platform-services"
+PACKAGE_FEED = "k2-unlocked-package-feed"
 ARCH = "armv7"
 VERSION = re.compile(r"v?(\d+\.\d+\.\d+)(?:-(alpha|beta|pre|rc)\.?([0-9]+)?)?")
 
@@ -390,6 +391,14 @@ def resolve_dependencies(config, services, requirements, platform_commit, provid
         provider_repo, _, provider = requirement["provider"].partition("/")
         repo = f"{OWNER}/{provider_repo}"
         commit = merged_commit(repo, requirement["pull_request"])
+        if provider_repo == PACKAGE_FEED and not provider:
+            # Older reviewed metadata used Requires: for Feed deployment prerequisites.
+            # Verify the merged prerequisite is present in this tooling revision;
+            # the Feed repository itself has no installable APK.
+            feed_commit = run("git", "-C", str(Path(__file__).resolve().parents[1]), "rev-parse", "HEAD")
+            if not contains(repo, commit, feed_commit):
+                raise ValueError(f"{consumer} requires Package Feed PR #{requirement['pull_request']}")
+            continue
         if provider_repo == PLATFORM and not provider:
             if unresolved_platform is not None:
                 unresolved_platform.append(requirement)
