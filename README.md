@@ -7,20 +7,17 @@ The K2 Unlocked Package Feed prepares APK packages for
 configuration for firmware assembly and routine updates on the installed
 Alpine base.
 
-## Prepare and publish releases
+## Documentation
 
-Start routine releases through the root coordinator in `k2-unlocked`. Package
-Feed verifies the selected component and Platform artifacts, waits for dependency
-approval, and prepares signed candidates for distribution integration. Publishing
-uses the validated integration and finalization flow. See
-[approved candidate preparation](docs/approved-candidate-feed.md) and
-[firmware integration handoff](docs/feed-handoff.md).
+- [APK packaging](docs/apk-packaging/README.md): Package structure, source
+  layouts, dependencies, installation lifecycle, and signed APK repositories.
+- [Shared CI tooling](docs/shared-ci/README.md): Common GitHub Actions,
+  reusable workflows, and scripts used across K2 Unlocked repositories.
 
-**Build test APK feed** remains available for isolated diagnostics. It uses a
-temporary signing key, marks the bundle test-only, and never creates a release.
-The retired production build/sign/publish and component metadata-PR workflows
-cannot bypass the root flow. GitHub Pages publication remains a separate manual
-action.
+Start a full or partial release using the centralized
+[K2 Unlocked release orchestration guide](https://github.com/carmanspb/k2-unlocked/tree/develop/docs/release-orchestration).
+For isolated APK diagnostics, use **Build test APK feed**; its temporary
+signing key and test-only output cannot be used as a production APK repository.
 
 ## License
 

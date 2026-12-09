@@ -7,25 +7,24 @@ Platform has its own publisher using the shared assembly gate.
 
 ## Before you begin
 
-Configure the K2 Release App for the selected repositories, Package Feed,
-and K2 Unlocked. Verification needs contents, Actions, and pull request read
-access. Publication needs contents write access only in the selected component
-repositories. Jobs use the `release-orchestration` environment. Configure its deployment
-branch policy for trusted control branches with automatic access and no
-routine approval. Store `K2_RELEASE_APP_PRIVATE_KEY` as an environment secret;
-keep `K2_RELEASE_APP_ID` as a repository variable. A coordinator call supplies a short-lived
-`release-token` covering the same reads and selected writes, or pass
-`K2_RELEASE_APP_PRIVATE_KEY` so the called job mints its own scoped tokens.
-Tokens stay within the job that uses them.
+Complete the centralized [release pipeline setup](https://github.com/carmanspb/k2-unlocked/blob/develop/docs/release-orchestration/setup/release-setup.md).
+Verification uses Contents, Actions, and Pull requests read access.
+Publication requests Contents write access only in the selected component
+repositories. Callers can supply a scoped `release-token` or the protected
+App key for the called job to mint its own tokens.
 
 Prepare candidates with the component preparation workflow or the Services
 preparation workflow. Services candidates must include the explicit
 `release_required` decision in `candidate-build.json`. Commit the complete
 selection through the distribution integration PR and run
-**Assemble selected firmware candidate**. For stable releases, merge the
+**02 Assemble selected firmware candidate**. For stable releases, merge the
 reviewed develop-to-main promotion before publishing.
 
 ## Run publication
+
+The normal release flow invokes publication through **03 Finalize approved
+release** in K2 Unlocked. Use the standalone workflow only for an authorized
+recovery of a verified assembly, not to bypass the release approval steps.
 
 1. Open **Publish assembled component releases** in Package Feed Actions and
    select `main`.
@@ -40,7 +39,7 @@ reviewed develop-to-main promotion before publishing.
    drafts; stable becomes published after upload verification.
 
 The reusable workflow takes the same inputs. Pin it to the reviewed Package
-Feed commit and pass one of those secret options from the coordinator.
+Feed commit and pass one of those secret options from the release orchestration workflow.
 For resumable stable finalization, also pass the persisted `promotion-sha`
 and `assembly-artifact-id`; the gate verifies that approved promotion remains
 on main and refuses an artifact that differs from the checkpoint.
