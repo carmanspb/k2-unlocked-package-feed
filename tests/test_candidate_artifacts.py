@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from candidate_artifacts import records, select_artifact
+from candidate_artifacts import EMITTING_JOBS, records, select_artifact, validate_artifact_attempt
 
 REPO = 'owner/component'
 RUN = {'id': 12, 'run_attempt': 2, 'status': 'completed', 'conclusion': 'success',
@@ -65,6 +65,28 @@ class CandidateArtifactTests(unittest.TestCase):
         self.assertEqual(select_artifact(REPO, RUN, item['name'],
             ('Build and verify artifacts', 'Attach unchanged verified Platform assets'),
             request=request, artifacts=[item]), item)
+
+    def test_versioned_services_and_platform_job_names(self):
+        for name, job_name in (
+            ('service-release-assets', 'Prepare service assets v1.0.0-alpha.1'),
+            ('platform-release-assets', 'Prepare Platform 1.2.3'),
+            ('platform-release-assets', 'Reuse Platform 1.2.3-beta.2'),
+        ):
+            with self.subTest(job_name=job_name):
+                request = Mock(return_value={'jobs': [dict(JOB, name=job_name)]})
+                item = dict(artifact(20, '2026-12-07T02:01:00Z'), name=name)
+                self.assertEqual(select_artifact(REPO, RUN, name, EMITTING_JOBS[name],
+                                                 request=request, artifacts=[item]), item)
+                validate_artifact_attempt(REPO, RUN, item, request=request)
+
+    def test_invalid_versioned_job_names_cannot_emit_release_assets(self):
+        name = 'service-release-assets'
+        item = dict(artifact(20, '2026-12-07T02:01:00Z'), name=name)
+        for job_name in ('Prepare service assets bogus', 'Prepare service assets v1.0.0-alpha.1 extra',
+                         'Prepare Platform 1.0.0', 'Untrusted Prepare service assets v1.0.0'):
+            with self.subTest(job_name=job_name), self.assertRaisesRegex(ValueError, 'emitting job'):
+                validate_artifact_attempt(REPO, RUN, item,
+                                          request=Mock(return_value={'jobs': [dict(JOB, name=job_name)]}))
 
     def test_unverified_latest_run_is_rejected_before_enumeration(self):
         request = Mock()
