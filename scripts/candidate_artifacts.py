@@ -7,11 +7,14 @@ from candidate_sources import github_json
 
 SHA = re.compile(r'[0-9a-f]{40}')
 DIGEST = re.compile(r'sha256:[0-9a-f]{64}')
+VERSION = r'(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-(?:alpha|beta)\.[1-9][0-9]*)?'
 
 EMITTING_JOBS = {
     'component-candidate': 'Prepare component payload',
-    'service-release-assets': 'Collect metadata and prepare verified service assets',
-    'platform-release-assets': ('Build and verify artifacts', 'Attach unchanged verified Platform assets'),
+    'service-release-assets': ('Collect metadata and prepare verified service assets',
+                               re.compile(r'Prepare service assets v' + VERSION)),
+    'platform-release-assets': ('Build and verify artifacts', 'Attach unchanged verified Platform assets',
+                                re.compile(r'(?:Prepare|Reuse) Platform v?' + VERSION)),
     'candidate-package-sources': 'Verify complete candidate source selection',
     'candidate-apk-feed': 'Sign and verify candidate APK repository',
     'dependency-plan': 'Resolve and display complete package dependencies',
@@ -66,10 +69,15 @@ def select_artifact(repository, run, name, job_names, *, request=github_json, ar
             or not SHA.fullmatch(run.get('head_sha', ''))):
         raise ValueError('Artifact discovery requires an exact successful trusted run attempt')
     names = (job_names,) if isinstance(job_names, str) else tuple(job_names)
-    if not names or any(not isinstance(item, str) or not item for item in names):
+    if not names or any(not isinstance(item, (str, re.Pattern)) or not item for item in names):
         raise ValueError('Specify the trusted emitting job names')
     jobs = records(repository, f"actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs", 'jobs', request)
-    emitters = [job for job in jobs if any(job['name'] == label or job['name'].endswith(' / ' + label) for label in names)
+    def matches(job_name, label):
+        if isinstance(label, str):
+            return job_name == label or job_name.endswith(' / ' + label)
+        return label.fullmatch(job_name.rsplit(' / ', 1)[-1]) is not None
+
+    emitters = [job for job in jobs if any(matches(job['name'], label) for label in names)
                 and job.get('status') == 'completed' and job.get('conclusion') == 'success'
                 and job.get('run_id') == run['id'] and job.get('head_sha') == run['head_sha']]
     if len(emitters) != 1:
