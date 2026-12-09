@@ -425,6 +425,26 @@ EOF
             )
         self.assertEqual(result[consumer], [f"{provider}>=1.1.0-r0"])
 
+    def test_legacy_feed_prerequisite_is_verified_but_not_an_apk_dependency(self):
+        consumer = "k2-unlocked-config"
+        requirement = {"consumer": consumer, "provider": "k2-unlocked-package-feed", "pull_request": 59}
+        with patch.object(FEED, "merged_commit", return_value="c" * 40) as merged, \
+                patch.object(FEED, "run", return_value="d" * 40), \
+                patch.object(FEED, "contains", return_value=True) as contains:
+            result = FEED.resolve_dependencies({}, {consumer: {}}, [requirement], None, None, None)
+        self.assertEqual(result, {consumer: []})
+        merged.assert_called_once_with("carmanspb/k2-unlocked-package-feed", 59)
+        contains.assert_called_once_with("carmanspb/k2-unlocked-package-feed", "c" * 40, "d" * 40)
+
+    def test_unmet_feed_prerequisite_fails_closed(self):
+        consumer = "k2-unlocked-config"
+        requirement = {"consumer": consumer, "provider": "k2-unlocked-package-feed", "pull_request": 59}
+        with patch.object(FEED, "merged_commit", return_value="c" * 40), \
+                patch.object(FEED, "run", return_value="d" * 40), \
+                patch.object(FEED, "contains", return_value=False):
+            with self.assertRaisesRegex(ValueError, "requires Package Feed"):
+                FEED.resolve_dependencies({}, {consumer: {}}, [requirement], None, None, None)
+
     def test_component_requirement_rejects_absent_provider(self):
         consumer = "k2-unlocked-fluidd"
         requirement = {"consumer": consumer, "provider": "k2-unlocked-moonraker", "pull_request": 123}
