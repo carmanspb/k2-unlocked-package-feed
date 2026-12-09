@@ -30,11 +30,8 @@ jobs:
             scripts/publish_prepared_components.py
             .github/workflows/handoff-candidate-feed.yml
             .github/workflows/publish-prepared-components.yml
-            .github/workflows/prepare-component-release.yml
-            .github/workflows/publish-component-release.yml
             .github/workflows/release-branch-checks.yml
             .github/workflows/release-version-checks.yml
-            .github/workflows/release-metadata.yml
             tests/test_assembly_gate.py
             tests/test_feed_handoff.py
             tests/test_prepared_publication.py
