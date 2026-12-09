@@ -15,3 +15,10 @@ k2-unlocked-mainsail = ["k2-unlocked-moonraker", "k2-unlocked-ngnix-config"]
 k2-unlocked-touchscreen = ["k2-application-settings", "k2-system", "k2-unlocked-moonraker", "k2-unlocked-config"]
 k2-unlocked-camera = ["k2-application-settings", "k2-unlocked-config"]
 k2-unlocked-creality-bridge = ["k2-application-settings", "k2-unlocked-moonraker", "k2-unlocked-config"]
+
+# Scoped APK lifecycle requires the first service versions that support per-package
+# configuration manifests and the completed application directory layout.
+[[required_changes]]
+consumers = ["k2-unlocked-config", "k2-unlocked-moonraker", "k2-unlocked-camera", "k2-unlocked-touchscreen", "k2-unlocked-creality-bridge"]
+providers = ["k2-unlocked-platform-services/k2-application-settings", "k2-unlocked-platform-services/k2-data-layout"]
+pull_request = 59

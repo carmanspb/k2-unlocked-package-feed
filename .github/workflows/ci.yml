@@ -2,7 +2,7 @@ name: Package Feed CI
 
 on:
   pull_request:
-    branches: [main, develop, 'repo/**', 'feat/**']
+  workflow_dispatch:
   push:
     branches: [main]
 
@@ -10,6 +10,58 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Check build inputs
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.changes.outputs.build }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: changes
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/build-changes@5c0e696a7b6a7e9cf4770080d47a234e6af5cade
+        with:
+          ignored-paths: |
+            scripts/workflow_dispatch.py
+            scripts/assembly_gate.py
+            scripts/handoff_candidate_feed.py
+            scripts/publish_prepared_components.py
+            .github/workflows/handoff-candidate-feed.yml
+            .github/workflows/publish-prepared-components.yml
+            .github/workflows/release-branch-checks.yml
+            .github/workflows/release-version-checks.yml
+            tests/test_assembly_gate.py
+            tests/test_feed_handoff.py
+            tests/test_prepared_publication.py
+            tests/test_release_branch_policy.py
+            scripts/preparation_batch.py
+            scripts/preparation_selection.py
+            scripts/release_history.py
+            scripts/collect_release_requirements.py
+            .github/actions/release-version/*
+            .github/actions/release-channel/*
+            .github/actions/release-source/*
+            .github/actions/release-notes/*
+            .github/actions/component-candidate/*
+            .github/workflows/prepare-component-candidate.yml
+            .github/workflows/start-preparations.yml
+            .github/workflows/wait-preparations.yml
+            .github/actions/dispatch-workflow/*
+            tests/test_component_candidate.py
+            tests/test_component_candidate_workflow.py
+            tests/test_candidate_normalization.py
+            tests/test_current_requirements.py
+            tests/test_workflow_dispatch.py
+            tests/test_preparation_batch.py
+            tests/test_preparation_selection.py
+            tests/test_release_version_action.py
+            tests/test_release_channel.py
+            tests/test_release_history.py
+            tests/test_release_metadata.py
+            tests/test_release_notes.py
+
   test:
     name: Test release metadata
     runs-on: ubuntu-latest
@@ -30,24 +82,42 @@ jobs:
           PY
 
   test-service-feed:
+    needs: changes
+    if: always() && !cancelled()
     name: Test service APK feed
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
+        if: needs.changes.result != 'success' || needs.changes.outputs.build == 'true'
         with:
           persist-credentials: false
       - name: Test service restart on APK upgrade
+        if: needs.changes.result != 'success' || needs.changes.outputs.build == 'true'
         run: K2_TEST_APK_TRANSACTION=1 python3 -B -m unittest discover -s tests -p test_build_feed.py
-      - name: Test approved unpublished candidate APKs
-        run: K2_TEST_APK_TRANSACTION=1 python3 -B -m unittest discover -s tests -p test_candidate_feed.py
-      - name: Build and install published service test APKs
+      - name: Select a published stable service baseline
+        if: needs.changes.result != 'success' || needs.changes.outputs.build == 'true'
+        id: baseline
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -o pipefail
+          tag=$(gh api --paginate 'repos/carmanspb/k2-unlocked-platform-services/releases?per_page=100' |
+            jq -sr '[.[][] | select(.draft == false and .prerelease == false)] | sort_by(.published_at) | last | .tag_name // empty')
+          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+          if [[ -z "$tag" ]]; then
+            echo "::notice::No published stable Services release; skipping release-based APK testing. Local APK transaction tests still run."
+          fi
+      - name: Build and install published service test APKs
+        if: steps.baseline.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SERVICE_TAG: ${{ steps.baseline.outputs.tag }}
+        run: |
           python3 scripts/build_feed.py --test-alpine 3.24.4 \
-            --service-tag v0.1.0-alpha.3 --output unsigned-apk-feed.tar.gz
+            --service-tag "$SERVICE_TAG" --output unsigned-apk-feed.tar.gz
       - name: Sign and verify test repository
+        if: steps.baseline.outputs.tag != ''
         run: |
           key="$RUNNER_TEMP/test-signing.pem"
           trap 'rm -f "$key"' EXIT
@@ -58,6 +128,7 @@ jobs:
             --private-key "$key" --output apk-feed.tar.gz
           sha256sum apk-feed.tar.gz > apk-feed.tar.gz.sha256
       - uses: actions/upload-artifact@v6
+        if: steps.baseline.outputs.tag != ''
         with:
           name: test-apk-feed
           path: |

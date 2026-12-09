@@ -28,6 +28,7 @@ The source document has schema version 1 and these fields.
 | `packages` | Every configured package mapped to its version, repository, source commit, and payload SHA-256 |
 | `requires` | Cumulative cross-repository PR requirements from component metadata |
 | `history` | Optional prior provider versions and source commits, keyed by package name |
+| `dependency_overrides` | Optional release-specific replacement dependency rows |
 
 Build artifact retrieval must verify the recorded checksums and provenance before
 producing this document. The planner validates the complete configured package
@@ -37,12 +38,27 @@ provider versions preserve an earlier sufficient minimum when one is available.
 A prior main promotion is accepted only after the shared verifier proves its
 identical develop source and that source belongs to the selected history.
 
+## Mutually dependent packages
+
+The planner identifies circular dependencies as coordinated package groups.
+For example, Config can require a minimum Klipper version while Klipper depends
+on Config. The plan lists both requirements and the members of the coordinated
+group; you do not need to remove either dependency. APK resolves the group in
+one transaction. During feed validation, the builder requests one member and
+checks that APK installs every member. The normal full-feed installation and
+upgrade checks still apply.
+
+Review version compatibility, rather than treating the presence of a group
+as an error. Use a dependency override only to correct an actual requirement.
+
 ## Approve a selection
 
 1. Open the planning job summary and inspect the Platform, package versions,
    source identities, and resolved dependency map.
 2. Approve the waiting `release-dependencies` environment job when the selection
    is compatible. Reject it when requirements or selected artifacts need changes.
+   For dependency-only corrections, reuse the selection with an override as
+   described in [Correct a dependency plan](approved-candidate-feed.md#correct-a-dependency-plan).
 3. Let APK preparation consume the workflow's returned artifact ID and plan
    digest. The caller must wait for this workflow to succeed before building.
 

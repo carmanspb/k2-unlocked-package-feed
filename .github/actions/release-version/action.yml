@@ -4,11 +4,14 @@ inputs:
   change-path:
     description: Space-separated payload and shared build paths, relative to the repository root
     required: false
-    default: '. :(top,exclude,glob)*.md :(exclude)docs/** :(exclude).agents/**'
+    default: '. :(exclude)docs/** :(exclude).agents/** :(exclude).github/workflows/** :(exclude).github/rulesets/** :(exclude).github/ISSUE_TEMPLATE/** :(exclude)tests/** :(top,exclude)README.md :(top,exclude)AGENTS.md :(top,exclude)CONTRIBUTING.md :(top,exclude)CHANGELOG.md :(top,exclude)CODE_OF_CONDUCT.md :(top,exclude).github/CODEOWNERS :(top,exclude).github/pull_request_template.md :(top,exclude).github/release.yml :(top,exclude)release-metadata.json'
   source-sha:
     description: Verified source commit (HEAD or a full lowercase commit SHA)
     required: false
     default: HEAD
+  tag-prefix:
+    description: Stable tag prefix owned by this project
+    default: v
   namespace:
     description: Optional independently versioned service suffix for stable tags
     required: false
@@ -37,7 +40,7 @@ outputs:
     value: ${{ steps.version.outputs.previous_commit }}
   previous-version:
     description: Previous stable baseline version
-    value: ${{ steps.version.outputs.previous_version }}
+    value: ${{ steps.version.outputs.previous_commit != '' && steps.version.outputs.previous_version || '' }}
 runs:
   using: composite
   steps:
@@ -51,12 +54,12 @@ runs:
       uses: PaulHatch/semantic-version@5ae1354e589c5a67345fb2c6e65b025ff676d7c7 # v6.0.7
       with:
         branch: ${{ inputs.source-sha }}
-        tag_prefix: v
+        tag_prefix: ${{ inputs.tag-prefix }}
         change_path: ${{ inputs.change-path }}
         namespace: ${{ inputs.namespace }}
-        major_pattern: '/^[a-z]+(\([^\r\n]+\))?!:|^BREAKING[ -]CHANGE:/'
+        major_pattern: '/^[a-z]+(\([^)\r\n]+\))?!:|^BREAKING[ -]CHANGE:/'
         major_regexp_flags: m
-        minor_pattern: '/^feat(\([^\r\n]+\))?:/'
+        minor_pattern: '/^feat(\([^)\r\n]+\))?:/'
         minor_regexp_flags: m
         search_commit_body: true
         enable_prerelease_mode: false

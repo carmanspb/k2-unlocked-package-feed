@@ -36,6 +36,27 @@ class CandidateFeedTests(unittest.TestCase):
             sources.assert_not_called()
             build.assert_not_called()
 
+    def test_selected_dependency_overrides_are_bound_to_the_verified_source_map(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive = root / 'rootfs.tar'
+            archive.write_bytes(b'platform')
+            overrides = {'k2-system': []}
+            selection = {'schema_version': 1, 'channel': 'alpha',
+                         'platform': {'version': '1.0.0'}, 'components': {'services': {}},
+                         'dependency_overrides': overrides}
+            with patch.object(FEED, 'candidate_platform', return_value=({}, 'a' * 40, archive)), \
+                    patch.object(FEED, 'candidate_components', return_value=({'k2-system': {}}, [], {}, {})):
+                prepared = FEED.prepare_candidate_inputs(selection, {'services': {}}, root)
+            source = prepared['sources']
+            self.assertEqual(source['dependency_overrides'], overrides)
+            plan, digest = approval(source)
+            self.assertEqual(FEED.approved_candidate_dependencies(plan, source, digest), overrides)
+            changed = copy.deepcopy(source)
+            changed['dependency_overrides']['k2-system'] = ['different']
+            with self.assertRaisesRegex(ValueError, 'differs'):
+                FEED.approved_candidate_dependencies(plan, changed, digest)
+
     def test_complete_selection_is_required_before_downloads(self):
         selection = {'schema_version': 1, 'channel': 'alpha',
                      'platform': {'version': '1.0.0'}, 'components': {}}
@@ -45,7 +66,7 @@ class CandidateFeedTests(unittest.TestCase):
             platform.assert_not_called()
 
     def test_component_channel_branch_is_checked_before_loading_payloads(self):
-        for channel, branch in [('alpha', 'main'), ('beta', 'main'), ('stable', 'develop')]:
+        for channel, branch in [('alpha', 'feature'), ('beta', 'feature'), ('stable', 'develop')]:
             selection = {'channel': channel, 'components': {'component': {'branch': branch}}}
             project = {'component': {'repository': 'owner/component'}}
             with self.subTest(channel=channel), patch.dict(sys.modules), \
@@ -55,6 +76,88 @@ class CandidateFeedTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, 'branch differs'):
                         FEED.candidate_components(selection, project, Path('unused'))
                     loader.assert_not_called()
+
+    def test_alpha_beta_mix_new_development_payloads_with_stable_main_components_and_services(self):
+        import candidate_sources
+        projects = {
+            'stable-fork': {'repository': 'owner/stable-fork', 'package': 'stable-package', 'tag_prefix': 'k2-v'},
+            'changed': {'repository': 'owner/changed', 'package': 'changed-package'},
+            'services': {'repository': 'owner/services', 'services': ['service-one', 'service-two']},
+        }
+        for channel in ('alpha', 'beta'):
+            selection = {'channel': channel, 'components': {
+                name: {'branch': 'develop' if name == 'changed' else 'main'} for name in projects}}
+            def load(source, project, destination):
+                destination.mkdir(parents=True)
+                name = project['repository'].split('/')[-1]
+                versions = {'stable-fork': ['1.0.0'], 'changed': [f'2.0.0-{channel}.1'],
+                            'services': ['1.2.0', '2.0.0']}[name]
+                names = project.get('services', [project.get('package')])
+                entries = {package: {'version': version, 'asset': package + '.tar.gz'}
+                           for package, version in zip(names, versions)}
+                tag = 'k2-v1.0.0' if name == 'stable-fork' else ('v3.0.0' if name == 'services' else 'v' + versions[0])
+                manifest = 'services-manifest.json' if 'services' in project else 'component-manifest.json'
+                (destination / manifest).write_text(json.dumps({'release_tag': tag}))
+                return entries, []
+            with self.subTest(channel=channel), tempfile.TemporaryDirectory() as temp, \
+                    patch.object(candidate_sources, 'load_component', side_effect=load):
+                packages, _, tags, _ = FEED.candidate_components(selection, projects, Path(temp))
+                self.assertEqual(packages['stable-package']['version'], '1.0.0')
+                self.assertEqual(packages['changed-package']['version'], f'2.0.0-{channel}.1')
+                self.assertEqual(packages['service-two']['version'], '2.0.0')
+                self.assertEqual(tags['stable-fork'], 'k2-v1.0.0')
+
+    def test_main_component_rejects_prerelease_aggregate_or_independent_payload_versions(self):
+        import candidate_sources
+        for services, tag, version in [(False, 'v1.0.0-alpha.1', '1.0.0-alpha.1'),
+                                       (True, 'v2.0.0', '1.0.0-alpha.1'),
+                                       (True, 'v2.0.0-beta.1', '1.0.0')]:
+            project = {'repository': 'owner/component', **({'services': ['package']} if services else {'package': 'package'})}
+            def load(source, config, destination):
+                destination.mkdir(parents=True)
+                (destination / ('services-manifest.json' if services else 'component-manifest.json')).write_text(json.dumps({'release_tag': tag}))
+                return {'package': {'version': version, 'asset': 'payload.tar.gz'}}, []
+            with self.subTest(services=services, tag=tag, version=version), tempfile.TemporaryDirectory() as temp, \
+                    patch.object(candidate_sources, 'load_component', side_effect=load), \
+                    self.assertRaisesRegex(ValueError, 'must contain stable versions'):
+                FEED.candidate_components({'channel': 'alpha', 'components': {'component': {'branch': 'main'}}},
+                                          {'component': project}, Path(temp))
+
+    def test_development_unchanged_preparation_can_reuse_a_stable_payload_version(self):
+        import candidate_sources
+        def load(source, project, destination):
+            destination.mkdir(parents=True)
+            (destination / 'component-manifest.json').write_text(json.dumps({'release_tag': 'v1.0.0'}))
+            return {'package': {'version': '1.0.0', 'asset': 'payload.tar.gz'}}, []
+        with tempfile.TemporaryDirectory() as temp, patch.object(candidate_sources, 'load_component', side_effect=load):
+            packages, _, _, _ = FEED.candidate_components(
+                {'channel': 'beta', 'components': {'component': {'branch': 'develop'}}},
+                {'component': {'repository': 'owner/component', 'package': 'package'}}, Path(temp))
+            self.assertEqual(packages['package']['version'], '1.0.0')
+
+    def test_alpha_beta_platform_can_reuse_stable_main_or_develop_candidate(self):
+        import candidate_sources
+        for channel in ('alpha', 'beta'):
+            for branch in ('main', 'develop'):
+                with self.subTest(channel=channel, branch=branch), tempfile.TemporaryDirectory() as temp:
+                    root = Path(temp)
+                    source = {'branch': branch, 'source_commit': 'a' * 40}
+                    manifest = {'schema': 1, 'platform_version': '1.0.0', 'source_revision': 'a' * 40,
+                                'files': {'rootfs.tar': hashlib.sha256(b'rootfs').hexdigest()}}
+                    artifact = root / 'platform.zip'
+                    with zipfile.ZipFile(artifact, 'w') as stream:
+                        stream.writestr('distribution-assets.json', json.dumps(manifest))
+                        stream.writestr('rootfs.tar', b'rootfs')
+                    with patch.object(candidate_sources, 'download_candidate', return_value=artifact):
+                        release, _, archive = FEED.candidate_platform(
+                            {'channel': channel, 'platform': {'version': '1.0.0', 'source': source}}, root / 'out')
+                    self.assertFalse(release['prerelease'])
+                    self.assertEqual(archive.read_bytes(), b'rootfs')
+        with tempfile.TemporaryDirectory() as temp, patch.object(candidate_sources, 'download_candidate') as download:
+            with self.assertRaisesRegex(ValueError, 'baseline must be stable'):
+                FEED.candidate_platform({'channel': 'alpha', 'platform': {'version': '1.0.0-alpha.1',
+                    'source': {'branch': 'main'}}}, Path(temp))
+            download.assert_not_called()
 
     def test_explicit_published_prerelease_platform_can_remain_unchanged(self):
         for channel in ('alpha', 'beta'):

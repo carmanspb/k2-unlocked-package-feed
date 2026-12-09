@@ -35,6 +35,45 @@ class DependencyPlanTests(unittest.TestCase):
         build.assert_not_called()
         PLAN.verify(result, sources(), PLAN.plan_digest(result))
 
+    def test_circular_requirements_keep_version_floors_and_form_a_group(self):
+        data = sources()
+        defaults = {"k2-unlocked-config": ["k2-unlocked-camera"]}
+        with patch.object(PLAN.feed, "merged_commit", return_value="c" * 40), \
+                patch.object(PLAN, "release_source_contains", return_value=True):
+            result = PLAN.plan(data, PROJECTS, defaults, lambda a, b: "=")
+        self.assertEqual(result["coordinated_dependency_groups"], [["k2-unlocked-camera", "k2-unlocked-config"]])
+        self.assertEqual(result["dependencies"]["k2-unlocked-camera"], ["k2-unlocked-config>=1.2.0-r0"])
+        self.assertEqual(result["dependencies"]["k2-unlocked-config"], ["k2-unlocked-camera"])
+        self.assertEqual(PLAN.feed.dependency_groups({"a": ["b"], "b": ["c"], "c": ["a"], "d": ["a"]}),
+                         [["a", "b", "c"]])
+        self.assertEqual(PLAN.feed.dependency_groups({"a": ["b"], "b": []}), [])
+
+    def test_override_replaces_only_selected_row_and_requires_fresh_approval(self):
+        data = sources()
+        defaults = {"k2-unlocked-camera": ["k2-unlocked-config"],
+                    "k2-unlocked-config": ["k2-unlocked-camera"]}
+        with patch.object(PLAN.feed, "merged_commit", return_value="c" * 40), \
+                patch.object(PLAN, "release_source_contains", return_value=True):
+            original = PLAN.plan(data, PROJECTS, defaults, lambda a, b: "=")
+            data["dependency_overrides"] = {"k2-unlocked-camera": []}
+            revised = PLAN.plan(data, PROJECTS, defaults, lambda a, b: "=")
+        self.assertEqual(revised["dependencies"], {"k2-unlocked-camera": [], "k2-unlocked-config": ["k2-unlocked-camera"]})
+        self.assertEqual(revised["original_dependencies"], {"k2-unlocked-camera": ["k2-unlocked-config>=1.2.0-r0"]})
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            PLAN.verify(original, data, PLAN.plan_digest(original))
+        PLAN.verify(revised, data, PLAN.plan_digest(revised))
+
+    def test_override_rejects_invalid_or_unavailable_packages_and_versions(self):
+        consumer = "k2-unlocked-camera"
+        provider = "k2-unlocked-config"
+        invalid = [{consumer: ["unknown"]}, {consumer: [consumer]}, {consumer: [provider, provider]},
+                   {consumer: [provider + ">=bad"]}, {consumer: [provider + ">=2.0.0-r0"]},
+                   {"unknown": []}, {consumer: "not a list"}]
+        for overrides in invalid:
+            with self.subTest(overrides=overrides), self.assertRaises(ValueError):
+                PLAN.apply_overrides({consumer: [], provider: []}, overrides, sources()["packages"],
+                                     lambda left, right: ">" if left > right else "=")
+
     def test_missing_required_change_fails_before_build(self):
         with patch.object(PLAN.feed, "merged_commit", return_value="c" * 40), \
                 patch.object(PLAN, "release_source_contains", return_value=False):

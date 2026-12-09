@@ -10,20 +10,34 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import time
 import zipfile
+
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from release_tags import package_version, version_from_tag
 
 SHA = re.compile(r'[0-9a-f]{40}')
 DIGEST = re.compile(r'[0-9a-f]{64}')
 MAX_FILE_SIZE = 1024 * 1024 * 1024
+ROOT_SIGNED_FEED_RELAY = 'root-signed-feed-relay'
+ROOT_PREPARED_INPUTS = 'root-prepared-inputs'
+ROOT_RELAY_REPOSITORY = 'carmanspb/k2-unlocked'
+ROOT_RELAY_WORKFLOW = '.github/workflows/prepare-selected-release.yml'
+ROOT_CONTROL_POLICIES = {
+    ROOT_SIGNED_FEED_RELAY: (ROOT_RELAY_WORKFLOW, 'reused-signed-feed'),
+    ROOT_PREPARED_INPUTS: ('.github/workflows/propose-release-candidate.yml', 'candidate-assembly-inputs'),
+}
 
 
 class CandidateUnavailable(ValueError):
     """The verified run's temporary artifact expired or was removed."""
 
 
-def github_json(repository, endpoint):
+def github_json(repository, endpoint, *, timeout=None):
     return json.loads(subprocess.check_output(['gh', 'api', f'repos/{repository}/{endpoint}'],
-                                               text=True, stderr=subprocess.PIPE))
+                                               text=True, stderr=subprocess.PIPE, timeout=timeout))
 
 
 def digest(path):
@@ -31,13 +45,22 @@ def digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def stable_source(repository, workflow_commit):
+def stable_source(repository, workflow_commit, *, historical_bootstrap=False):
     script = Path(__file__).resolve().parents[1] / '.github/actions/release-source/resolve.py'
     spec = importlib.util.spec_from_file_location('release_source', script)
     resolver = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(resolver)
-    return resolver.resolve(repository, workflow_commit, 'stable', 'refs/heads/main',
-                            request=github_json)['source-sha']
+    try:
+        return resolver.resolve(repository, workflow_commit, 'stable', 'refs/heads/main',
+                                request=github_json)['source-sha']
+    except resolver.PromotionUnavailable:
+        if not historical_bootstrap:
+            raise
+        for branch in ('main', 'develop'):
+            target = github_json(repository, f'git/ref/heads/{branch}')['object']['sha']
+            if not source_contains(repository, workflow_commit, target):
+                raise ValueError('Historical bootstrap source must remain in both protected branch histories')
+        return workflow_commit
 
 
 def artifact_record(repository, artifact_id):
@@ -49,7 +72,7 @@ def artifact_record(repository, artifact_id):
         raise
 
 
-def validate_source(source, project):
+def source_identity(source, project):
     repository = source['repository']
     if repository != project['repository']:
         raise ValueError('Candidate repository differs from project configuration')
@@ -62,16 +85,71 @@ def validate_source(source, project):
     for key in ('run_id', 'artifact_id'):
         if type(source[key]) is not int or source[key] < 1:
             raise ValueError(f'Invalid candidate {key}')
+    if 'run_attempt' in source and (type(source['run_attempt']) is not int or source['run_attempt'] < 1):
+        raise ValueError('Invalid candidate run_attempt')
     workflow_commit = source.get('workflow_commit', source['source_commit'])
     if not SHA.fullmatch(workflow_commit):
         raise ValueError('Expected an exact workflow source commit')
-    run = github_json(repository, f"actions/runs/{source['run_id']}")
-    if (run['status'] != 'completed' or run['conclusion'] != 'success'
-            or run['event'] not in {'push', 'workflow_dispatch'}
-            or run['head_repository']['full_name'] != repository
-            or run['head_sha'] != workflow_commit or run['head_branch'] != source['branch']
-            or run['path'] != source['workflow']):
-        raise ValueError('Candidate is not a successful trusted source build')
+    return repository, workflow_commit
+
+
+def validate_control_policy(source, control_policy, wait_timeout):
+    if (type(wait_timeout) not in (int, float) or not 0 <= wait_timeout <= 180):
+        raise ValueError('Candidate wait timeout must be between zero and 180 seconds')
+    if control_policy is None:
+        if wait_timeout:
+            raise ValueError('Only an explicit trusted Root relay may wait for completion')
+        if (source['repository'] == ROOT_RELAY_REPOSITORY
+                and source['workflow'] in {entry[0] for entry in ROOT_CONTROL_POLICIES.values()}):
+            raise ValueError('Root control artifacts require an explicit named policy')
+        return
+    if control_policy not in ROOT_CONTROL_POLICIES:
+        raise ValueError('Unknown trusted control policy')
+    if (source['repository'] != ROOT_RELAY_REPOSITORY or source['branch'] != 'main'
+            or source['workflow'] != ROOT_CONTROL_POLICIES[control_policy][0]
+            or source['source_commit'] != source.get('workflow_commit', source['source_commit'])):
+        raise ValueError('Root relay must identify its exact trusted main control workflow')
+
+
+def run_endpoint(source):
+    endpoint = f"actions/runs/{source['run_id']}"
+    if 'run_attempt' in source:
+        endpoint += f"/attempts/{source['run_attempt']}"
+    return endpoint
+
+
+def root_run_record(source, timeout):
+    try:
+        return github_json(ROOT_RELAY_REPOSITORY, run_endpoint(source), timeout=timeout)
+    except subprocess.TimeoutExpired as error:
+        raise ValueError('Trusted Root relay API exceeded the allowed wait') from error
+
+
+def root_control_run(source, run, wait_timeout, started, control_policy):
+    deadline = started + wait_timeout
+    while True:
+        if (run.get('id') != source['run_id'] or run['event'] != 'workflow_dispatch'
+                or run['head_repository']['full_name'] != ROOT_RELAY_REPOSITORY
+                or run['head_sha'] != source['source_commit'] or run['head_branch'] != 'main'
+                or run['path'] != ROOT_CONTROL_POLICIES[control_policy][0]):
+            raise ValueError('Root relay run differs from the selected trusted control handle')
+        if run['status'] == 'completed':
+            return run
+        if (run['status'] not in {'queued', 'in_progress', 'waiting', 'requested', 'pending'}
+                or run.get('conclusion') is not None):
+            raise ValueError('Root relay is not a known active control run')
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise ValueError('Trusted Root relay run did not complete within the allowed wait')
+        time.sleep(min(5, remaining))
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise ValueError('Trusted Root relay run did not complete within the allowed wait')
+        run = root_run_record(source, remaining)
+
+
+def validate_release_source(source, workflow_commit):
+    repository = source['repository']
     if repository == 'carmanspb/k2-unlocked-package-feed':
         if (source['branch'] != 'main' or source['workflow'] != '.github/workflows/prepare-release.yml'
                 or source['source_commit'] != workflow_commit):
@@ -79,21 +157,66 @@ def validate_source(source, project):
     elif source['branch'] == 'develop':
         if source['source_commit'] != workflow_commit:
             raise ValueError('Development candidate must identify its exact workflow source')
-    elif stable_source(repository, workflow_commit) != source['source_commit']:
-        raise ValueError('Stable candidate source differs from the verified promotion source')
+    else:
+        historical = source['source_commit'] == workflow_commit
+        resolved = (stable_source(repository, workflow_commit, historical_bootstrap=True) if historical
+                    else stable_source(repository, workflow_commit))
+        if resolved != source['source_commit']:
+            raise ValueError('Stable candidate source differs from the verified promotion source')
+
+
+def validate_source(source, project, *, control_policy=None, wait_timeout=0):
+    repository, workflow_commit = source_identity(source, project)
+    validate_control_policy(source, control_policy, wait_timeout)
+    if control_policy is not None:
+        started = time.monotonic()
+        run = root_control_run(source, root_run_record(source, wait_timeout or 30), wait_timeout, started, control_policy)
+    else:
+        run = github_json(repository, run_endpoint(source))
+    if ('run_attempt' in source and (run.get('id') != source['run_id'] or run.get('run_attempt') != source['run_attempt'])):
+        raise ValueError('Candidate run attempt differs from the selected successful build')
+    if (run['status'] != 'completed' or run['conclusion'] != 'success'
+            or run['event'] not in {'push', 'workflow_dispatch'}
+            or run['head_repository']['full_name'] != repository
+            or run['head_sha'] != workflow_commit or run['head_branch'] != source['branch']
+            or run['path'] != source['workflow']):
+        raise ValueError('Candidate is not a successful trusted source build')
+    historical = (control_policy is None and repository not in {'carmanspb/k2-unlocked-package-feed', ROOT_RELAY_REPOSITORY}
+                  and source['branch'] == 'main' and source['source_commit'] == workflow_commit)
+    if control_policy is None and not historical:
+        validate_release_source(source, workflow_commit)
     if not source_contains(repository, source['source_commit'], workflow_commit):
         raise ValueError('Effective source is not on the trusted workflow history')
-    artifact = artifact_record(repository, source['artifact_id'])
+    validate_candidate_artifact(repository, source, run, workflow_commit, historical, control_policy)
+
+
+def validate_candidate_artifact(repository, source, run, workflow_commit, historical, control_policy):
+    try:
+        artifact = artifact_record(repository, source['artifact_id'])
+    except CandidateUnavailable:
+        if historical:
+            validate_release_source(source, workflow_commit)
+        raise
     if (artifact['workflow_run']['id'] != source['run_id']
             or artifact['workflow_run']['head_sha'] != workflow_commit
             or artifact['digest'] != f"sha256:{source['sha256']}"):
         raise ValueError('Candidate artifact does not match the selected build')
+    if control_policy is not None and (
+            artifact.get('id') != source['artifact_id'] or artifact.get('name') != ROOT_CONTROL_POLICIES[control_policy][1]):
+        raise ValueError('Root relay must select the exact signed-feed relay artifact')
     if artifact['expired']:
+        if historical:
+            validate_release_source(source, workflow_commit)
         raise CandidateUnavailable('Candidate artifact has expired')
+    if 'run_attempt' in source:
+        from candidate_artifacts import validate_artifact_attempt
+        validate_artifact_attempt(repository, run, artifact, request=github_json)
+    if historical:
+        validate_release_source(source, workflow_commit)
 
 
-def download_candidate(source, project, destination):
-    validate_source(source, project)
+def download_candidate(source, project, destination, *, control_policy=None, wait_timeout=0):
+    validate_source(source, project, control_policy=control_policy, wait_timeout=wait_timeout)
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination.parent) as work:
         downloaded = Path(work) / 'artifact.zip'
@@ -171,7 +294,7 @@ def validate_manifest(source, project, manifest, metadata):
                 entry['source_commit'] != source['source_commit']
                 or entry['architecture'] != project['architecture']
                 or entry['release_tag'] != manifest['release_tag']
-                or entry['version'].removeprefix('v') != manifest['release_tag'].removeprefix('v')):
+                or package_version(entry['version']) != version_from_tag(manifest['release_tag'], project)):
             raise ValueError(f'Candidate package identity differs for {name}')
         ancestry = release_source_contains if 'services' in project else source_contains
         if (not SHA.fullmatch(entry['source_commit']) or not DIGEST.fullmatch(entry['sha256'])

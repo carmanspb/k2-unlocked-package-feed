@@ -5,8 +5,7 @@
 ## 🚨 Breaking Changes
 
 <!-- Name affected users, changed behavior, and required upgrade actions.
-Link to migration instructions when needed. Omit author names and individual PR links.
-Remove this section if empty. -->
+Link to migration instructions when needed. Omit author names and individual PR links. -->
 
 ## ✨ New Features
 

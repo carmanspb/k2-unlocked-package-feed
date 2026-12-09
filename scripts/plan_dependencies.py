@@ -43,6 +43,33 @@ def validate(sources, projects):
     return packages
 
 
+def apply_overrides(dependencies, overrides, packages, compare):
+    """Replace only the package rows explicitly selected for owner review."""
+    if not isinstance(overrides, dict):
+        raise ValueError("Dependency overrides must be a JSON object")
+    original = {}
+    for consumer, values in overrides.items():
+        if consumer not in packages or not isinstance(values, list):
+            raise ValueError(f"Unknown consumer or invalid dependency list: {consumer}")
+        providers = set()
+        for value in values:
+            if not isinstance(value, str):
+                raise ValueError(f"Invalid dependency for {consumer}")
+            provider, separator, floor = value.partition(">=")
+            if provider not in packages or provider == consumer or provider in providers:
+                raise ValueError(f"Unknown, self, or duplicate dependency for {consumer}: {value}")
+            providers.add(provider)
+            if separator:
+                if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:_(?:alpha|beta|pre|rc)[0-9]*)?-r[0-9]+", floor):
+                    raise ValueError(f"Invalid minimum APK version: {value}")
+                selected = feed.apk_version(packages[provider]["version"]) + "-r0"
+                if compare(floor, selected) == ">":
+                    raise ValueError(f"Dependency exceeds selected provider version: {value}")
+        original[consumer] = dependencies[consumer]
+        dependencies[consumer] = sorted(values)
+    return original
+
+
 def plan(sources, projects, defaults, compare):
     packages = validate(sources, projects)
     history = sources.get("history", {})
@@ -69,9 +96,16 @@ def plan(sources, projects, defaults, compare):
         defaults, packages, sources["requires"], sources["platform"]["source_commit"],
         minimum_version, compare, contains_source=release_source_contains,
     )
+    original = apply_overrides(dependencies, sources.get("dependency_overrides", {}), packages, compare)
     canonical = json.dumps(sources, sort_keys=True, separators=(",", ":")).encode()
-    return {"schema_version": 1, "sources_sha256": hashlib.sha256(canonical).hexdigest(),
-            "sources": sources, "dependencies": dependencies}
+    result = {"schema_version": 1, "sources_sha256": hashlib.sha256(canonical).hexdigest(),
+              "sources": sources, "dependencies": dependencies}
+    if original:
+        result["original_dependencies"] = original
+    groups = feed.dependency_groups(dependencies)
+    if groups:
+        result["coordinated_dependency_groups"] = groups
+    return result
 
 
 def plan_digest(plan_record):

@@ -1,4 +1,5 @@
 """Check version conversion, requirement resolution, and service payloads."""
+import json
 
 import importlib.util
 from pathlib import Path
@@ -65,6 +66,80 @@ class FeedTests(unittest.TestCase):
             env["STARTED"] = "yes"
             self.assertEqual(subprocess.check_output(["/bin/sh", hook], env=env), b"restarted\n")
 
+    def test_application_defaults_are_owned_by_component_packages(self):
+        import tomllib
+
+        packages = tomllib.loads((SCRIPT.parents[1] / "config/package-layouts.toml").read_text())["packages"]
+        config = packages["k2-unlocked-config"]
+        self.assertTrue(all(path == "LICENSE" or path.startswith("printer/klipper/")
+                            for path in config["files"]))
+        self.assertFalse(config.get("directories"))
+        for component, filename in (("camera", "camera.json"), ("moonraker", "moonraker.conf"),
+                                     ("touchscreen", "native-screen.cfg"),
+                                     ("creality-bridge", "creality-bridge.json")):
+            layout = packages["k2-unlocked-" + component]
+            self.assertEqual(layout["files"][filename],
+                             f"/etc/k2-unlocked/defaults/{component}/{filename}")
+            self.assertEqual(layout["replaces"], ["k2-unlocked-config"])
+
+    def test_scoped_lifecycle_requires_compatible_service_versions(self):
+        requirements = FEED.configured_requirements({"k2-unlocked-config": {}, "k2-unlocked-fluidd": {}})
+        self.assertEqual({row["provider"] for row in requirements}, {
+            "k2-unlocked-platform-services/k2-application-settings",
+            "k2-unlocked-platform-services/k2-data-layout",
+        })
+        self.assertEqual({row["consumer"] for row in requirements}, {"k2-unlocked-config"})
+        self.assertEqual({row["pull_request"] for row in requirements}, {59})
+
+    def test_printer_manifest_contains_both_model_selectors_and_shared_files(self):
+        import tomllib
+
+        packages = tomllib.loads((SCRIPT.parents[1] / "config/package-layouts.toml").read_text())["packages"]
+        layout = packages["k2-unlocked-config"]
+        with tempfile.TemporaryDirectory() as temp:
+            payload = Path(temp)
+            for path in layout["files"].values():
+                if path.startswith("/etc/k2-unlocked/defaults/"):
+                    target = payload / path.lstrip("/")
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text("default")
+            FEED.write_settings_manifest(payload, layout)
+            manifest = payload / "etc/k2-unlocked/defaults/manifests/printer.json"
+            rows = {row["source"]: row["target"] for row in json.loads(manifest.read_text())}
+            self.assertEqual(rows["klipper/{model}.cfg"], "klipper/printer.cfg")
+            self.assertEqual(rows["klipper/cartographer-{model}.cfg"], "klipper/cartographer.cfg")
+            self.assertEqual(rows["klipper/cartographer-macros.cfg"], "klipper/cartographer-macros.cfg")
+            self.assertNotIn("klipper/K2Plus.cfg", rows)
+            self.assertNotIn("klipper/K2Pro.cfg", rows)
+            self.assertSetEqual(set(rows.values()), {path.removeprefix("/etc/k2-unlocked/defaults/")
+                for path in layout["files"].values() if path.startswith("/etc/k2-unlocked/defaults/")
+                and not path.endswith(("K2Plus.cfg", "K2Pro.cfg"))}
+                | {"klipper/printer.cfg", "klipper/cartographer.cfg"})
+
+    def test_application_trigger_applies_only_its_scope_and_stops_on_failure(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            payload = root / "payload"
+            payload.mkdir()
+            tools = root / "bin"
+            tools.mkdir()
+            for name, script in {
+                "k2-application-settings": 'echo "$1 $2"; [ "$APPLY" = yes ]',
+                "rc-service": 'echo "$2"; [ "$RESTART" = yes ]',
+            }.items():
+                executable = tools / name
+                executable.write_text("#!/bin/sh\n" + script + "\n")
+                executable.chmod(0o755)
+            FEED.restart_hook(root, "k2-unlocked-moonraker", "1.0-r0", payload,
+                              ["k2-moonraker"], settings_scope="moonraker")
+            hook = root / "restart-hooks/k2-unlocked-moonraker"
+            for apply, restart, expected in (("no", "yes", ["-scope moonraker"]),
+                                              ("yes", "no", ["-scope moonraker", "k2-moonraker"])):
+                result = subprocess.run(["/bin/sh", hook], capture_output=True, text=True,
+                                        env=dict(os.environ, PATH=str(tools), APPLY=apply, RESTART=restart))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout.splitlines(), expected)
+
     def test_config_component_version_and_activation_order(self):
         import tomllib
 
@@ -78,24 +153,26 @@ class FeedTests(unittest.TestCase):
             marker = payload / "etc/k2-unlocked/defaults/config-version"
             self.assertEqual(marker.read_text(), "1.2.3_alpha1\n")
             FEED.restart_hook(root, "k2-unlocked-config", "1.2.3_alpha1-r2", payload,
-                              layout["restart_services"], fail_fast=layout["restart_fail_fast"])
+                              layout["restart_services"], fail_fast=layout["restart_fail_fast"],
+                              settings_scope=layout["settings_scope"])
             self.assertEqual(marker.read_text(), "1.2.3_alpha1\n")
             tools = root / "bin"
             tools.mkdir()
             mock = tools / "rc-service"
-            mock.write_text('#!/bin/sh\n'
-                            'echo "$2"\n'
-                            '[ "$2" != k2-application-settings ] || [ "$APPLY" = yes ]\n')
+            mock.write_text('#!/bin/sh\n' 'echo "$2"\n')
             mock.chmod(0o755)
+            apply = tools / "k2-application-settings"
+            apply.write_text('#!/bin/sh\n' 'echo "$1 $2"\n' '[ "$APPLY" = yes ]\n')
+            apply.chmod(0o755)
             hook = root / "restart-hooks/k2-unlocked-config"
             env = dict(os.environ, PATH=str(tools), APPLY="no")
             result = subprocess.run(["/bin/sh", hook], env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 1)
-            self.assertEqual(result.stdout.splitlines(), ["k2-application-settings"])
+            self.assertEqual(result.stdout.splitlines(), ["-scope printer"])
             env["APPLY"] = "yes"
             result = subprocess.run(["/bin/sh", hook], env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0)
-            self.assertEqual(result.stdout.splitlines(), layout["restart_services"])
+            self.assertEqual(result.stdout.splitlines(), ["-scope printer", "k2-klipper"])
 
     @unittest.skipUnless(os.environ.get("K2_TEST_APK_TRANSACTION"), "requires Docker")
     def test_apk_payload_is_root_owned_without_changing_source_permissions(self):
@@ -121,6 +198,37 @@ class FeedTests(unittest.TestCase):
                 test "$(stat -c '%u:%g:%a' /usr/sbin/k2-fixture)" = 0:0:755
                 test "$(stat -c '%u:%g:%a' /etc/k2-fixture.conf)" = 0:0:640
                 test "$(stat -c '%u:%g' /etc)" = 0:0
+            """)
+
+    @unittest.skipUnless(os.environ.get("K2_TEST_APK_TRANSACTION"), "requires Docker")
+    def test_mutually_dependent_apks_install_and_upgrade_together(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            image = "alpine:3.24.4"
+            architecture = FEED.docker(root, image, "apk", "--print-arch")
+            for version in ("1.0.0-r0", "1.1.0-r0"):
+                folder = root / version
+                folder.mkdir()
+                for name, provider in (("k2-fixture-config", "k2-fixture-engine"),
+                                       ("k2-fixture-engine", "k2-fixture-config")):
+                    payload = root / (name + version)
+                    payload.mkdir()
+                    (payload / name).write_text(version)
+                    FEED.build_package(root, image, name, version, payload,
+                                       [f"{provider}>={version}"], folder / f"{name}-{version}.apk",
+                                       architecture=architecture)
+                FEED.docker(root, image, "apk", "--allow-untrusted", "mkndx", "-o",
+                            f"/work/{version}/Packages.adb",
+                            *(f"/work/{version}/{path.name}" for path in sorted(folder.glob("*.apk"))))
+            FEED.docker(root, image, "sh", "-ec", """
+                apk --repositories-file /dev/null --repository /work/1.0.0-r0/Packages.adb \
+                    --allow-untrusted --no-network add k2-fixture-config
+                test "$(cat /k2-fixture-config)" = 1.0.0-r0
+                test "$(cat /k2-fixture-engine)" = 1.0.0-r0
+                apk --repositories-file /dev/null --repository /work/1.1.0-r0/Packages.adb \
+                    --allow-untrusted --no-network upgrade
+                test "$(cat /k2-fixture-config)" = 1.1.0-r0
+                test "$(cat /k2-fixture-engine)" = 1.1.0-r0
             """)
 
     @unittest.skipUnless(os.environ.get("K2_TEST_APK_TRANSACTION"), "requires Docker")

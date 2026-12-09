@@ -9,7 +9,14 @@ to a reviewed Package Feed commit and pass `channel` as `stable`, `alpha`, or
 Alpha and beta workflows must execute on `develop`. Their `source-sha` and
 `workflow-sha` outputs both identify the workflow commit.
 
-Stable workflows must execute on `main`. The action verifies a merged
+Stable workflows must execute on `main`. During migration, the action accepts
+an exact common head only when authoritative `main` and `develop` references
+both equal the workflow SHA and no develop promotion exists to normalize. A valid
+promotion always keeps its canonical develop parent. No dummy commit or empty promotion PR is needed.
+Equal trees, one matching reference, or a different workflow SHA cannot use
+this path.
+
+Otherwise, the action verifies a merged
 same-repository `develop` to `main` pull request with exactly two merge
 parents. The complete merge tree must match the promoted second parent.
 The workflow commit must remain reachable from current `main`, and the
@@ -28,3 +35,11 @@ source before reusing it.
 The action verifies source identity. Your publication workflow still needs
 to verify the selected artifact digest, successful validation run, approved
 version, and applicable environment approvals before publishing.
+
+The consumer SDK offers `stable_source(..., historical_bootstrap=True)` for
+previously prepared snapshots. It keeps normal promotion validation first.
+When no promotion exists, the exact workflow commit must remain an ancestor
+of both authoritative branches. Candidate loading enables this path only for
+`source_commit == workflow_commit`, after trusted run and artifact validation.
+This does not enable new version allocation from arbitrary historical main
+commits or hide invalid promotion parents or trees.

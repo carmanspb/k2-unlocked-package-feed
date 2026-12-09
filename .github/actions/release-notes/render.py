@@ -5,18 +5,23 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 from urllib.parse import quote
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+from release_history import baseline_commit
 
 TEMPLATE = Path(__file__).with_name("template.md")
 CATEGORIES = {
-    "breaking-change": "🚨 Breaking Changes",
-    "feature": "✨ New Features",
-    "enhancement": "⚡ Improvements",
-    "bug": "🐛 Bug Fixes",
+    "breaking": "🚨 Breaking Changes",
+    "feat": "✨ New Features",
+    "perf": "⚡ Improvements",
+    "fix": "🐛 Bug Fixes",
 }
-EXCLUDED = {"documentation", "repository", "ci", "testing", "refactoring",
-            "dependencies", "maintenance", "skip-changelog"}
 HEADING = re.compile(r"^## (.+?)\s*$")
+COMMIT_HEADER = re.compile(r"^(?P<kind>[a-z]+)(?:\([^)\r\n]+\))?(?P<breaking>!)?:\s+(?P<title>.+)$")
+INTERNAL_TYPES = {"ci", "docs", "test", "chore", "build", "style", "refactor", "repo", "maint", "deps", "revert"}
+BREAKING_FOOTER = re.compile(r"^BREAKING[ -]CHANGE:", re.MULTILINE)
 
 
 def run(*args):
@@ -33,8 +38,7 @@ def ancestor(tag, source):
         commit = run("git", "rev-parse", f"refs/tags/{tag}^{{commit}}")
     except subprocess.CalledProcessError:
         return False
-    return subprocess.run(["git", "merge-base", "--is-ancestor", commit, source],
-                          check=False).returncode == 0
+    return baseline_commit(Path.cwd(), commit, source) is not None
 
 
 def previous_tag(repository, source):
@@ -53,15 +57,22 @@ def render(template, pulls, repository, tag, starting_tag, highlights=""):
     if highlights.strip():
         sections["Highlights"].append(highlights.strip())
     for pr in sorted(pulls, key=lambda p: p["number"]):
-        labels = {label["name"] for label in pr["labels"]}
-        if EXCLUDED & labels:
+        title = " ".join(pr["title"].splitlines())
+        header = COMMIT_HEADER.fullmatch(title)
+        breaking = BREAKING_FOOTER.search(pr.get("body") or "")
+        if breaking or (header and header["breaking"]):
+            kind = "breaking"
+        elif header and header["kind"] in INTERNAL_TYPES:
             continue
-        for category, heading in CATEGORIES.items():
-            if category in labels:
-                sections[heading].append("- " + " ".join(pr["title"].splitlines()))
-                break
-    parts = [f"## {heading}\n\n" + "\n".join(lines)
-             for heading, lines in sections.items() if lines]
+        elif header and header["kind"] in CATEGORIES:
+            kind = header["kind"]
+        else:
+            # Historical titles without a conventional category belong to Features.
+            kind = "feat"
+        text = header["title"] if header and (header["kind"] in CATEGORIES or kind == "breaking") else title
+        sections[CATEGORIES[kind]].append("- " + text)
+    parts = [(f"## {heading}\n\n" + "\n".join(lines)).rstrip()
+             for heading, lines in sections.items()]
     base = f"https://github.com/{repository}"
     url = (f"{base}/compare/{quote(starting_tag, safe='')}...{quote(tag, safe='')}"
            if starting_tag else f"{base}/commits/{quote(tag, safe='')}")
@@ -74,7 +85,7 @@ def generate(repository, source, tag, starting_tag, highlights):
         raise ValueError("Expected exact source commit SHA")
     starting_tag = starting_tag or previous_tag(repository, source)
     if starting_tag and not ancestor(starting_tag, source):
-        raise ValueError(f"Previous release {starting_tag} is not an ancestor of the release source")
+        raise ValueError(f"Previous release {starting_tag} has no equivalent released baseline in the release source")
     revision = f"refs/tags/{starting_tag}..{source}" if starting_tag else source
     commits = set(run("git", "rev-list", revision).splitlines())
     pulls = [pr for pr in github_rows(f"repos/{repository}/pulls?state=closed&per_page=100")

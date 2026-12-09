@@ -12,6 +12,11 @@ import tempfile
 import tomllib
 from pathlib import Path
 
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from release_tags import version_from_tag
+
 OWNER = "carmanspb"
 PLATFORM = "k2-unlocked-platform"
 SERVICES = "k2-unlocked-platform-services"
@@ -114,7 +119,7 @@ def read_component(repo, release, path, project, *, historical=False):
         if not service_bundle and (entry["architecture"] != project["architecture"]
                                    or entry["source_commit"] != source
                                    or entry["release_tag"] != release["tag_name"]
-                                   or apk_version(entry["version"]) != apk_version(release["tag_name"])):
+                                   or apk_version(entry["version"]) != apk_version(version_from_tag(release["tag_name"], project))):
             raise ValueError(f"Component release details differ for {name}")
         entry["repository"] = repo
         entry["architecture"] = project.get("service_architectures", {}).get(name, project.get("architecture", ARCH))
@@ -190,6 +195,37 @@ def write_component_version(payload, layout, version):
         marker.write(version + "\n")
 
 
+def write_settings_manifest(payload, layout):
+    """Derive one package-owned provisioning manifest from the actual mapped defaults."""
+    scope = layout.get("settings_scope")
+    if not scope:
+        return
+    if not re.fullmatch(r"[a-z][a-z0-9-]*", scope):
+        raise ValueError(f"Invalid settings scope: {scope}")
+    prefix = "klipper" if scope == "printer" else scope
+    defaults = payload / "etc/k2-unlocked/defaults"
+    directory = defaults / prefix
+    sources = {path.relative_to(defaults).as_posix() for path in directory.rglob("*") if path.is_file()}
+    mappings = dict(layout.get("settings_models", {}))
+    for source, target in mappings.items():
+        if not source.startswith(prefix + "/") or not target.startswith(prefix + "/") or "{model}" not in source:
+            raise ValueError(f"Invalid model settings mapping: {source}")
+        for model in ("K2Plus", "K2Pro"):
+            selected = source.replace("{model}", model)
+            if selected not in sources:
+                raise ValueError(f"Missing model setting default: {selected}")
+            sources.remove(selected)
+    mappings.update({source: source for source in sources})
+    if not mappings or len(set(mappings.values())) != len(mappings):
+        raise ValueError(f"Missing or duplicate settings targets: {scope}")
+    output = defaults / "manifests" / (scope + ".json")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with output.open("x") as stream:
+        json.dump([{"source": source, "target": target} for source, target in sorted(mappings.items())],
+                  stream, indent=2)
+        stream.write("\n")
+
+
 def platform_database(archive, destination, version):
     """Copy only APK state and read the actual Platform build identity."""
     destination.mkdir()
@@ -228,15 +264,19 @@ def docker(work, image, *args):
                "-v", f"{work}:/work", image, *args)
 
 
-def restart_hook(work, name, version, payload, services, *, fail_fast=False):
+def restart_hook(work, name, version, payload, services, *, fail_fast=True, settings_scope=None):
     """Watch a package-private directory so its restart runs after the transaction."""
-    if not services:
+    if not services and not settings_scope:
         return []
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name):
         raise ValueError(f"Invalid restart package name: {name}")
     for service in services:
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", service):
             raise ValueError(f"Invalid OpenRC service name: {service}")
+    if settings_scope and not re.fullmatch(r"[a-z][a-z0-9-]*", settings_scope):
+        raise ValueError(f"Invalid settings scope: {settings_scope}")
+    provision = (f'k2-application-settings -scope {settings_scope} || exit $?\n'
+                 if settings_scope else "")
     marker = Path("usr/share/k2-unlocked/apk-restart") / name
     (payload / marker).mkdir(parents=True)
     (payload / marker / "version").write_text(version + "\n")
@@ -244,8 +284,9 @@ def restart_hook(work, name, version, payload, services, *, fail_fast=False):
     hook.parent.mkdir(exist_ok=True)
     hook.write_text(
         "#!/bin/sh\n"
-        "command -v rc-service >/dev/null 2>&1 || exit 0\n"
-        "status=0\n"
+        + provision
+        + ("command -v rc-service >/dev/null 2>&1 || exit 1\n" if services else "")
+        + "status=0\n"
         + "".join(f'rc-service --ifstarted {service} restart || '
                   + ('exit 1\n' if fail_fast else 'status=1\n')
                   for service in services)
@@ -256,7 +297,7 @@ def restart_hook(work, name, version, payload, services, *, fail_fast=False):
 
 
 def build_package(work, image, name, version, payload, dependencies, output, services=(),
-                  *, architecture=None, license="GPL-3.0-only", origin=SERVICES, fail_fast=False):
+                  *, architecture=None, license="GPL-3.0-only", origin=SERVICES, fail_fast=True, replaces=(), settings_scope=None):
     args = ["apk", "mkpkg", "--compat", "3.0.0",
             "--info", f"name:{name}", "--info", f"version:{version}",
             "--info", f"arch:{architecture or ARCH}", "--info", f"license:{license}",
@@ -265,7 +306,9 @@ def build_package(work, image, name, version, payload, dependencies, output, ser
             "--output", f"/work/{output.relative_to(work)}"]
     if dependencies:
         args += ["--info", f"depends:{' '.join(dependencies)}"]
-    args += restart_hook(work, name, version, payload, services, fail_fast=fail_fast)
+    if replaces:
+        args += ["--info", f"replaces:{' '.join(replaces)}"]
+    args += restart_hook(work, name, version, payload, services, fail_fast=fail_fast, settings_scope=settings_scope)
     # Copy into the container so matching root ownership is encoded in the APK,
     # independently of the CI user's UID. Preserve executable and data modes.
     docker(work, image, "sh", "-ec", """
@@ -374,6 +417,48 @@ def resolve_dependencies(config, services, requirements, platform_commit, provid
     }
 
 
+def dependency_groups(dependencies):
+    """Identify mutually dependent packages without deleting their requirements."""
+    graph = {name: {value.split(">=", 1)[0] for value in values}
+             for name, values in dependencies.items()}
+
+    def reachable(start):
+        visited, pending = set(), [start]
+        while pending:
+            node = pending.pop()
+            if node not in visited:
+                visited.add(node)
+                pending.extend(graph[node] - visited)
+        return visited
+
+    reach = {name: reachable(name) for name in graph}
+    groups, remaining = [], set(graph)
+    while remaining:
+        start = min(remaining)
+        group = sorted(name for name in reach[start] if start in reach[name])
+        remaining.difference_update(group)
+        if len(group) > 1 or start in graph[start]:
+            groups.append(group)
+    return groups
+
+
+def validate_dependency_groups(work, image, folder, dependencies, database):
+    """Prove the APK solver installs every member when one group member is requested."""
+    index = f"/work/{folder.relative_to(work)}/Packages.adb"
+    for group in dependency_groups(dependencies):
+        print(f"Validate coordinated APK group: {', '.join(group)}", flush=True)
+        docker(work, image, "sh", "-ec", """
+            cp -a "$1" /tmp/root
+            index="$2"
+            shift 2
+            apk --root /tmp/root --arch armv7 --repositories-file /dev/null \
+                --repository "$index" --allow-untrusted --no-network add --no-scripts "$1"
+            for package in "$@"; do
+                apk --root /tmp/root --arch armv7 --repositories-file /dev/null info --exists "$package"
+            done
+        """, "group", f"/work/{database.relative_to(work)}", index, *group)
+
+
 def compatible_platforms(releases, platform_version, selected, previous_versions=()):
     major = platform_version.split(".", 1)[0]
     compatible = {
@@ -387,7 +472,7 @@ def compatible_platforms(releases, platform_version, selected, previous_versions
     return compatible
 
 
-def candidate_platform(selection, work):
+def candidate_platform(selection, work, component_baselines=None):
     from candidate_sources import download_candidate, members, read_json
     import zipfile
 
@@ -395,7 +480,6 @@ def candidate_platform(selection, work):
     version = platform['version']
     repo = f'{OWNER}/{PLATFORM}'
     folder = work / 'platform'
-    folder.mkdir(parents=True)
     if 'source' not in platform:
         if platform.get('release_tag') != f'v{version}':
             raise ValueError('Select the exact published Platform tag')
@@ -405,9 +489,18 @@ def candidate_platform(selection, work):
         archive = download(repo, release, 'rootfs.tar', folder)
         return release, release_commit(repo, release['tag_name']), archive
     source = platform['source']
-    expected = 'main' if selection['channel'] == 'stable' else 'develop'
-    if source['branch'] != expected:
+    branch = source['branch']
+    if (branch not in {'main', 'develop'} or (selection['channel'] == 'stable' and branch != 'main')):
         raise ValueError('Platform candidate branch differs from the release channel')
+    if (selection['channel'] == 'stable' or branch == 'main') and '-' in version:
+        raise ValueError('Main Platform candidate baseline must be stable')
+    if component_baselines is not None:
+        index = json.loads((component_baselines / 'index.json').read_text())
+        if index.get('platform') is True:
+            from materialize_platform_baseline import load_staged_platform
+            load_staged_platform(platform, component_baselines / 'platform', folder)
+            return {'tag_name': f'v{version}', 'prerelease': '-' in version}, source['source_commit'], folder / 'rootfs.tar'
+    folder.mkdir(parents=True)
     downloaded = download_candidate(source, {'repository': repo}, work / 'platform.zip')
     with zipfile.ZipFile(downloaded) as bundle:
         files = members(bundle)
@@ -420,7 +513,7 @@ def candidate_platform(selection, work):
             shutil.copyfileobj(incoming, output)
         if digest(archive) != manifest['files']['rootfs.tar']:
             raise ValueError('Platform candidate rootfs checksum mismatch')
-    return {'tag_name': f'v{version}', 'prerelease': selection['channel'] != 'stable'}, source['source_commit'], archive
+    return {'tag_name': f'v{version}', 'prerelease': '-' in version}, source['source_commit'], archive
 
 
 def candidate_components(selection, projects, work, component_baselines=None):
@@ -444,8 +537,8 @@ def candidate_components(selection, projects, work, component_baselines=None):
             entries, requires = read_component(repo, release, folder, project)
             tag = release['tag_name']
         else:
-            expected = 'main' if selection['channel'] == 'stable' else 'develop'
-            if selected['branch'] != expected:
+            branch = selected['branch']
+            if (branch not in {'main', 'develop'} or (selection['channel'] == 'stable' and branch != 'main')):
                 raise ValueError('Component candidate branch differs from the release channel')
             if project_name in staged:
                 entries, requires = load_staged_component(selected, project, component_baselines / project_name, folder)
@@ -453,6 +546,9 @@ def candidate_components(selection, projects, work, component_baselines=None):
                 entries, requires = load_component(selected, project, folder)
             manifest_name = 'services-manifest.json' if 'services' in project else 'component-manifest.json'
             tag = json.loads((folder / manifest_name).read_text())['release_tag']
+            if branch == 'main' and ('-' in version_from_tag(tag, project)
+                                     or any('-' in entry['version'] for entry in entries.values())):
+                raise ValueError('Main component candidate baseline must contain stable versions')
             payloads.update({name: folder / entry['asset'] for name, entry in entries.items()})
         if entries.keys() & services.keys():
             raise ValueError('Duplicate candidate package name')
@@ -462,6 +558,19 @@ def candidate_components(selection, projects, work, component_baselines=None):
     if selection['channel'] == 'stable' and any('-' in entry['version'] for entry in services.values()):
         raise ValueError('Stable feed cannot contain prerelease packages')
     return services, requirements, component_releases, payloads
+
+
+def configured_requirements(services, config=None):
+    """Expand shared package lifecycle requirements into reviewed PR requirements."""
+    if config is None:
+        path = Path(__file__).resolve().parents[1] / "config/dependencies/defaults.toml"
+        config = tomllib.loads(path.read_text())
+    return [
+        {"consumer": consumer, "provider": provider, "pull_request": row["pull_request"]}
+        for row in config.get("required_changes", [])
+        for consumer in row["consumers"] if consumer in services
+        for provider in row["providers"]
+    ]
 
 
 def prepare_candidate_inputs(selection, projects, work, component_baselines=None):
@@ -474,12 +583,14 @@ def prepare_candidate_inputs(selection, projects, work, component_baselines=None
         raise ValueError('Select a valid Platform version')
     if selection['channel'] == 'stable' and '-' in version:
         raise ValueError('Stable feed requires a stable Platform version')
-    platform, platform_commit, archive = candidate_platform(selection, work)
+    platform, platform_commit, archive = (candidate_platform(selection, work, component_baselines)
+                                          if component_baselines is not None else candidate_platform(selection, work))
     services, requirements, component_releases, payloads = candidate_components(selection, projects, work, component_baselines)
+    requirements = requirements + configured_requirements(services)
     sources = {'schema_version': 1,
                'platform': {'version': version, 'source_commit': platform_commit, 'sha256': digest(archive)},
                'packages': services, 'requires': requirements}
-    for key in ('history', 'previous_feed'):
+    for key in ('history', 'previous_feed', 'dependency_overrides'):
         if key in selection:
             sources[key] = selection[key]
     return {'platform': platform, 'archive': archive, 'sources': sources,
@@ -502,6 +613,13 @@ def approved_candidate_dependencies(plan_record, sources, approved_digest):
             for values in dependencies.values()):
         raise ValueError('Approved dependency inventory differs from candidate packages')
     return dependencies
+
+
+def validate_component_tags(tags, projects):
+    for name, tag in tags.items():
+        if name not in projects:
+            raise ValueError(f'Unknown component project: {name}')
+        version_from_tag(tag, projects[name])
 
 
 def build_feed(platform_version, service_tag, output, previous_bundle=None, *, test_alpine=None,
@@ -531,8 +649,7 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
     if component_tags is not None and not isinstance(component_tags, dict):
         raise ValueError("Component tags must be a project-to-tag JSON object")
     component_tags = dict(component_tags or {})
-    if any(not isinstance(tag, str) or not VERSION.fullmatch(tag) for tag in component_tags.values()):
-        raise ValueError("Invalid component release tag")
+    validate_component_tags(component_tags, projects)
     if service_tag:
         component_tags[SERVICES] = service_tag
     if selected_projects is None:
@@ -621,6 +738,8 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
                 prior_entries, _ = read_component(
                     repo, prior, work / "history" / project_name / tag, project, historical=True)
                 history[repo].append(prior_entries)
+        if not candidate:
+            requirements.extend(configured_requirements(services))
         if not set(services) <= layouts.keys():
             raise ValueError("Missing package installation layout")
 
@@ -755,11 +874,14 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
             payload.parent.mkdir(exist_ok=True)
             install_payload(archive, payload, layouts[name])
             write_component_version(payload, layouts[name], version)
+            write_settings_manifest(payload, layouts[name])
             build_package(work, image, name, package_version, payload, dependencies[name], folder / asset,
                           layouts[name].get("restart_services", []),
                           architecture=service["architecture"], license=service["license"],
                           origin=repo.split("/")[-1],
-                          fail_fast=layouts[name].get("restart_fail_fast", False))
+                          fail_fast=layouts[name].get("restart_fail_fast", True),
+                          settings_scope=layouts[name].get("settings_scope"),
+                          replaces=layouts[name].get("replaces", []))
             packages[name] = {"version": package_version, "asset": asset,
                               "sha256": digest(folder / asset), "inputs": inputs,
                               "source_repository": repo, "source_release": service["release_tag"],
@@ -767,6 +889,7 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
                               "reboot_required": layouts[name].get("reboot_required", False)}
         for database in ([entry["database"] for entry in platforms.values()] or [work / "platform-db"]):
             index_and_validate(work, image, folder, packages, database=database)
+            validate_dependency_groups(work, image, folder, dependencies, database)
             if prior_folder and prior_same_major:
                 index_and_validate(work, image, folder, packages, prior_folder, database=database)
         manifest = {"schema_version": 1, "platform_version": platform_version, "architecture": ARCH,

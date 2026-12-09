@@ -7,6 +7,10 @@ on:
         description: Complete candidate selection JSON, including unchanged components
         type: string
         required: true
+      dependency-overrides-json:
+        description: Optional JSON mapping package names to replacement dependency lists
+        type: string
+        default: '{}'
 permissions:
   contents: read
   actions: read
@@ -28,14 +32,23 @@ jobs:
       - name: Read complete candidate selection
         env:
           SELECTION_JSON: ${{ inputs.selection-json }}
+          DEPENDENCY_OVERRIDES_JSON: ${{ inputs.dependency-overrides-json }}
         run: |
           [[ "$GITHUB_REF" == refs/heads/main ]]
           python3 - <<'PYCODE'
           import json, os
           from pathlib import Path
-          Path('candidate-selection.json').write_text(json.dumps(json.loads(os.environ['SELECTION_JSON'])))
+          selection = json.loads(os.environ['SELECTION_JSON'])
+          overrides = json.loads(os.environ['DEPENDENCY_OVERRIDES_JSON'])
+          if not isinstance(overrides, dict):
+              raise ValueError('Dependency overrides must be a JSON object')
+          if overrides:
+              if 'dependency_overrides' in selection and selection['dependency_overrides'] != overrides:
+                  raise ValueError('Conflicting dependency overrides in selection and workflow input')
+              selection['dependency_overrides'] = overrides
+          Path('candidate-selection.json').write_text(json.dumps(selection))
           PYCODE
-      - name: Limit possible fallback reads to configured component repositories
+      - name: Limit fallback reads to configured source repositories
         id: request
         run: python3 scripts/materialize_selected_components.py request --selection candidate-selection.json
       - uses: actions/upload-artifact@v6
@@ -107,10 +120,11 @@ jobs:
   review:
     name: Resolve and approve complete dependencies
     needs: sources
-    uses: carmanspb/k2-unlocked-package-feed/.github/workflows/review-dependencies.yml@39e228c9b14559891d306f96a9bd0d35683ab338
+    uses: ./.github/workflows/review-dependencies.yml
     with:
       sources-artifact: candidate-package-sources
       builder-image: ${{ needs.sources.outputs.builder-image }}
+      tooling-ref: ${{ github.sha }}
     secrets: inherit
   previous:
     name: Retrieve the exact approved prior signed feed
@@ -143,7 +157,7 @@ jobs:
           path: previous/apk-feed.tar.gz
           if-no-files-found: error
   materialize:
-    name: Restore exact expired component baselines
+    name: Restore exact expired source baselines
     needs: [request, previous]
     environment: release-orchestration
     runs-on: ubuntu-24.04
@@ -160,7 +174,7 @@ jobs:
         with:
           name: previous-signed-feed
           path: previous
-      - name: Probe selected component artifacts with read permissions
+      - name: Probe selected source artifacts with read permissions
         if: needs.request.outputs.fallback-repositories != ''
         id: read
         uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
@@ -179,7 +193,7 @@ jobs:
         run: |
           python3 scripts/materialize_selected_components.py probe --selection candidate-selection.json \
             --expired expired-projects.json
-      - name: Read only exact expired-component drafts with scoped permissions
+      - name: Read only exact expired-source drafts with scoped permissions
         if: steps.probe.outputs.repositories != ''
         id: durable
         uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
