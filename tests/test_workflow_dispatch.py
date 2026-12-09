@@ -4,6 +4,7 @@ import importlib.util
 from pathlib import Path
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -35,6 +36,24 @@ class WorkflowDispatchTests(unittest.TestCase):
             result = DISPATCH.observe(receipt())
         api.assert_called_once_with(REPO, 'actions/runs/123')
         self.assertEqual(result['workflow_commit'], 'a' * 40)
+
+    def test_accepted_run_lookup_retries_only_transient_404(self):
+        not_visible = subprocess.CalledProcessError(1, ['gh', 'api'], stderr='gh: Not Found (HTTP 404)')
+        with patch.object(DISPATCH, 'api', side_effect=[not_visible, not_visible, RUN]) as api, \
+                patch.object(DISPATCH.time, 'sleep') as sleep:
+            result = DISPATCH.observe(receipt())
+        self.assertEqual(result['workflow_commit'], 'a' * 40)
+        self.assertEqual(api.call_count, 3)
+        self.assertTrue(all(call.args == (REPO, 'actions/runs/123') for call in api.call_args_list))
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [1, 2])
+
+    def test_nontransient_or_exhausted_lookup_fails_closed(self):
+        for status, count in ((403, 1), (404, 6)):
+            error = subprocess.CalledProcessError(1, ['gh', 'api'], stderr=f'gh: HTTP {status}')
+            with self.subTest(status=status), patch.object(DISPATCH, 'api', side_effect=error) as api, \
+                    patch.object(DISPATCH.time, 'sleep'), self.assertRaises(subprocess.CalledProcessError):
+                DISPATCH.observe(receipt())
+            self.assertEqual(api.call_count, count)
 
     def test_resume_retains_existing_run_without_dispatch(self):
         with patch.object(DISPATCH, 'api') as api:

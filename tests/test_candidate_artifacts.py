@@ -68,6 +68,9 @@ class CandidateArtifactTests(unittest.TestCase):
 
     def test_versioned_services_and_platform_job_names(self):
         for name, job_name in (
+            ('component-candidate', 'Prepare verified component candidate / Prepare component payload v1.0.0-alpha.1'),
+            ('component-candidate', 'Prepare verified component candidate / Prepare component payload k2-v1.38.1-alpha.1'),
+            ('component-candidate', 'Prepare component payload k2-v1.14.0'),
             ('service-release-assets', 'Prepare service assets v1.0.0-alpha.1'),
             ('platform-release-assets', 'Prepare Platform 1.2.3'),
             ('platform-release-assets', 'Reuse Platform 1.2.3-beta.2'),
