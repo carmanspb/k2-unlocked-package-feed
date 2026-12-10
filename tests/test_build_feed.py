@@ -89,7 +89,16 @@ class FeedTests(unittest.TestCase):
             "k2-unlocked-platform-services/k2-data-layout",
         })
         self.assertEqual({row["consumer"] for row in requirements}, {"k2-unlocked-config"})
-        self.assertEqual({row["pull_request"] for row in requirements}, {59})
+        self.assertEqual({row["pull_request"] for row in requirements}, {59, 70})
+
+    def test_flat_layout_requires_updated_component_sources(self):
+        rules = [{"package": "k2-unlocked-moonraker", "pull_request": 23}]
+        services = {"k2-unlocked-moonraker": {
+            "repository": "carmanspb/k2-unlocked-moonraker", "source_commit": "b" * 40}}
+        with patch.object(FEED, "merged_commit", return_value="a" * 40):
+            with self.assertRaisesRegex(ValueError, "requires source PR #23"):
+                FEED.validate_required_sources(services, rules, lambda *_: False)
+            FEED.validate_required_sources(services, rules, lambda *_: True)
 
     def test_printer_manifest_contains_both_model_selectors_and_shared_files(self):
         import tomllib

@@ -602,6 +602,19 @@ def configured_requirements(services, config=None):
     ]
 
 
+def validate_required_sources(services, rules, ancestry=contains):
+    """Reject component releases predating the flat config path changes."""
+    for rule in rules:
+        package = rule["package"]
+        if package not in services:
+            raise ValueError(f"Required component package is absent: {package}")
+        source = services[package]
+        repo = source["repository"]
+        commit = merged_commit(repo, rule["pull_request"])
+        if not ancestry(repo, commit, source["source_commit"]):
+            raise ValueError(f"{package} requires source PR #{rule['pull_request']}")
+
+
 def prepare_candidate_inputs(selection, projects, work, component_baselines=None):
     if selection.get('schema_version') != 1 or selection.get('channel') not in {'alpha', 'beta', 'stable'}:
         raise ValueError('Select a valid candidate channel and schema')
@@ -689,7 +702,8 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
     if (SERVICES not in selected_projects or not set(selected_projects) <= projects.keys()
             or not component_tags.keys() <= set(selected_projects)):
         raise ValueError("Unknown or unselected component project")
-    defaults = tomllib.loads((root / "config/dependencies/defaults.toml").read_text())["requires"]
+    dependency_config = tomllib.loads((root / "config/dependencies/defaults.toml").read_text())
+    defaults = dependency_config["requires"]
     layouts = tomllib.loads((root / "config/package-layouts.toml").read_text())["packages"]
     platform_repo = f"{OWNER}/{PLATFORM}"
     platform = None if test_only or candidate else published(platform_repo, f"v{platform_version}")
@@ -780,6 +794,9 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
         if candidate:
             from candidate_sources import release_source_contains
             candidate_ancestry = release_source_contains
+        if not test_only:
+            validate_required_sources(services, dependency_config.get("required_sources", []),
+                                      candidate_ancestry if candidate else contains)
 
         def provider_versions(provider, commit):
             repo = services[provider]["repository"]
