@@ -94,9 +94,10 @@ def main():
     drafts = []
     if os.environ.get('INCLUDE_DRAFTS') == 'true':
         repository = os.environ['GITHUB_REPOSITORY']
-        pages = json.loads(subprocess.check_output(['gh', 'api', '--paginate', '--slurp',
-                                                    f'repos/{repository}/releases?per_page=100']))
-        drafts = [release for page in pages for release in page]
+        lines = subprocess.check_output(['gh', 'api', '--paginate',
+                                         f'repos/{repository}/releases?per_page=100',
+                                         '--jq', '.[] | @json'], text=True)
+        drafts = [json.loads(line) for line in lines.splitlines() if line]
     result = baseline(os.environ['SOURCE_SHA'], os.environ['TAG_PREFIX'], os.environ['NAMESPACE'],
                       bootstrap_version=os.environ.get('BOOTSTRAP_VERSION', ''),
                       bootstrap_source=os.environ.get('BOOTSTRAP_SOURCE', ''),
