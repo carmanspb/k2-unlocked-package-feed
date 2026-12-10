@@ -225,14 +225,18 @@ def write_settings_manifest(payload, layout):
     sources = {path.relative_to(defaults).as_posix() for path in directory.rglob("*") if path.is_file()}
     mappings = dict(layout.get("settings_models", {}))
     for source, target in mappings.items():
-        if not source.startswith(prefix + "/") or not target.startswith(prefix + "/") or "{model}" not in source:
+        if (not source.startswith(prefix + "/") or "{model}" not in source
+                or not target or (scope in ("printer", "moonraker")
+                                  and ("/" in target or not target.endswith(".cfg")))
+                or (scope not in ("printer", "moonraker") and not target.startswith(prefix + "/"))):
             raise ValueError(f"Invalid model settings mapping: {source}")
         for model in ("K2Plus", "K2Pro"):
             selected = source.replace("{model}", model)
             if selected not in sources:
                 raise ValueError(f"Missing model setting default: {selected}")
             sources.remove(selected)
-    mappings.update({source: source for source in sources})
+    mappings.update({source: source.removeprefix(prefix + "/")
+                     if scope in ("printer", "moonraker") else source for source in sources})
     if not mappings or len(set(mappings.values())) != len(mappings):
         raise ValueError(f"Missing or duplicate settings targets: {scope}")
     output = defaults / "manifests" / (scope + ".json")

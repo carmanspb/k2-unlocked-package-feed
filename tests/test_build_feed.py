@@ -106,15 +106,15 @@ class FeedTests(unittest.TestCase):
             FEED.write_settings_manifest(payload, layout)
             manifest = payload / "etc/k2-unlocked/defaults/manifests/printer.json"
             rows = {row["source"]: row["target"] for row in json.loads(manifest.read_text())}
-            self.assertEqual(rows["klipper/{model}.cfg"], "klipper/printer.cfg")
-            self.assertEqual(rows["klipper/cartographer-{model}.cfg"], "klipper/cartographer.cfg")
-            self.assertEqual(rows["klipper/cartographer-macros.cfg"], "klipper/cartographer-macros.cfg")
+            self.assertEqual(rows["klipper/{model}.cfg"], "printer.cfg")
+            self.assertEqual(rows["klipper/cartographer-{model}.cfg"], "cartographer.cfg")
+            self.assertEqual(rows["klipper/cartographer-macros.cfg"], "cartographer-macros.cfg")
             self.assertNotIn("klipper/K2Plus.cfg", rows)
             self.assertNotIn("klipper/K2Pro.cfg", rows)
-            self.assertSetEqual(set(rows.values()), {path.removeprefix("/etc/k2-unlocked/defaults/")
+            self.assertSetEqual(set(rows.values()), {path.removeprefix("/etc/k2-unlocked/defaults/klipper/")
                 for path in layout["files"].values() if path.startswith("/etc/k2-unlocked/defaults/")
                 and not path.endswith(("K2Plus.cfg", "K2Pro.cfg"))}
-                | {"klipper/printer.cfg", "klipper/cartographer.cfg"})
+                | {"printer.cfg", "cartographer.cfg"})
 
     def test_application_trigger_applies_only_its_scope_and_stops_on_failure(self):
         with tempfile.TemporaryDirectory() as temp:
