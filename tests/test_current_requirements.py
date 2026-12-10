@@ -86,6 +86,21 @@ class CurrentRequirementsTests(unittest.TestCase):
             runpy.run_path(str(ROOT / 'scripts/collect_release_requirements.py'), run_name='__main__')
         return json.loads(output.read_text())
 
+    def test_corrected_service_requirement_replaces_only_stale_bare_declaration(self):
+        stale = {'consumer': 'k2-unlocked-example',
+                 'provider': 'k2-unlocked-platform-services', 'pull_request': 65}
+        corrected = {**stale, 'provider': 'k2-unlocked-platform-services/k2-system'}
+        old = {**stale, 'pull_request': 64}
+        previous = {**self.previous, 'requires': [stale, old]}
+        pr = {'number': 78, 'merged_at': '2026-01-02', 'merge_commit_sha': self.source,
+              'body': 'Requires: k2-unlocked-example -> k2-unlocked-platform-services/k2-system#65'}
+        original = subprocess.check_output
+        def read(args, **kwargs):
+            return json.dumps(pr) if args[0] == 'gh' else original(args, **kwargs)
+        with patch.object(subprocess, 'check_output', side_effect=read):
+            result = COLLECTOR.collect(self.checkout, REPOSITORY, self.source, previous, self.old, refresh=True)
+        self.assertCountEqual(result, [old, corrected])
+
     def test_existing_published_tag_still_requires_explicit_read_only_flag(self):
         with self.assertRaisesRegex(ValueError, 'already published'): self.metadata(allow=False)
 

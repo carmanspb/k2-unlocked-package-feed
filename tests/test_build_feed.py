@@ -411,6 +411,27 @@ EOF
             )
         self.assertEqual(result["k2-network"], ["k2-system>=1.1.0-r0"])
 
+    def test_corrected_service_dependency_supersedes_stale_collection_entry(self):
+        consumer = 'k2-unlocked-touchscreen'
+        provider = 'k2-system'
+        stale = {'consumer': consumer, 'provider': FEED.SERVICES, 'pull_request': 65}
+        corrected = {**stale, 'provider': FEED.SERVICES + '/' + provider}
+        services = {consumer: {'source_commit': 'a' * 40}, provider: {'source_commit': 'b' * 40}}
+        with patch.object(FEED, 'merged_commit', return_value='c' * 40), \
+                patch.object(FEED, 'contains', return_value=True) as contains:
+            result = FEED.resolve_dependencies({}, services, [stale, corrected], 'd' * 40,
+                                               lambda *_: '1.0.1_alpha1-r0', lambda *_: '=')
+            self.assertEqual(result[consumer], ['k2-system>=1.0.1_alpha1-r0'])
+            contains.assert_called_once_with('carmanspb/' + FEED.SERVICES, 'c' * 40, 'b' * 40)
+            for wrong in ({**corrected, 'pull_request': 66},
+                          {**corrected, 'consumer': 'k2-unlocked-camera'}):
+                with self.assertRaisesRegex(ValueError, 'must name a service'):
+                    FEED.resolve_dependencies({}, services, [stale, wrong], 'd' * 40, None, None)
+        with patch.object(FEED, 'merged_commit', return_value='c' * 40), \
+                patch.object(FEED, 'contains', return_value=False):
+            with self.assertRaisesRegex(ValueError, 'requires missing service change'):
+                FEED.resolve_dependencies({}, services, [stale, corrected], 'd' * 40, None, None)
+
     def test_cross_project_dependencies(self):
         consumer = "k2-unlocked-fluidd"
         provider = "k2-unlocked-moonraker"

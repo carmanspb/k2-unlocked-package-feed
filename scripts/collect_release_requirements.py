@@ -9,6 +9,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from release_history import baseline_commit
+from dependency_declarations import effective_requirements
 
 NAME = r"k2-unlocked(?:-[a-z0-9]+)*"
 PACKAGE = r"[a-z0-9]+(?:-[a-z0-9]+)*"
@@ -66,10 +67,10 @@ def collect(checkout, repository, commit, previous=None, start_commit=None, *, r
         pr = json.loads(line)
         if pr["merged_at"] and pr["merge_commit_sha"] in commits:
             active.update(requirements(repository, pr["number"], pr["body"]))
-    return [
+    return effective_requirements([
         {"consumer": consumer, "provider": provider, "pull_request": pr}
         for consumer, provider, pr in sorted(active)
-    ]
+    ])
 
 
 def baseline_releases(records, starting_tag, target_tag, allow_existing_version):
