@@ -1,6 +1,7 @@
 """Build an unsigned APK v3 feed from verified release or candidate payloads."""
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -17,6 +18,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from release_tags import version_from_tag
 from dependency_declarations import effective_requirements
+from recipe_fingerprints import LEGACY, Recipe, reusable
 
 OWNER = "carmanspb"
 PLATFORM = "k2-unlocked-platform"
@@ -790,6 +792,7 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
                 previous_bundle = read_previous(previous, work / 'previous/apk-feed.tar.gz')
             elif digest(previous_bundle) != previous['sha256']:
                 raise ValueError('Local prior feed checksum differs from the approved baseline')
+        prior_release = None
         if not test_only and not candidate and previous_bundle is None:
             feed_repo = f"{OWNER}/k2-unlocked-package-feed"
             pattern = re.compile(rf"platform-{major}\.[0-9]+\.[0-9]+(?:-[a-z]+\.?[0-9]*)?-feed-([1-9][0-9]*)")
@@ -863,22 +866,43 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
             for entry in prior_packages.values():
                 if Path(entry["asset"]).name != entry["asset"] or digest(prior_folder / entry["asset"]) != entry["sha256"]:
                     raise ValueError("Previous feed package checksum mismatch")
+        current_recipe = Recipe(Path(__file__).read_bytes())
+        legacy_recipe = None
+        legacy_checked = False
         for name, service in services.items():
             version = apk_version(service["version"])
             repo = service["repository"]
             inputs = {"source_sha256": service["sha256"], "dependencies": dependencies[name],
                       "architecture": service["architecture"], "license": service["license"],
                       "source_repository": repo,
-                      "version": version, "recipe": digest(Path(__file__)), "builder": image,
+                      "version": version, "recipe": current_recipe.fingerprint(layouts[name]), "builder": image,
                       "layout": layouts[name]}
             prior = prior_packages.get(name, {})
-            if prior.get("inputs") == inputs:
+            old_inputs = prior.get("inputs", {})
+            if (not legacy_checked and LEGACY.fullmatch(old_inputs.get("recipe", ""))
+                    and old_inputs.get("recipe") != current_recipe.digest
+                    and all(old_inputs.get(key) == inputs.get(key)
+                            for key in (set(old_inputs) | set(inputs)) - {"recipe"})):
+                legacy_checked = True
+                prior_source = ((candidate_selection or {}).get("previous_feed") or {}).get("source", {})
+                revision = (prior_source.get("source_commit")
+                            if prior_source.get("repository") == f"{OWNER}/{PACKAGE_FEED}" else None)
+                if not revision and prior_release:
+                    revision = release_commit(f"{OWNER}/{PACKAGE_FEED}", prior_release["tag_name"])
+                if revision:
+                    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+                        raise ValueError("Previous feed recipe requires an exact source commit")
+                    record = github_json("api", f"repos/{OWNER}/{PACKAGE_FEED}/contents/scripts/build_feed.py?ref={revision}")
+                    if record.get("encoding") != "base64":
+                        raise ValueError("Previous feed recipe is unavailable at the approved source")
+                    legacy_recipe = Recipe(base64.b64decode(record["content"]))
+            if reusable(prior, inputs, current_recipe, legacy_recipe):
                 asset = prior["asset"]
                 source = work / "prior" / ARCH / asset
                 if digest(source) != prior["sha256"]:
                     raise ValueError(f"Prior APK checksum mismatch: {asset}")
                 shutil.copyfile(source, folder / asset)
-                packages[name] = prior
+                packages[name] = {**prior, "inputs": inputs}
                 continue
             revision = 0
             if prior:

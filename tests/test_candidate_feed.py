@@ -1,5 +1,6 @@
 """Exercise candidate APK preparation through the normal feed builder entry point."""
 
+import base64
 import copy
 import hashlib
 import importlib.util
@@ -228,7 +229,7 @@ class CandidateFeedTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'rootfs checksum'):
                     FEED.candidate_platform(selection, root / 'tampered')
 
-    def run_candidate(self, root, *, tamper=False, reuse=False, compatible=False, baseline_tamper=False, old_major=False):
+    def run_candidate(self, root, *, tamper=False, reuse=False, compatible=False, baseline_tamper=False, old_major=False, legacy=False):
         project = {FEED.SERVICES: {'repository': 'owner/services', 'services': ['k2-system']}}
         layout = {'k2-system': {'files': {'payload': '/usr/bin/k2-system'}}}
         payload = root / 'payload'
@@ -245,6 +246,7 @@ class CandidateFeedTests(unittest.TestCase):
                                 'sha256': hashlib.sha256(b'base').hexdigest()},
                    'packages': packages, 'requires': []}
         previous = None
+        legacy_source = SCRIPT.read_bytes() + b'\n# previous orchestration source\n'
         if reuse:
             prior_folder = root / 'prior/armv7'
             prior_folder.mkdir(parents=True)
@@ -257,7 +259,7 @@ class CandidateFeedTests(unittest.TestCase):
                            'inputs': {'source_sha256': FEED.digest(archive), 'dependencies': [],
                                       'architecture': 'armv7', 'license': 'MIT',
                                       'source_repository': 'owner/services', 'version': '1.0.0_alpha1',
-                                      'recipe': FEED.digest(SCRIPT), 'builder': 'alpine@sha256:' + 'c' * 64,
+                                      'recipe': (FEED.Recipe(legacy_source).digest if legacy else FEED.Recipe(SCRIPT.read_bytes()).fingerprint(layout['k2-system'])), 'builder': 'alpine@sha256:' + 'c' * 64,
                                       'layout': layout['k2-system']}}
             prior_manifest = {'signed': True, 'platform_version': '0.9.0' if old_major else '1.0.0-alpha.1',
                               'platform_rootfs_sha256': hashlib.sha256(b'old base' if old_major else b'base').hexdigest(),
@@ -270,6 +272,9 @@ class CandidateFeedTests(unittest.TestCase):
                 stream.add(prior_folder, arcname='armv7')
             sources['previous_feed'] = {'release_tag': 'platform-0.9.0-feed-1' if old_major else 'platform-1.0.0-alpha.1-feed-1',
                                         'sha256': FEED.digest(previous)}
+            if legacy:
+                sources['previous_feed']['source'] = {'repository': 'carmanspb/k2-unlocked-package-feed',
+                                                      'source_commit': 'e' * 40}
         plan, approved = approval(copy.deepcopy(sources))
         if baseline_tamper:
             previous.write_bytes(b'changed prior bundle')
@@ -309,6 +314,7 @@ class CandidateFeedTests(unittest.TestCase):
                 patch.object(FEED, 'run', return_value='alpine@sha256:' + 'c' * 64), \
                 patch.object(FEED, 'releases', return_value=available), \
                 patch.object(FEED, 'release_commit', return_value='d' * 40), \
+                patch.object(FEED, 'github_json', return_value={'encoding': 'base64', 'content': base64.b64encode(legacy_source).decode()}) as recipe_lookup, \
                 patch.object(FEED, 'contains', return_value=False), \
                 patch('candidate_sources.release_source_contains', return_value=True), \
                 patch.object(FEED, 'published') as published, \
@@ -333,6 +339,10 @@ class CandidateFeedTests(unittest.TestCase):
                 else:
                     builder.assert_called_once()
             published.assert_not_called()
+            if legacy:
+                recipe_lookup.assert_called_once_with('api', 'repos/carmanspb/k2-unlocked-package-feed/contents/scripts/build_feed.py?ref=' + 'e' * 40)
+            else:
+                recipe_lookup.assert_not_called()
             if compatible:
                 download.assert_called_once()
             else:
@@ -372,6 +382,17 @@ class CandidateFeedTests(unittest.TestCase):
                 self.assertEqual(stream.extractfile('armv7/' + entry['asset']).read(), b'existing signed APK')
                 expected = manifest['candidate_sources']['previous_feed']['sha256']
             self.assertEqual(FEED.digest(root / 'previous.tar.gz'), expected, 'The archived old-major feed must remain unchanged')
+
+    def test_legacy_recipe_migration_preserves_existing_signed_package_and_revision(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.run_candidate(root, reuse=True, legacy=True)
+            with tarfile.open(root / 'feed.tar.gz') as stream:
+                manifest = json.load(stream.extractfile('manifest.json'))
+                entry = manifest['packages']['k2-system']
+                self.assertEqual(entry['version'], '1.0.0_alpha1-r0')
+                self.assertTrue(entry['inputs']['recipe'].startswith('apk-v2:'))
+                self.assertEqual(stream.extractfile('armv7/' + entry['asset']).read(), b'existing signed APK')
 
     def test_unchanged_candidate_apk_is_reused_with_its_original_signature(self):
         with tempfile.TemporaryDirectory() as temp:
