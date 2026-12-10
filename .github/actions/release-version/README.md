@@ -15,8 +15,7 @@ versioned service. Its stable baseline tags have the form
 
 ## Version rules
 
-Conventional Commit messages determine the highest bump since the stable
-baseline. `feat:` selects minor. A `!` after the type or scope, or a
+Conventional Commit messages determine the highest bump since the latest stable release, or the first reachable prerelease when no stable release exists. `feat:` selects minor. A `!` after the type or scope, or a
 `BREAKING CHANGE:` footer, selects major. Other included commits select patch.
 The default change paths exclude root Markdown files, `docs/`, and `.agents/`.
 Nested Markdown remains a release input because applications can ship prompts
@@ -43,8 +42,7 @@ version and `tag` as its stable tag. Inspect `changed` and `is-tagged` before
 requesting another release. Record `source-sha`, `previous-sha`, and
 `previous-version` with the build provenance.
 
-Alpha and beta tags are excluded from the stable baseline. Allocate candidate
-suffixes in the release coordinator for the calculated base version. The
+After the first stable release, only stable tags establish the baseline. Before it, the first reachable alpha or beta release establishes the initial baseline. Use `include-drafts: true` in trusted release preparation jobs with contents write permission to include untagged prerelease drafts. The action calculates the highest bump since that source and removes its temporary local baseline tag. It does not publish a tag. Allocate channel suffixes independently for each calculated numeric version. The
 `increment` output from upstream counts commits and is unsuitable as a release
 sequence number. Platform publication must require explicit owner selection
 when `change` is `major`.
@@ -69,7 +67,7 @@ external-calculator tests when the environment variable is absent.
 
 Pass `tag-prefix: k2-v` for a fork that retains upstream `v` tags. The pinned
 native calculator then uses only `k2-v` stable tags as its baseline. Upstream
-tags stay visible and cannot silently select the first K2 version. An absent
+tags stay visible and cannot silently select the first K2 version. An absent release
 baseline is exposed as an empty `previous-version`, even though the native
 calculator reports its internal `0.0.0` sentinel. A real tagged `0.0.0` remains
 a baseline. Set the owner-selected initial version in the channel allocator.

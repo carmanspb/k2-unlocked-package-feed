@@ -16,6 +16,21 @@ inputs:
     description: Optional independently versioned service suffix for stable tags
     required: false
     default: ''
+  include-drafts:
+    description: Read prerelease drafts with an exact source commit (requires contents write)
+    default: 'false'
+  bootstrap-version:
+    description: Verified initial prerelease component version when no independent tag exists
+    default: ''
+  bootstrap-source:
+    description: Exact verified initial prerelease component source
+    default: ''
+  fallback-prefix:
+    description: Optional containing release tag prefix for an internal component baseline
+    default: ''
+  fallback-version:
+    description: Initial internal component version at the containing prerelease source
+    default: ''
 outputs:
   version:
     description: Calculated major.minor.patch base version
@@ -31,7 +46,7 @@ outputs:
     value: ${{ steps.version.outputs.changed }}
   is-tagged:
     description: Whether HEAD already has the calculated stable tag
-    value: ${{ steps.version.outputs.is_tagged }}
+    value: ${{ steps.baseline.outputs.kind == 'prerelease' && 'false' || steps.version.outputs.is_tagged }}
   source-sha:
     description: Source commit used for calculation
     value: ${{ steps.version.outputs.current_commit }}
@@ -41,6 +56,12 @@ outputs:
   previous-version:
     description: Previous stable baseline version
     value: ${{ steps.version.outputs.previous_commit != '' && steps.version.outputs.previous_version || '' }}
+  baseline-kind:
+    description: Stable, initial prerelease, or no release baseline
+    value: ${{ steps.baseline.outputs.kind }}
+  anchor-tag:
+    description: Exact first prerelease tag when used as an initial baseline
+    value: ${{ steps.baseline.outputs.anchor-tag }}
 runs:
   using: composite
   steps:
@@ -49,6 +70,20 @@ runs:
       env:
         VERSION_SOURCE: ${{ inputs.source-sha }}
       run: '[[ "$VERSION_SOURCE" == HEAD || "$VERSION_SOURCE" =~ ^[0-9a-f]{40}$ ]]'
+    - name: Select the first prerelease baseline if no stable tag exists
+      id: baseline
+      shell: bash
+      env:
+        SOURCE_SHA: ${{ inputs.source-sha }}
+        INCLUDE_DRAFTS: ${{ inputs.include-drafts }}
+        GH_TOKEN: ${{ github.token }}
+        TAG_PREFIX: ${{ inputs.tag-prefix }}
+        NAMESPACE: ${{ inputs.namespace }}
+        BOOTSTRAP_VERSION: ${{ inputs.bootstrap-version }}
+        BOOTSTRAP_SOURCE: ${{ inputs.bootstrap-source }}
+        FALLBACK_PREFIX: ${{ inputs.fallback-prefix }}
+        FALLBACK_VERSION: ${{ inputs.fallback-version }}
+      run: python3 "$GITHUB_ACTION_PATH/bootstrap.py"
     - name: Calculate semantic version
       id: version
       uses: PaulHatch/semantic-version@5ae1354e589c5a67345fb2c6e65b025ff676d7c7 # v6.0.7
@@ -65,3 +100,9 @@ runs:
         enable_prerelease_mode: false
         bump_each_commit: false
         version_format: '${major}.${minor}.${patch}'
+    - name: Remove the local prerelease baseline alias
+      if: always() && steps.baseline.outputs.tag != ''
+      shell: bash
+      env:
+        BASELINE_TAG: ${{ steps.baseline.outputs.tag }}
+      run: git tag -d "$BASELINE_TAG"

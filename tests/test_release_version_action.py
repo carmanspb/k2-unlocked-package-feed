@@ -1,6 +1,8 @@
 """Execute the pinned version calculator against real Git release histories."""
 
 import os
+from contextlib import chdir
+import runpy
 from pathlib import Path
 import subprocess
 import tempfile
@@ -121,6 +123,29 @@ class ReleaseVersionActionTests(unittest.TestCase):
         self.git("tag", "v1.3.0-alpha.1")
         self.git("tag", "v1.3.0-beta.1")
         self.assertEqual(self.calculate()["version_tag"], "v1.3.0")
+
+    def test_first_prerelease_progresses_base_until_first_stable(self):
+        self.git("tag", "-d", "v1.2.3")
+        self.git("tag", "v0.1.0-alpha.1")
+        bootstrap = runpy.run_path(str(ACTION.with_name("bootstrap.py")))["baseline"]
+        self.commit("fix: repair service", "src/service")
+        with chdir(self.root):
+            alias = bootstrap("HEAD", "v")
+        self.assertEqual(self.calculate()["version_tag"], "v0.1.1")
+        self.git("tag", "-d", alias["tag"])
+        self.git("tag", "v0.1.1-alpha.1")
+        self.commit("feat: add controls", "src/service")
+        with chdir(self.root):
+            alias = bootstrap("HEAD", "v")
+        self.assertEqual(self.calculate()["version_tag"], "v0.2.0")
+        self.git("tag", "-d", alias["tag"])
+        self.git("tag", "v0.2.0-beta.1")
+        self.commit("fix: improve controls", "src/service")
+        with chdir(self.root):
+            alias = bootstrap("HEAD", "v")
+        self.assertEqual(self.calculate()["version_tag"], "v0.2.0")
+        self.git("tag", "-d", alias["tag"])
+        self.assertNotIn("v0.1.0", self.git("tag", "--list").splitlines())
 
     def test_current_stable_tag_is_recognized(self):
         self.assertEqual(self.calculate()["is_tagged"], "true")
