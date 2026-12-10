@@ -66,3 +66,13 @@ class BootstrapTests(unittest.TestCase):
         result = self.select('compatibility-v', fallback_prefix='v', fallback_version='0.3.0')
         self.assertEqual(result['tag'], 'compatibility-v0.3.0')
         self.assertEqual(self.git('rev-parse', result['tag']), self.first)
+
+    def test_untagged_draft_seeds_the_first_release(self):
+        later = self.commit('fix: repair')
+        drafts = [
+            {'tag_name': 'v0.1.1-alpha.1', 'draft': True, 'prerelease': True, 'target_commitish': later},
+            {'tag_name': 'v0.1.0-alpha.1', 'draft': True, 'prerelease': True, 'target_commitish': self.first},
+        ]
+        result = self.select(drafts=drafts)
+        self.assertEqual(result['anchor-tag'], 'v0.1.0-alpha.1')
+        self.assertEqual(self.git('rev-parse', result['tag']), self.first)

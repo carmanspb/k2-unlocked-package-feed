@@ -1,5 +1,6 @@
 """Expose the first reachable prerelease as a local semantic version baseline."""
 
+import json
 import os
 import re
 import subprocess
@@ -31,9 +32,23 @@ def tag_patterns(prefix, namespace=''):
             re.compile(rf'{re.escape(prefix)}({VERSION})-(?:alpha|beta)\.[1-9][0-9]*{suffix}'))
 
 
-def first_prerelease(tags, pattern):
+def first_prerelease(tags, pattern, source, drafts=()):
     records = [(tag, match[1], git('rev-parse', tag + '^{commit}'))
                for tag in tags if (match := pattern.fullmatch(tag))]
+    for draft in drafts:
+        tag = draft['tag_name']
+        match = pattern.fullmatch(tag)
+        if not match or not draft['draft'] or not draft['prerelease']:
+            continue
+        revision = draft['target_commitish']
+        if not SHA.fullmatch(revision):
+            raise ValueError(f'Prerelease draft {tag} must identify an exact source')
+        if subprocess.run(['git', 'cat-file', '-e', revision + '^{commit}'], capture_output=True).returncode:
+            continue
+        if ancestor(revision, source):
+            if any(record[0] == tag and record[2] != revision for record in records):
+                raise ValueError(f'Prerelease draft and tag have different sources: {tag}')
+            records.append((tag, match[1], revision))
     if not records:
         return None
     earliest = [record for record in records if all(ancestor(record[2], other[2]) for other in records)]
@@ -43,7 +58,7 @@ def first_prerelease(tags, pattern):
 
 
 def baseline(source, prefix, namespace='', *, bootstrap_version='', bootstrap_source='',
-             fallback_prefix='', fallback_version=''):
+             fallback_prefix='', fallback_version='', drafts=()):
     if bool(bootstrap_version) != bool(bootstrap_source):
         raise ValueError('Both bootstrap version and source are required')
     if bool(fallback_prefix) != bool(fallback_version):
@@ -53,12 +68,12 @@ def baseline(source, prefix, namespace='', *, bootstrap_version='', bootstrap_so
     stable, prerelease = tag_patterns(prefix, namespace)
     if any(stable.fullmatch(tag) for tag in tags):
         return {'kind': 'stable', 'tag': '', 'anchor-tag': ''}
-    record = first_prerelease(tags, prerelease)
+    record = first_prerelease(tags, prerelease, source, drafts)
     if record is None and bootstrap_version and bootstrap_source:
         record = ('', bootstrap_version, bootstrap_source)
     if record is None and fallback_prefix and fallback_version:
         _, fallback = tag_patterns(fallback_prefix)
-        first = first_prerelease(tags, fallback)
+        first = first_prerelease(tags, fallback, source, drafts)
         if first:
             record = (first[0], fallback_version, first[2])
     if record is None:
@@ -76,11 +91,17 @@ def baseline(source, prefix, namespace='', *, bootstrap_version='', bootstrap_so
 
 
 def main():
+    drafts = []
+    if os.environ.get('INCLUDE_DRAFTS') == 'true':
+        repository = os.environ['GITHUB_REPOSITORY']
+        pages = json.loads(subprocess.check_output(['gh', 'api', '--paginate', '--slurp',
+                                                    f'repos/{repository}/releases?per_page=100']))
+        drafts = [release for page in pages for release in page]
     result = baseline(os.environ['SOURCE_SHA'], os.environ['TAG_PREFIX'], os.environ['NAMESPACE'],
                       bootstrap_version=os.environ.get('BOOTSTRAP_VERSION', ''),
                       bootstrap_source=os.environ.get('BOOTSTRAP_SOURCE', ''),
                       fallback_prefix=os.environ.get('FALLBACK_PREFIX', ''),
-                      fallback_version=os.environ.get('FALLBACK_VERSION', ''))
+                      fallback_version=os.environ.get('FALLBACK_VERSION', ''), drafts=drafts)
     with Path(os.environ['GITHUB_OUTPUT']).open('a') as output:
         for name, value in result.items():
             output.write(f'{name}={value}\n')

@@ -16,6 +16,9 @@ inputs:
     description: Optional independently versioned service suffix for stable tags
     required: false
     default: ''
+  include-drafts:
+    description: Read prerelease drafts with an exact source commit (requires contents write)
+    default: 'false'
   bootstrap-version:
     description: Verified initial prerelease component version when no independent tag exists
     default: ''
@@ -72,6 +75,8 @@ runs:
       shell: bash
       env:
         SOURCE_SHA: ${{ inputs.source-sha }}
+        INCLUDE_DRAFTS: ${{ inputs.include-drafts }}
+        GH_TOKEN: ${{ github.token }}
         TAG_PREFIX: ${{ inputs.tag-prefix }}
         NAMESPACE: ${{ inputs.namespace }}
         BOOTSTRAP_VERSION: ${{ inputs.bootstrap-version }}
