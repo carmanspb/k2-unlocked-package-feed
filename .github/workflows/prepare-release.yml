@@ -214,6 +214,29 @@ jobs:
           if [[ "$PREVIOUS_PRESENT" == true ]]; then args+=(--previous-bundle previous/apk-feed.tar.gz); fi
           python3 scripts/materialize_selected_components.py materialize --selection candidate-selection.json \
             --expired expired-projects.json --output materialized "${args[@]}"
+      - name: Identify previously validated prerelease Platform bases
+        if: needs.previous.outputs.present == 'true'
+        id: prior-platforms
+        run: |
+          python3 scripts/materialize_prior_platforms.py probe --selection candidate-selection.json \
+            --previous-bundle previous/apk-feed.tar.gz
+      - name: Authorize exact prior Platform draft reads
+        if: steps.prior-platforms.outputs.required == 'true'
+        id: prior-platform-access
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ vars.K2_RELEASE_APP_ID }}
+          private-key: ${{ secrets.K2_RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: k2-unlocked-platform
+          permission-contents: write
+      - name: Recover prior Platform rootfs assets by approved checksum
+        if: steps.prior-platforms.outputs.required == 'true'
+        env:
+          GH_TOKEN: ${{ steps.prior-platform-access.outputs.token }}
+        run: |
+          python3 scripts/materialize_prior_platforms.py materialize --selection candidate-selection.json \
+            --previous-bundle previous/apk-feed.tar.gz --output materialized/platform-compatibility
       - uses: actions/upload-artifact@v6
         with:
           name: verified-component-baselines

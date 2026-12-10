@@ -813,8 +813,25 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
                 })
         compatible = {} if test_only else compatible_platforms(
             releases(platform_repo), platform_version, platform, prior_compatible)
+        # Older prerelease bases are drafts and cannot be enumerated by the read-only
+        # build token. Recover only the exact checksums from the approved prior feed.
+        if candidate and component_baselines is not None:
+            staged_root = component_baselines / 'platform-compatibility'
+            if staged_root.is_dir():
+                from materialize_prior_platforms import staged_base
+                for version, checksum in prior_compatible.items():
+                    if version == platform_version or not (staged_root / version).is_dir():
+                        continue
+                    archive, commit = staged_base(staged_root, version, checksum)
+                    resolve_dependencies(defaults, services, requirements, commit,
+                                         provider_versions, compare,
+                                         contains_source=candidate_ancestry)
+                    database = work / 'platform-dbs' / version
+                    database.parent.mkdir(exist_ok=True)
+                    platform_database(archive, database, version)
+                    platforms[version] = {'database': database, 'rootfs_sha256': digest(archive)}
         for version, release in compatible.items():
-            if version == platform_version:
+            if version in platforms:
                 continue
             # A major-channel update is installable on every supported published base.
             resolve_dependencies(defaults, services, requirements,
