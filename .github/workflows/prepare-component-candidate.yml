@@ -92,7 +92,7 @@ jobs:
           architecture: ${{ inputs.architecture }}
       - name: Calculate component version
         id: version
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@11abcf0a8af4f7b381c7b2f2102df57a463f4018
+        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@6f9e2e3cd5e15febaf55da0c0c103ed3adf9b854
         with:
           source-sha: ${{ steps.source.outputs.source-sha }}
           tag-prefix: ${{ steps.configuration.outputs.tag-prefix }}
@@ -107,7 +107,7 @@ jobs:
           architecture: ${{ inputs.architecture }}
       - name: Allocate a version only for changed payloads
         id: channel
-        if: steps.baseline.outputs.unchanged-tag == '' && (steps.version.outputs.changed == 'true' || steps.version.outputs.previous-version == '')
+        if: steps.baseline.outputs.unchanged-tag == '' && (steps.version.outputs.changed == 'true' || steps.version.outputs.baseline-kind != 'stable')
         uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-channel@175a36694e9e85e8fb6189f12cc36568ceedf1cc
         with:
           channel: ${{ inputs.channel }}
