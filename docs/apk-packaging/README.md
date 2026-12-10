@@ -244,3 +244,15 @@ repository with a temporary signing key. It marks the output test-only
 and does not use the production signing environment or create releases.
 These diagnostics do not establish compatibility with an actual Platform
 base or qualify a live printer.
+
+## Network update lifecycle
+
+The `k2-network` package is reboot-required and has no automatic service
+restart. Package validation rejects restart hooks targeting `networking`,
+`k2-network`, or `k2-dev-wifi`, and rejects combining reboot-required metadata
+with automatic service restarts.
+
+K2 System retains its own restart trigger. Preventing that restart from taking
+down networking is the responsibility of the OpenRC service and firmware startup
+relationships; package policy does not replace those checks. Apply deliberate
+network configuration changes separately from routine package installation.

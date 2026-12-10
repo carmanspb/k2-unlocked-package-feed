@@ -281,6 +281,18 @@ def docker(work, image, *args):
                "-v", f"{work}:/work", image, *args)
 
 
+def validate_update_policy(layouts):
+    protected = {'networking', 'k2-network', 'k2-dev-wifi'}
+    for name, layout in layouts.items():
+        if name == 'k2-network' and layout.get('reboot_required') is not True:
+            raise ValueError('k2-network updates must declare reboot_required')
+        services = set(layout.get('restart_services', []))
+        if services & protected:
+            raise ValueError(f'{name}: automatic network restarts are not allowed')
+        if layout.get('reboot_required', False) and services:
+            raise ValueError(f'{name}: reboot-required packages cannot restart services automatically')
+
+
 def restart_hook(work, name, version, payload, services, *, fail_fast=True, settings_scope=None):
     """Watch a package-private directory so its restart runs after the transaction."""
     if not services and not settings_scope:
@@ -687,6 +699,7 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
         raise ValueError("Unknown or unselected component project")
     defaults = tomllib.loads((root / "config/dependencies/defaults.toml").read_text())["requires"]
     layouts = tomllib.loads((root / "config/package-layouts.toml").read_text())["packages"]
+    validate_update_policy(layouts)
     platform_repo = f"{OWNER}/{PLATFORM}"
     platform = None if test_only or candidate else published(platform_repo, f"v{platform_version}")
     major = None if test_only else platform_version.split(".", 1)[0]
