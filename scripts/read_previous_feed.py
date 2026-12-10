@@ -9,7 +9,7 @@ import shutil
 import tempfile
 import zipfile
 
-from build_feed import digest, download, release_commit, releases
+from build_feed import digest, download, prior_feed_release_source, release_commit, releases
 from candidate_sources import CandidateUnavailable, download_candidate, members
 
 REPOSITORY = 'carmanspb/k2-unlocked-package-feed'
@@ -78,3 +78,5 @@ if __name__ == '__main__':
     if os.environ.get('GITHUB_OUTPUT'):
         with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
             output.write(f'present={str(bool(previous)).lower()}\n')
+            if previous and not previous.get('source'):
+                output.write(f'source-commit={prior_feed_release_source(previous)}\n')

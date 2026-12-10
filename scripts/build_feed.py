@@ -1,6 +1,7 @@
 """Build an unsigned APK v3 feed from verified release or candidate payloads."""
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -17,6 +18,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from release_tags import version_from_tag
 from dependency_declarations import effective_requirements
+from recipe_fingerprints import LEGACY, Recipe, reusable
 
 OWNER = "carmanspb"
 PLATFORM = "k2-unlocked-platform"
@@ -82,6 +84,19 @@ def download(repo, release, name, directory, expected=None):
 
 def release_commit(repo, tag):
     return github_json("api", f"repos/{repo}/commits/{tag}")["sha"]
+
+
+def prior_feed_release_source(previous):
+    """Resolve the exact release-only feed baseline, including visible drafts."""
+    repository = f"{OWNER}/{PACKAGE_FEED}"
+    matches = [item for item in releases(repository) if item["tag_name"] == previous["release_tag"]]
+    if len(matches) != 1:
+        raise ValueError("Expected one exact previous feed release for recipe migration")
+    release, = matches
+    revision = release["target_commitish"] if release["draft"] else release_commit(repository, release["tag_name"])
+    if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise ValueError("Previous feed recipe requires an exact source commit")
+    return revision
 
 
 def contains(repo, base, head):
@@ -634,7 +649,8 @@ def validate_component_tags(tags, projects):
 
 def build_feed(platform_version, service_tag, output, previous_bundle=None, *, test_alpine=None,
                component_tags=None, selected_projects=None, candidate_selection=None,
-               approved_plan=None, approved_digest=None, builder_image=None, component_baselines=None):
+               approved_plan=None, approved_digest=None, builder_image=None, component_baselines=None,
+               previous_source_commit=None):
     candidate = candidate_selection is not None
     if candidate and (test_alpine or service_tag or component_tags or selected_projects):
         raise ValueError('Candidate mode uses the complete explicit selection and its approved baseline')
@@ -790,6 +806,7 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
                 previous_bundle = read_previous(previous, work / 'previous/apk-feed.tar.gz')
             elif digest(previous_bundle) != previous['sha256']:
                 raise ValueError('Local prior feed checksum differs from the approved baseline')
+        prior_release = None
         if not test_only and not candidate and previous_bundle is None:
             feed_repo = f"{OWNER}/k2-unlocked-package-feed"
             pattern = re.compile(rf"platform-{major}\.[0-9]+\.[0-9]+(?:-[a-z]+\.?[0-9]*)?-feed-([1-9][0-9]*)")
@@ -863,22 +880,48 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
             for entry in prior_packages.values():
                 if Path(entry["asset"]).name != entry["asset"] or digest(prior_folder / entry["asset"]) != entry["sha256"]:
                     raise ValueError("Previous feed package checksum mismatch")
+        current_recipe = Recipe(Path(__file__).read_bytes())
+        legacy_recipe = None
+        legacy_checked = False
         for name, service in services.items():
             version = apk_version(service["version"])
             repo = service["repository"]
             inputs = {"source_sha256": service["sha256"], "dependencies": dependencies[name],
                       "architecture": service["architecture"], "license": service["license"],
                       "source_repository": repo,
-                      "version": version, "recipe": digest(Path(__file__)), "builder": image,
+                      "version": version, "recipe": current_recipe.fingerprint(layouts[name]), "builder": image,
                       "layout": layouts[name]}
             prior = prior_packages.get(name, {})
-            if prior.get("inputs") == inputs:
+            old_inputs = prior.get("inputs", {})
+            if (not legacy_checked and LEGACY.fullmatch(old_inputs.get("recipe", ""))
+                    and old_inputs.get("recipe") != current_recipe.digest
+                    and all(old_inputs.get(key) == inputs.get(key)
+                            for key in (set(old_inputs) | set(inputs)) - {"recipe"})):
+                legacy_checked = True
+                prior_source = ((candidate_selection or {}).get("previous_feed") or {}).get("source", {})
+                revision = (prior_source.get("source_commit")
+                            if prior_source.get("repository") == f"{OWNER}/{PACKAGE_FEED}" else None)
+                previous_selection = (candidate_selection or {}).get("previous_feed")
+                if not revision and previous_selection and not prior_source:
+                    # The trusted previous-feed retrieval job can see untagged drafts.
+                    # Direct callers can resolve a release-only baseline themselves.
+                    revision = previous_source_commit or prior_feed_release_source(previous_selection)
+                if not revision and prior_release:
+                    revision = release_commit(f"{OWNER}/{PACKAGE_FEED}", prior_release["tag_name"])
+                if revision:
+                    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+                        raise ValueError("Previous feed recipe requires an exact source commit")
+                    record = github_json("api", f"repos/{OWNER}/{PACKAGE_FEED}/contents/scripts/build_feed.py?ref={revision}")
+                    if record.get("encoding") != "base64":
+                        raise ValueError("Previous feed recipe is unavailable at the approved source")
+                    legacy_recipe = Recipe(base64.b64decode(record["content"]))
+            if reusable(prior, inputs, current_recipe, legacy_recipe):
                 asset = prior["asset"]
                 source = work / "prior" / ARCH / asset
                 if digest(source) != prior["sha256"]:
                     raise ValueError(f"Prior APK checksum mismatch: {asset}")
                 shutil.copyfile(source, folder / asset)
-                packages[name] = prior
+                packages[name] = {**prior, "inputs": inputs}
                 continue
             revision = 0
             if prior:
@@ -966,6 +1009,7 @@ if __name__ == "__main__":
     parser.add_argument("--component-tags", type=json.loads, default={}, help="JSON project-to-tag overrides")
     parser.add_argument("--projects", nargs="+", help="Test-only project inventory")
     parser.add_argument("--previous-bundle", type=Path)
+    parser.add_argument("--previous-source-commit", help="Exact verified legacy feed release source")
     parser.add_argument('--candidate-selection', type=Path)
     parser.add_argument('--approved-plan', type=Path)
     parser.add_argument('--approved-digest')
@@ -977,4 +1021,5 @@ if __name__ == "__main__":
                test_alpine=args.test_alpine, component_tags=args.component_tags, selected_projects=args.projects,
                candidate_selection=json.loads(args.candidate_selection.read_text()) if args.candidate_selection else None,
                approved_plan=json.loads(args.approved_plan.read_text()) if args.approved_plan else None,
-               approved_digest=args.approved_digest, builder_image=args.builder_image, component_baselines=args.component_baselines)
+               approved_digest=args.approved_digest, builder_image=args.builder_image, component_baselines=args.component_baselines,
+               previous_source_commit=args.previous_source_commit)

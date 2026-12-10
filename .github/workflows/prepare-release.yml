@@ -136,6 +136,7 @@ jobs:
       actions: read
     outputs:
       present: ${{ steps.previous.outputs.present }}
+      source-commit: ${{ steps.previous.outputs.source-commit }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -303,9 +304,11 @@ jobs:
           APPROVED_DIGEST: ${{ needs.review.outputs.digest }}
           BUILDER_IMAGE: ${{ needs.sources.outputs.builder-image }}
           PREVIOUS_PRESENT: ${{ needs.previous.outputs.present }}
+          PREVIOUS_SOURCE_COMMIT: ${{ needs.previous.outputs.source-commit }}
         run: |
           args=()
           if [[ "$PREVIOUS_PRESENT" == true ]]; then args+=(--previous-bundle previous/apk-feed.tar.gz); fi
+          if [[ -n "$PREVIOUS_SOURCE_COMMIT" ]]; then args+=(--previous-source-commit "$PREVIOUS_SOURCE_COMMIT"); fi
           version=$(python3 -c 'import json; print(json.load(open("candidate-selection.json"))["platform"]["version"])')
           python3 scripts/build_feed.py --platform-version "$version" \
             --candidate-selection candidate-selection.json --approved-plan approved/dependency-plan.json \
