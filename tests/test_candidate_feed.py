@@ -229,7 +229,7 @@ class CandidateFeedTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'rootfs checksum'):
                     FEED.candidate_platform(selection, root / 'tampered')
 
-    def run_candidate(self, root, *, tamper=False, reuse=False, compatible=False, baseline_tamper=False, old_major=False, legacy=False):
+    def run_candidate(self, root, *, tamper=False, reuse=False, compatible=False, baseline_tamper=False, old_major=False, legacy=False, release_only=False, trusted_source=False):
         project = {FEED.SERVICES: {'repository': 'owner/services', 'services': ['k2-system']}}
         layout = {'k2-system': {'files': {'payload': '/usr/bin/k2-system'}}}
         payload = root / 'payload'
@@ -272,7 +272,7 @@ class CandidateFeedTests(unittest.TestCase):
                 stream.add(prior_folder, arcname='armv7')
             sources['previous_feed'] = {'release_tag': 'platform-0.9.0-feed-1' if old_major else 'platform-1.0.0-alpha.1-feed-1',
                                         'sha256': FEED.digest(previous)}
-            if legacy:
+            if legacy and not release_only:
                 sources['previous_feed']['source'] = {'repository': 'carmanspb/k2-unlocked-package-feed',
                                                       'source_commit': 'e' * 40}
         plan, approved = approval(copy.deepcopy(sources))
@@ -312,7 +312,9 @@ class CandidateFeedTests(unittest.TestCase):
                 patch.object(FEED, 'prepare_candidate_inputs', side_effect=prepare), \
                 patch.object(FEED, 'platform_database', return_value='3.24.4'), \
                 patch.object(FEED, 'run', return_value='alpine@sha256:' + 'c' * 64), \
-                patch.object(FEED, 'releases', return_value=available), \
+                patch.object(FEED, 'releases', side_effect=lambda repo: [
+                    {'tag_name': sources['previous_feed']['release_tag'], 'draft': True, 'target_commitish': 'e' * 40}
+                ] if repo == 'carmanspb/k2-unlocked-package-feed' and release_only else available) as releases, \
                 patch.object(FEED, 'release_commit', return_value='d' * 40), \
                 patch.object(FEED, 'github_json', return_value={'encoding': 'base64', 'content': base64.b64encode(legacy_source).decode()}) as recipe_lookup, \
                 patch.object(FEED, 'contains', return_value=False), \
@@ -333,12 +335,16 @@ class CandidateFeedTests(unittest.TestCase):
                 builder.assert_not_called()
             else:
                 FEED.build_feed('1.0.0-alpha.1', None, root / 'feed.tar.gz', previous if reuse else None,
-                                candidate_selection=request, approved_plan=plan, approved_digest=approved)
+                                candidate_selection=request, approved_plan=plan, approved_digest=approved,
+                                previous_source_commit=('e' * 40 if trusted_source else None))
                 if reuse:
                     builder.assert_not_called()
                 else:
                     builder.assert_called_once()
             published.assert_not_called()
+            if release_only:
+                lookup = [call for call in releases.call_args_list if call.args == ('carmanspb/k2-unlocked-package-feed',)]
+                self.assertEqual(len(lookup), 0 if trusted_source else 1)
             if legacy:
                 recipe_lookup.assert_called_once_with('api', 'repos/carmanspb/k2-unlocked-package-feed/contents/scripts/build_feed.py?ref=' + 'e' * 40)
             else:
@@ -393,6 +399,18 @@ class CandidateFeedTests(unittest.TestCase):
                 self.assertEqual(entry['version'], '1.0.0_alpha1-r0')
                 self.assertTrue(entry['inputs']['recipe'].startswith('apk-v2:'))
                 self.assertEqual(stream.extractfile('armv7/' + entry['asset']).read(), b'existing signed APK')
+
+    def test_release_only_legacy_recipe_migration_reuses_verified_bytes(self):
+        for trusted_source in (False, True):
+            with self.subTest(trusted_source=trusted_source), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                self.run_candidate(root, reuse=True, legacy=True, release_only=True, trusted_source=trusted_source)
+                with tarfile.open(root / 'feed.tar.gz') as stream:
+                    manifest = json.load(stream.extractfile('manifest.json'))
+                    entry = manifest['packages']['k2-system']
+                    self.assertEqual(entry['version'], '1.0.0_alpha1-r0')
+                    self.assertTrue(entry['inputs']['recipe'].startswith('apk-v2:'))
+                    self.assertEqual(stream.extractfile('armv7/' + entry['asset']).read(), b'existing signed APK')
 
     def test_unchanged_candidate_apk_is_reused_with_its_original_signature(self):
         with tempfile.TemporaryDirectory() as temp:
