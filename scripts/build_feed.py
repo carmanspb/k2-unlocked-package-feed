@@ -16,6 +16,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from release_tags import version_from_tag
+from dependency_declarations import effective_requirements
 
 OWNER = "carmanspb"
 PLATFORM = "k2-unlocked-platform"
@@ -381,7 +382,7 @@ def package_name(project, service):
 def resolve_dependencies(config, services, requirements, platform_commit, provider_versions, compare, *, unresolved_platform=None, contains_source=None):
     ancestry = contains_source or contains
     result = {name: {provider: "" for provider in config.get(name, [])} for name in services}
-    for requirement in requirements:
+    for requirement in effective_requirements(requirements):
         consumer_repo, _, consumer_tail = requirement["consumer"].partition("/")
         consumer = package_name(consumer_repo, consumer_tail)
         if consumer not in services:
