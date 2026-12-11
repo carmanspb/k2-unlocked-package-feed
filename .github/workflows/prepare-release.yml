@@ -95,7 +95,7 @@ jobs:
         id: access
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          app-id: ${{ vars.K2_RELEASE_APP_ID }}
+          client-id: ${{ vars.K2_RELEASE_APP_CLIENT_ID || vars.K2_RELEASE_APP_ID }}
           private-key: ${{ secrets.K2_RELEASE_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ steps.repositories.outputs.names }}
@@ -180,7 +180,7 @@ jobs:
         id: read
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          app-id: ${{ vars.K2_RELEASE_APP_ID }}
+          client-id: ${{ vars.K2_RELEASE_APP_CLIENT_ID || vars.K2_RELEASE_APP_ID }}
           private-key: ${{ secrets.K2_RELEASE_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ needs.request.outputs.fallback-repositories }}
@@ -199,7 +199,7 @@ jobs:
         id: durable
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          app-id: ${{ vars.K2_RELEASE_APP_ID }}
+          client-id: ${{ vars.K2_RELEASE_APP_CLIENT_ID || vars.K2_RELEASE_APP_ID }}
           private-key: ${{ secrets.K2_RELEASE_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ steps.probe.outputs.repositories }}
@@ -226,7 +226,7 @@ jobs:
         id: prior-platform-access
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          app-id: ${{ vars.K2_RELEASE_APP_ID }}
+          client-id: ${{ vars.K2_RELEASE_APP_CLIENT_ID || vars.K2_RELEASE_APP_ID }}
           private-key: ${{ secrets.K2_RELEASE_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: k2-unlocked-platform
@@ -291,7 +291,7 @@ jobs:
         id: access
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          app-id: ${{ vars.K2_RELEASE_APP_ID }}
+          client-id: ${{ vars.K2_RELEASE_APP_CLIENT_ID || vars.K2_RELEASE_APP_ID }}
           private-key: ${{ secrets.K2_RELEASE_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ steps.repositories.outputs.names }}
