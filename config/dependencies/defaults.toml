@@ -22,3 +22,30 @@ k2-unlocked-creality-bridge = ["k2-application-settings", "k2-unlocked-moonraker
 consumers = ["k2-unlocked-config", "k2-unlocked-moonraker", "k2-unlocked-camera", "k2-unlocked-touchscreen", "k2-unlocked-creality-bridge"]
 providers = ["k2-unlocked-platform-services/k2-application-settings", "k2-unlocked-platform-services/k2-data-layout"]
 pull_request = 59
+
+# Flat config targets require the migration before any affected package installs.
+[[required_changes]]
+consumers = ["k2-unlocked-config", "k2-unlocked-klipper", "k2-unlocked-moonraker", "k2-unlocked-camera", "k2-unlocked-touchscreen", "k2-unlocked-creality-bridge"]
+providers = ["k2-unlocked-platform-services/k2-application-settings", "k2-unlocked-platform-services/k2-data-layout"]
+pull_request = 70
+
+# Require each package to contain its service-path update before using flat targets.
+[[required_sources]]
+package = "k2-unlocked-klipper"
+pull_request = 57
+
+[[required_sources]]
+package = "k2-unlocked-moonraker"
+pull_request = 23
+
+[[required_sources]]
+package = "k2-unlocked-camera"
+pull_request = 20
+
+[[required_sources]]
+package = "k2-unlocked-touchscreen"
+pull_request = 80
+
+[[required_sources]]
+package = "k2-unlocked-creality-bridge"
+pull_request = 22

@@ -106,7 +106,16 @@ class FeedTests(unittest.TestCase):
             "k2-unlocked-platform-services/k2-data-layout",
         })
         self.assertEqual({row["consumer"] for row in requirements}, {"k2-unlocked-config"})
-        self.assertEqual({row["pull_request"] for row in requirements}, {59})
+        self.assertEqual({row["pull_request"] for row in requirements}, {59, 70})
+
+    def test_flat_layout_requires_updated_component_sources(self):
+        rules = [{"package": "k2-unlocked-moonraker", "pull_request": 23}]
+        services = {"k2-unlocked-moonraker": {
+            "repository": "carmanspb/k2-unlocked-moonraker", "source_commit": "b" * 40}}
+        with patch.object(FEED, "merged_commit", return_value="a" * 40):
+            with self.assertRaisesRegex(ValueError, "requires source PR #23"):
+                FEED.validate_required_sources(services, rules, lambda *_: False)
+            FEED.validate_required_sources(services, rules, lambda *_: True)
 
     def test_printer_manifest_contains_both_model_selectors_and_shared_files(self):
         import tomllib
@@ -123,15 +132,15 @@ class FeedTests(unittest.TestCase):
             FEED.write_settings_manifest(payload, layout)
             manifest = payload / "etc/k2-unlocked/defaults/manifests/printer.json"
             rows = {row["source"]: row["target"] for row in json.loads(manifest.read_text())}
-            self.assertEqual(rows["klipper/{model}.cfg"], "klipper/printer.cfg")
-            self.assertEqual(rows["klipper/cartographer-{model}.cfg"], "klipper/cartographer.cfg")
-            self.assertEqual(rows["klipper/cartographer-macros.cfg"], "klipper/cartographer-macros.cfg")
+            self.assertEqual(rows["klipper/{model}.cfg"], "printer.cfg")
+            self.assertEqual(rows["klipper/cartographer-{model}.cfg"], "cartographer.cfg")
+            self.assertEqual(rows["klipper/cartographer-macros.cfg"], "cartographer-macros.cfg")
             self.assertNotIn("klipper/K2Plus.cfg", rows)
             self.assertNotIn("klipper/K2Pro.cfg", rows)
-            self.assertSetEqual(set(rows.values()), {path.removeprefix("/etc/k2-unlocked/defaults/")
+            self.assertSetEqual(set(rows.values()), {path.removeprefix("/etc/k2-unlocked/defaults/klipper/")
                 for path in layout["files"].values() if path.startswith("/etc/k2-unlocked/defaults/")
                 and not path.endswith(("K2Plus.cfg", "K2Pro.cfg"))}
-                | {"klipper/printer.cfg", "klipper/cartographer.cfg"})
+                | {"printer.cfg", "cartographer.cfg"})
 
     def test_application_trigger_applies_only_its_scope_and_stops_on_failure(self):
         with tempfile.TemporaryDirectory() as temp:

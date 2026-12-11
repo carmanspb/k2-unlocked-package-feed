@@ -125,7 +125,7 @@ restart_services = ["k2-creality-bridge"]
 [packages.k2-unlocked-config]
 version_file = "/etc/k2-unlocked/defaults/config-version"
 settings_scope = "printer"
-settings_models = { "klipper/{model}.cfg" = "klipper/printer.cfg", "klipper/cartographer-{model}.cfg" = "klipper/cartographer.cfg" }
+settings_models = { "klipper/{model}.cfg" = "printer.cfg", "klipper/cartographer-{model}.cfg" = "cartographer.cfg" }
 restart_services = ["k2-klipper"]
 restart_fail_fast = true
 

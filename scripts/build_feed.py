@@ -225,14 +225,18 @@ def write_settings_manifest(payload, layout):
     sources = {path.relative_to(defaults).as_posix() for path in directory.rglob("*") if path.is_file()}
     mappings = dict(layout.get("settings_models", {}))
     for source, target in mappings.items():
-        if not source.startswith(prefix + "/") or not target.startswith(prefix + "/") or "{model}" not in source:
+        if (not source.startswith(prefix + "/") or "{model}" not in source
+                or not target or (scope in ("printer", "moonraker")
+                                  and ("/" in target or not target.endswith(".cfg")))
+                or (scope not in ("printer", "moonraker") and not target.startswith(prefix + "/"))):
             raise ValueError(f"Invalid model settings mapping: {source}")
         for model in ("K2Plus", "K2Pro"):
             selected = source.replace("{model}", model)
             if selected not in sources:
                 raise ValueError(f"Missing model setting default: {selected}")
             sources.remove(selected)
-    mappings.update({source: source for source in sources})
+    mappings.update({source: source.removeprefix(prefix + "/")
+                     if scope in ("printer", "moonraker") else source for source in sources})
     if not mappings or len(set(mappings.values())) != len(mappings):
         raise ValueError(f"Missing or duplicate settings targets: {scope}")
     output = defaults / "manifests" / (scope + ".json")
@@ -610,6 +614,19 @@ def configured_requirements(services, config=None):
     ]
 
 
+def validate_required_sources(services, rules, ancestry=contains):
+    """Reject component releases predating the flat config path changes."""
+    for rule in rules:
+        package = rule["package"]
+        if package not in services:
+            raise ValueError(f"Required component package is absent: {package}")
+        source = services[package]
+        repo = source["repository"]
+        commit = merged_commit(repo, rule["pull_request"])
+        if not ancestry(repo, commit, source["source_commit"]):
+            raise ValueError(f"{package} requires source PR #{rule['pull_request']}")
+
+
 def prepare_candidate_inputs(selection, projects, work, component_baselines=None):
     if selection.get('schema_version') != 1 or selection.get('channel') not in {'alpha', 'beta', 'stable'}:
         raise ValueError('Select a valid candidate channel and schema')
@@ -697,7 +714,8 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
     if (SERVICES not in selected_projects or not set(selected_projects) <= projects.keys()
             or not component_tags.keys() <= set(selected_projects)):
         raise ValueError("Unknown or unselected component project")
-    defaults = tomllib.loads((root / "config/dependencies/defaults.toml").read_text())["requires"]
+    dependency_config = tomllib.loads((root / "config/dependencies/defaults.toml").read_text())
+    defaults = dependency_config["requires"]
     layouts = tomllib.loads((root / "config/package-layouts.toml").read_text())["packages"]
     validate_update_policy(layouts)
     platform_repo = f"{OWNER}/{PLATFORM}"
@@ -789,6 +807,9 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
         if candidate:
             from candidate_sources import release_source_contains
             candidate_ancestry = release_source_contains
+        if not test_only:
+            validate_required_sources(services, dependency_config.get("required_sources", []),
+                                      candidate_ancestry if candidate else contains)
 
         def provider_versions(provider, commit):
             repo = services[provider]["repository"]
