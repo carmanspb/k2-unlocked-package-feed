@@ -10,8 +10,9 @@ import tomllib
 
 from collect_release_requirements import requirements
 
+FLUIDD = "carmanspb/k2-unlocked-fluidd"
 TITLE = re.compile(
-    r"(?:feat|fix|perf|build|refactor|chore|ci|docs|test|style|repo|maint|deps|revert)"
+    r"(?P<type>feat|fix|perf|build|refactor|chore|ci|docs|test|style|repo|maint|deps|revert|types|i18n)"
     r"(?:\([a-zA-Z0-9][a-zA-Z0-9._/-]*\))?!?: \S.*"
 )
 CONTEXT = "PR metadata"
@@ -23,7 +24,8 @@ def github(*args):
 
 
 def validate(repository, pr, projects, provider):
-    if not TITLE.fullmatch(pr["title"]):
+    title = TITLE.fullmatch(pr["title"])
+    if not title or (title["type"] in {"i18n", "types"} and repository != FLUIDD):
         raise ValueError("Use a conventional PR title such as fix(wizard): Restore Wi-Fi progress.")
 
     for consumer, dependency, number in requirements(repository, pr["number"], pr["body"]):

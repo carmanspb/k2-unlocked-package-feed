@@ -25,6 +25,18 @@ class PRMetadataTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "conventional PR title"):
             self.validate(title="Update calibration")
 
+    def test_fluidd_accepts_translation_and_typing_titles(self):
+        for title in ("i18n(sl): Update Slovenian translations", "types: Add metadata typing"):
+            with self.subTest(title=title):
+                with self.assertRaisesRegex(ValueError, "conventional PR title"):
+                    self.validate(title=title)
+                validate(
+                    "carmanspb/k2-unlocked-fluidd",
+                    {"number": 30, "title": title, "body": None},
+                    self.projects,
+                    self.provider,
+                )
+
     def test_requires_rejects_trailing_punctuation(self):
         with self.assertRaisesRegex(ValueError, "invalid requirement"):
             self.validate(body="Requires: k2-unlocked-touchscreen -> k2-unlocked-platform-services/k2-system#69.")
