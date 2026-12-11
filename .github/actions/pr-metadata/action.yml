@@ -1,0 +1,9 @@
+name: PR metadata
+description: Validate the title and release dependencies on the current PR head
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: python3 "$GITHUB_ACTION_PATH/../../../scripts/check_pr_metadata.py"
