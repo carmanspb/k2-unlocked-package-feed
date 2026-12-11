@@ -17,6 +17,23 @@ SPEC.loader.exec_module(FEED)
 
 
 class FeedTests(unittest.TestCase):
+    def test_network_packages_are_reboot_only_and_system_restart_stays_allowed(self):
+        import tomllib
+        layouts = tomllib.loads((SCRIPT.parents[1] / 'config/package-layouts.toml').read_text())['packages']
+        FEED.validate_update_policy(layouts)
+        self.assertTrue(layouts['k2-network']['reboot_required'])
+        self.assertFalse(layouts['k2-network'].get('restart_services'))
+        self.assertEqual(layouts['k2-system']['restart_services'], ['k2-system'])
+
+    def test_packaging_rejects_network_restarts_and_conflicting_reboot_policy(self):
+        with self.assertRaisesRegex(ValueError, 'reboot_required'):
+            FEED.validate_update_policy({'k2-network': {}})
+        for services, reboot in ((['networking'], False), (['k2-network'], False),
+                                 (['k2-dev-wifi'], False), (['k2-system'], True)):
+            with self.subTest(services=services, reboot=reboot), self.assertRaises(ValueError):
+                FEED.validate_update_policy({'fixture': {'restart_services': services,
+                                                        'reboot_required': reboot}})
+
     def test_selects_explicit_alpha_without_adding_unqualified_older_alphas(self):
         def release(tag, prerelease):
             return {"tag_name": tag, "draft": False, "prerelease": prerelease,
