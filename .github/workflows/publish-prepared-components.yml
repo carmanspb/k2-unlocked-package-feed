@@ -76,7 +76,7 @@ jobs:
       - name: Get standalone read access to selected candidates and assembly
         if: env.HAS_RELEASE_TOKEN != 'true'
         id: read
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ vars.K2_RELEASE_APP_ID }}
           private-key: ${{ secrets.K2_RELEASE_APP_PRIVATE_KEY }}
@@ -101,7 +101,7 @@ jobs:
       - name: Get standalone write access only for selected component repositories
         if: env.HAS_RELEASE_TOKEN != 'true'
         id: write
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ vars.K2_RELEASE_APP_ID }}
           private-key: ${{ secrets.K2_RELEASE_APP_PRIVATE_KEY }}
