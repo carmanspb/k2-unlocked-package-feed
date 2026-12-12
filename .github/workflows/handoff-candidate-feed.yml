@@ -112,7 +112,7 @@ jobs:
       - name: Dispatch or resume the recorded firmware proposal
         if: steps.active.outputs.active == 'true'
         id: dispatch
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/dispatch-workflow@2e2354f893860d8199de991183cb948a221d7394
+        uses: ./.github/actions/dispatch-workflow
         with:
           repository: carmanspb/k2-unlocked
           workflow: propose-release-candidate.yml
