@@ -98,11 +98,13 @@ restart_services = ["k2-touchscreen-backend", "k2-touchscreen"]
 
 [packages.k2-unlocked-camera]
 settings_scope = "camera"
+settings_models = { "camera/{model}.json" = "camera/camera.json" }
 replaces = ["k2-unlocked-config"]
 restart_services = ["k2-camera"]
 
 [packages.k2-unlocked-camera.files]
-"camera.json" = "/etc/k2-unlocked/defaults/camera/camera.json"
+"K2Plus.json" = "/etc/k2-unlocked/defaults/camera/K2Plus.json"
+"K2Pro.json" = "/etc/k2-unlocked/defaults/camera/K2Pro.json"
 "k2-camera.init" = "/etc/init.d/k2-camera"
 
 [packages.k2-unlocked-camera.directories]

@@ -43,11 +43,13 @@ For example, the Camera payload uses the following layout:
 ```toml
 [packages.k2-unlocked-camera]
 settings_scope = "camera"
+settings_models = { "camera/{model}.json" = "camera/camera.json" }
 replaces = ["k2-unlocked-config"]
 restart_services = ["k2-camera"]
 
 [packages.k2-unlocked-camera.files]
-"camera.json" = "/etc/k2-unlocked/defaults/camera/camera.json"
+"K2Plus.json" = "/etc/k2-unlocked/defaults/camera/K2Plus.json"
+"K2Pro.json" = "/etc/k2-unlocked/defaults/camera/K2Pro.json"
 "k2-camera.init" = "/etc/init.d/k2-camera"
 
 [packages.k2-unlocked-camera.directories]
@@ -61,6 +63,11 @@ contents recursively. The builder rejects missing, overlapping or unmapped
 payload files, unsafe archive paths, unsupported file types, and privileged
 file modes.
 
+The generated camera settings manifest maps `camera/{model}.json` to the single
+installed `camera/camera.json`. K2 application settings gets `K2Plus` or `K2Pro`
+from K2 System and selects that source; the camera service keeps reading the
+same installed path.
+
 The resulting APK contains the mapped files and its package metadata:
 
 ```text
@@ -68,7 +75,8 @@ k2-unlocked-camera-1.0.0-r0.apk
 ├── /usr/lib/k2-unlocked/camera/...
 ├── /usr/share/licenses/k2-unlocked-camera/...
 ├── /etc/init.d/k2-camera
-├── /etc/k2-unlocked/defaults/camera/camera.json
+├── /etc/k2-unlocked/defaults/camera/K2Plus.json
+├── /etc/k2-unlocked/defaults/camera/K2Pro.json
 ├── /etc/k2-unlocked/defaults/manifests/camera.json
 └── /usr/share/k2-unlocked/apk-restart/k2-unlocked-camera/version
 ```
