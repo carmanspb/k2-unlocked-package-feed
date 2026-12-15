@@ -11,7 +11,7 @@ services = [
   "k2-system",
 ]
 service_architectures = { k2-unlocked-ngnix-config = "noarch" }
-historical_optional_services = ["k2-unlocked-ngnix-config"]
+historical_optional_services = ["k2-unlocked-ngnix-config", "k2-print-watch"]
 
 [projects.k2-unlocked-fluidd]
 repository = "carmanspb/k2-unlocked-fluidd"

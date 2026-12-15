@@ -23,6 +23,9 @@ class FeedTests(unittest.TestCase):
         projects = tomllib.loads((root / 'config/projects.toml').read_text())['projects']
         layouts = tomllib.loads((root / 'config/package-layouts.toml').read_text())['packages']
         self.assertIn('k2-print-watch', projects['k2-unlocked-platform-services']['services'])
+        self.assertIn('k2-print-watch', projects['k2-unlocked-platform-services']['historical_optional_services'])
+        dependencies = tomllib.loads((root / 'config/dependencies/defaults.toml').read_text())
+        self.assertIn('k2-application-settings', dependencies['requires']['k2-print-watch'])
         files = layouts['k2-print-watch']['files']
         self.assertEqual(files['runner'], '/usr/lib/k2-unlocked/print-watch/runner')
         self.assertEqual(files['print-watch.cfg'], '/etc/k2-unlocked/defaults/print-watch/print-watch.cfg')
