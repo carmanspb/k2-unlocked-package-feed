@@ -91,13 +91,40 @@ class FeedTests(unittest.TestCase):
         self.assertTrue(all(path == "LICENSE" or path.startswith("printer/klipper/")
                             for path in config["files"]))
         self.assertFalse(config.get("directories"))
-        for component, filename in (("camera", "camera.json"), ("moonraker", "moonraker.conf"),
+        for component, filename in (("moonraker", "moonraker.conf"),
                                      ("touchscreen", "native-screen.cfg"),
                                      ("creality-bridge", "creality-bridge.json")):
             layout = packages["k2-unlocked-" + component]
             self.assertEqual(layout["files"][filename],
                              f"/etc/k2-unlocked/defaults/{component}/{filename}")
             self.assertEqual(layout["replaces"], ["k2-unlocked-config"])
+        camera = packages["k2-unlocked-camera"]
+        for model in ("K2Plus", "K2Pro"):
+            self.assertEqual(camera["files"][model + ".json"],
+                             f"/etc/k2-unlocked/defaults/camera/{model}.json")
+        self.assertEqual(camera["settings_models"],
+                         {"camera/{model}.json": "camera/camera.json"})
+        self.assertEqual(camera["replaces"], ["k2-unlocked-config"])
+
+    def test_camera_manifest_selects_one_model_profile(self):
+        import tomllib
+
+        layout = tomllib.loads((SCRIPT.parents[1] / "config/package-layouts.toml").read_text())[
+            "packages"]["k2-unlocked-camera"]
+        with tempfile.TemporaryDirectory() as temp:
+            payload = Path(temp)
+            defaults = payload / "etc/k2-unlocked/defaults/camera"
+            defaults.mkdir(parents=True)
+            for model in ("K2Plus", "K2Pro"):
+                (defaults / (model + ".json")).write_text("{}")
+            FEED.write_settings_manifest(payload, layout)
+            manifest = payload / "etc/k2-unlocked/defaults/manifests/camera.json"
+            self.assertEqual(json.loads(manifest.read_text()), [
+                {"source": "camera/{model}.json", "target": "camera/camera.json"}])
+            manifest.unlink()
+            (defaults / "K2Pro.json").unlink()
+            with self.assertRaisesRegex(ValueError, "Missing model setting default"):
+                FEED.write_settings_manifest(payload, layout)
 
     def test_scoped_lifecycle_requires_compatible_service_versions(self):
         requirements = FEED.configured_requirements({"k2-unlocked-config": {}, "k2-unlocked-fluidd": {}})
