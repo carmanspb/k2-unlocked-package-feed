@@ -6,6 +6,7 @@ services = [
   "k2-bootsplash",
   "k2-data-layout",
   "k2-network",
+  "k2-print-watch",
   "k2-unlocked-ngnix-config",
   "k2-system",
 ]

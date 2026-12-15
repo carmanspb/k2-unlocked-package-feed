@@ -17,6 +17,18 @@ SPEC.loader.exec_module(FEED)
 
 
 class FeedTests(unittest.TestCase):
+    def test_print_watch_layout_installs_runner_without_model(self):
+        import tomllib
+        root = SCRIPT.parents[1]
+        projects = tomllib.loads((root / 'config/projects.toml').read_text())['projects']
+        layouts = tomllib.loads((root / 'config/package-layouts.toml').read_text())['packages']
+        self.assertIn('k2-print-watch', projects['k2-unlocked-platform-services']['services'])
+        files = layouts['k2-print-watch']['files']
+        self.assertEqual(files['runner'], '/usr/lib/k2-unlocked/print-watch/runner')
+        self.assertEqual(files['print-watch.cfg'], '/etc/k2-unlocked/defaults/print-watch/print-watch.cfg')
+        self.assertEqual(files['k2-print-watch.init'], '/etc/init.d/k2-print-watch')
+        self.assertFalse(any(path.endswith(('.pt', '.bin', '.param')) for path in files))
+
     def test_network_packages_are_reboot_only_and_system_restart_stays_allowed(self):
         import tomllib
         layouts = tomllib.loads((SCRIPT.parents[1] / 'config/package-layouts.toml').read_text())['packages']
@@ -103,7 +115,7 @@ class FeedTests(unittest.TestCase):
             self.assertEqual(camera["files"][model + ".json"],
                              f"/etc/k2-unlocked/defaults/camera/{model}.json")
         self.assertEqual(camera["settings_models"],
-                         {"camera/{model}.json": "camera/camera.json"})
+                         {"camera/{model}.json": "k2-unlocked-services/camera.json"})
         self.assertEqual(camera["replaces"], ["k2-unlocked-config"])
 
     def test_camera_manifest_selects_one_model_profile(self):
@@ -120,7 +132,7 @@ class FeedTests(unittest.TestCase):
             FEED.write_settings_manifest(payload, layout)
             manifest = payload / "etc/k2-unlocked/defaults/manifests/camera.json"
             self.assertEqual(json.loads(manifest.read_text()), [
-                {"source": "camera/{model}.json", "target": "camera/camera.json"}])
+                {"source": "camera/{model}.json", "target": "k2-unlocked-services/camera.json"}])
             manifest.unlink()
             (defaults / "K2Pro.json").unlink()
             with self.assertRaisesRegex(ValueError, "Missing model setting default"):
