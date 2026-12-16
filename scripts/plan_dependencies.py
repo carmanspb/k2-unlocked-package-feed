@@ -96,7 +96,7 @@ def plan(sources, projects, defaults, compare):
 
     dependencies = feed.resolve_dependencies(
         defaults, packages, sources["requires"], sources["platform"]["source_commit"],
-        minimum_version, compare, contains_source=release_source_contains,
+        minimum_version, compare, contains_source=release_source_contains, projects=projects,
     )
     original = apply_overrides(dependencies, sources.get("dependency_overrides", {}), packages, compare)
     canonical = json.dumps(sources, sort_keys=True, separators=(",", ":")).encode()

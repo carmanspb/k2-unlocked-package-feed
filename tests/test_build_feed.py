@@ -459,6 +459,22 @@ EOF
         self.assertEqual(FEED.apk_version("0.1.0-alpha.1"), "0.1.0_alpha1")
         self.assertEqual(FEED.apk_version("v1.2.3"), "1.2.3")
 
+    def test_dependency_metadata_maps_model_repository_to_package(self):
+        repository = "k2-unlocked-print-watch"
+        model = "k2-print-watch-model-bed-debris"
+        service = "k2-print-watch"
+        services = {model: {"source_commit": "a" * 40}, service: {"source_commit": "b" * 40}}
+        requirements = [
+            {"consumer": repository, "provider": f"{FEED.SERVICES}/{service}", "pull_request": 1},
+            {"consumer": f"{FEED.SERVICES}/{service}", "provider": repository, "pull_request": 2},
+        ]
+        with patch.object(FEED, "merged_commit", return_value="c" * 40):
+            result = FEED.resolve_dependencies(
+                {}, services, requirements, None, lambda *_: "1.0.0-r0", None,
+                contains_source=lambda *_: True, projects={repository: {"package": model}},
+            )
+        self.assertEqual(result, {model: [f"{service}>=1.0.0-r0"], service: [f"{model}>=1.0.0-r0"]})
+
     def test_requirements_use_strongest_minimum(self):
         services = {
             "k2-system": {"source_commit": "a" * 40},
