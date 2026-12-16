@@ -41,6 +41,19 @@ reboot_required = true
 "k2-ssh-prepare.init" = "/etc/init.d/k2-ssh-prepare"
 "interfaces" = "/etc/k2-unlocked/network/interfaces"
 
+[packages.k2-print-watch]
+settings_scope = "print-watch"
+settings_targets = { "print-watch/print-watch.cfg" = "k2-unlocked-services/print-watch.cfg" }
+restart_services = ["k2-print-watch"]
+
+[packages.k2-print-watch.files]
+"k2-print-watch" = "/usr/sbin/k2-print-watch"
+"k2-print-watch.init" = "/etc/init.d/k2-print-watch"
+"print-watch.cfg" = "/etc/k2-unlocked/defaults/print-watch/print-watch.cfg"
+"runner" = "/usr/lib/k2-unlocked/print-watch/runner"
+"ncnn-LICENSE.txt" = "/usr/share/licenses/k2-print-watch/ncnn-LICENSE.txt"
+"libjpeg-turbo-LICENSE.md" = "/usr/share/licenses/k2-print-watch/libjpeg-turbo-LICENSE.md"
+
 [packages.k2-system]
 restart_services = ["k2-system"]
 
@@ -85,6 +98,7 @@ restart_services = ["k2-moonraker"]
 
 [packages.k2-unlocked-touchscreen]
 settings_scope = "touchscreen"
+settings_targets = { "touchscreen/native-screen.cfg" = "k2-unlocked-services/native-screen.cfg" }
 replaces = ["k2-unlocked-config"]
 restart_services = ["k2-touchscreen-backend", "k2-touchscreen"]
 
@@ -98,7 +112,7 @@ restart_services = ["k2-touchscreen-backend", "k2-touchscreen"]
 
 [packages.k2-unlocked-camera]
 settings_scope = "camera"
-settings_models = { "camera/{model}.json" = "camera/camera.json" }
+settings_models = { "camera/{model}.json" = "k2-unlocked-services/camera.json" }
 replaces = ["k2-unlocked-config"]
 restart_services = ["k2-camera"]
 
@@ -113,6 +127,7 @@ restart_services = ["k2-camera"]
 
 [packages.k2-unlocked-creality-bridge]
 settings_scope = "creality-bridge"
+settings_targets = { "creality-bridge/creality-bridge.json" = "k2-unlocked-services/creality-bridge.json" }
 replaces = ["k2-unlocked-config"]
 restart_services = ["k2-creality-bridge"]
 
