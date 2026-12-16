@@ -64,3 +64,19 @@ repository = "carmanspb/k2-unlocked-config"
 package = "k2-unlocked-config"
 architecture = "noarch"
 license = "GPL-3.0-only"
+
+[projects.k2-unlocked-print-watch]
+repository = "carmanspb/k2-unlocked-print-watch"
+package = "k2-print-watch-model-bed-debris"
+tag_prefix = "bed-debris-v"
+architecture = "noarch"
+license = "CC-BY-SA-4.0"
+historical_optional = true
+payload_paths = [
+  "models/bed_debris",
+  "training/bed_debris/dataset.py",
+  "training/bed_debris/model.py",
+  "training/bed_debris/export_ncnn.py",
+  ".github/actions/bed-debris-export",
+  ".github/actions/prepare-candidate-payload",
+]

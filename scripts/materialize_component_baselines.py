@@ -59,7 +59,7 @@ def validate_previous(previous, projects):
             or not isinstance(item.get('consumer'), str) or not isinstance(item.get('provider'), str)
             or type(item.get('pull_request')) is not int or item['pull_request'] < 1 for item in requires)):
         raise ValueError('Prior signed Feed dependency declarations are invalid')
-    packages = validate_sources(sources, projects)
+    packages = validate_sources(sources, projects, historical=True)
     if (set(previous['packages']) != set(packages)
             or previous['platform_version'] != sources['platform']['version']
             or previous['platform_rootfs_sha256'] != sources['platform']['sha256']):

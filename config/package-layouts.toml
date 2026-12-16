@@ -169,3 +169,12 @@ restart_services = ["nginx"]
 "k2-creality-print.conf" = "/etc/nginx/snippets/k2-creality-print.conf"
 "k2-proxy.conf" = "/etc/nginx/snippets/k2-proxy.conf"
 "k2-web.conf" = "/etc/nginx/snippets/k2-web.conf"
+
+[packages.k2-print-watch-model-bed-debris]
+restart_services = ["k2-print-watch"]
+
+[packages.k2-print-watch-model-bed-debris.files]
+"bed-debris.param" = "/usr/share/k2-unlocked/print-watch/bed-debris.param"
+"bed-debris.bin" = "/usr/share/k2-unlocked/print-watch/bed-debris.bin"
+"model-manifest.json" = "/usr/share/k2-unlocked/print-watch/bed-debris-manifest.json"
+"LICENSE" = "/usr/share/licenses/k2-print-watch-model-bed-debris/LICENSE"

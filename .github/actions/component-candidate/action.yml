@@ -38,6 +38,9 @@ outputs:
   tag-prefix:
     description: Release tag prefix from the shared project configuration
     value: ${{ steps.candidate.outputs.tag-prefix }}
+  change-path:
+    description: Optional version calculation paths from the project configuration
+    value: ${{ steps.candidate.outputs.change-path }}
   unchanged-tag:
     description: Existing channel version with identical source inputs
     value: ${{ steps.candidate.outputs.unchanged-tag }}
