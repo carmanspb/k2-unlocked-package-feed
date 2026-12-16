@@ -98,12 +98,12 @@ restart_services = ["k2-moonraker"]
 
 [packages.k2-unlocked-touchscreen]
 settings_scope = "touchscreen"
-settings_targets = { "touchscreen/native-screen.cfg" = "k2-unlocked-services/native-screen.cfg" }
+settings_targets = { "touchscreen/touchscreen.cfg" = "k2-unlocked-services/touchscreen.cfg" }
 replaces = ["k2-unlocked-config"]
 restart_services = ["k2-touchscreen-backend", "k2-touchscreen"]
 
 [packages.k2-unlocked-touchscreen.files]
-"native-screen.cfg" = "/etc/k2-unlocked/defaults/touchscreen/native-screen.cfg"
+"touchscreen.cfg" = "/etc/k2-unlocked/defaults/touchscreen/touchscreen.cfg"
 "k2-touchscreen.init" = "/etc/init.d/k2-touchscreen"
 "k2-touchscreen-backend.init" = "/etc/init.d/k2-touchscreen-backend"
 
