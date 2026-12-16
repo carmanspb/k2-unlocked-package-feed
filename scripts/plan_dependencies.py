@@ -21,12 +21,14 @@ def inventory(projects):
             for name in project.get("services", [project.get("package")])}
 
 
-def validate(sources, projects):
+def validate(sources, projects, *, historical=False):
     if sources.get("schema_version") != 1:
         raise ValueError("Unsupported package sources schema")
     packages = sources["packages"]
     expected = inventory(projects)
-    if set(packages) != set(expected):
+    optional = {project["package"] for project in projects.values()
+                if historical and project.get("historical_optional")}
+    if not set(expected) - optional <= set(packages) <= set(expected):
         raise ValueError("Dependency review requires the complete configured package inventory")
     platform = sources["platform"]
     if not SHA.fullmatch(platform.get("source_commit", "")):
@@ -94,7 +96,7 @@ def plan(sources, projects, defaults, compare):
 
     dependencies = feed.resolve_dependencies(
         defaults, packages, sources["requires"], sources["platform"]["source_commit"],
-        minimum_version, compare, contains_source=release_source_contains,
+        minimum_version, compare, contains_source=release_source_contains, projects=projects,
     )
     original = apply_overrides(dependencies, sources.get("dependency_overrides", {}), packages, compare)
     canonical = json.dumps(sources, sort_keys=True, separators=(",", ":")).encode()

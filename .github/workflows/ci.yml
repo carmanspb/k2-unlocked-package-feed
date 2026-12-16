@@ -104,18 +104,39 @@ jobs:
           set -o pipefail
           tag=$(gh api --paginate 'repos/carmanspb/k2-unlocked-platform-services/releases?per_page=100' |
             jq -sr '[.[][] | select(.draft == false and .prerelease == false)] | sort_by(.published_at) | last | .tag_name // empty')
-          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
           if [[ -z "$tag" ]]; then
             echo "::notice::No published stable Services release; skipping release-based APK testing. Local APK transaction tests still run."
           fi
+          model_tag=''
+          if [[ -n "$tag" ]]; then
+            gh release download "$tag" --repo carmanspb/k2-unlocked-platform-services \
+              --pattern services-manifest.json --output "$RUNNER_TEMP/smoke-services.json"
+            if jq -e '.services | has("k2-print-watch")' "$RUNNER_TEMP/smoke-services.json" >/dev/null; then
+              model_tag=$(gh api --paginate 'repos/carmanspb/k2-unlocked-print-watch/releases?per_page=100' |
+                jq -sr '[.[][] | select(.draft == false and .prerelease == false and
+                  (.tag_name | test("^bed-debris-v[0-9]+\\.[0-9]+\\.[0-9]+$")))] |
+                  sort_by(.published_at) | last | .tag_name // empty')
+              if [[ -z "$model_tag" ]]; then
+                echo "::notice::The selected Services release needs Print Watch, but no stable bed-debris model has been published yet."
+                tag=''
+              fi
+            fi
+          fi
+          printf 'tag=%s\nmodel-tag=%s\n' "$tag" "$model_tag" >> "$GITHUB_OUTPUT"
       - name: Build and install published service test APKs
         if: steps.baseline.outputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
           SERVICE_TAG: ${{ steps.baseline.outputs.tag }}
+          MODEL_TAG: ${{ steps.baseline.outputs.model-tag }}
         run: |
+          options=(--projects k2-unlocked-platform-services)
+          if [[ -n "$MODEL_TAG" ]]; then
+            options+=(k2-unlocked-print-watch --component-tags
+              "$(jq -cn --arg tag "$MODEL_TAG" '{"k2-unlocked-print-watch": $tag}')")
+          fi
           python3 scripts/build_feed.py --test-alpine 3.24.4 \
-            --service-tag "$SERVICE_TAG" --output unsigned-apk-feed.tar.gz
+            --service-tag "$SERVICE_TAG" "${options[@]}" --output unsigned-apk-feed.tar.gz
       - name: Sign and verify test repository
         if: steps.baseline.outputs.tag != ''
         run: |

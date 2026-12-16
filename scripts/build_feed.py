@@ -406,22 +406,24 @@ def index_and_validate(work, image, folder, packages, prior_folder=None, *, data
     """, "validate", f"/work/{database.relative_to(work)}", index, previous, *sorted(packages))
 
 
-def package_name(project, service):
+def package_name(project, service, projects):
     if project == SERVICES:
         if not service:
             raise ValueError("Platform Services dependencies must name a service")
         return service
     if service:
         raise ValueError(f"Single-package project cannot name a subpackage: {project}/{service}")
-    return project
+    return projects.get(project, {}).get("package", project)
 
 
-def resolve_dependencies(config, services, requirements, platform_commit, provider_versions, compare, *, unresolved_platform=None, contains_source=None):
+def resolve_dependencies(config, services, requirements, platform_commit, provider_versions, compare, *,
+                         unresolved_platform=None, contains_source=None, projects=None):
+    projects = projects or {}
     ancestry = contains_source or contains
     result = {name: {provider: "" for provider in config.get(name, [])} for name in services}
     for requirement in effective_requirements(requirements):
         consumer_repo, _, consumer_tail = requirement["consumer"].partition("/")
-        consumer = package_name(consumer_repo, consumer_tail)
+        consumer = package_name(consumer_repo, consumer_tail, projects)
         if consumer not in services:
             if consumer_repo == SERVICES and consumer == "k2-dev-wifi":
                 continue  # Developer-only service is not part of the production feed.
@@ -444,7 +446,7 @@ def resolve_dependencies(config, services, requirements, platform_commit, provid
             if not ancestry(repo, commit, platform_commit):
                 raise ValueError(f"{consumer} requires Platform PR #{requirement['pull_request']}")
             continue
-        provider = package_name(provider_repo, provider)
+        provider = package_name(provider_repo, provider, projects)
         if provider not in services:
             raise ValueError(f"Required provider is absent: {requirement}")
         if not ancestry(repo, commit, services[provider]["source_commit"]):
@@ -838,7 +840,7 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
                            None if test_only else release_commit(platform_repo, platform["tag_name"]))
         dependencies = candidate_dependencies if candidate else resolve_dependencies(defaults, services, requirements,
                                             platform_commit, provider_versions, compare,
-                                            unresolved_platform=unresolved_platform)
+                                            unresolved_platform=unresolved_platform, projects=projects)
         if candidate and candidate_selection.get('previous_feed'):
             previous = candidate_selection['previous_feed']
             if previous_bundle is None:
@@ -883,7 +885,7 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
                     archive, commit = staged_base(staged_root, version, checksum)
                     resolve_dependencies(defaults, services, requirements, commit,
                                          provider_versions, compare,
-                                         contains_source=candidate_ancestry)
+                                         contains_source=candidate_ancestry, projects=projects)
                     database = work / 'platform-dbs' / version
                     database.parent.mkdir(exist_ok=True)
                     platform_database(archive, database, version)
@@ -895,7 +897,7 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
             resolve_dependencies(defaults, services, requirements,
                                  release_commit(platform_repo, release["tag_name"]),
                                  provider_versions, compare,
-                                 contains_source=candidate_ancestry)
+                                 contains_source=candidate_ancestry, projects=projects)
             other = download(platform_repo, release, "rootfs.tar", work / "platforms" / version)
             database = work / "platform-dbs" / version
             database.parent.mkdir(exist_ok=True)

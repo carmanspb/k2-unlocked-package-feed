@@ -31,13 +31,16 @@ def digest(path):
 
 
 def fingerprint(source, version, package, architecture):
-    entries = subprocess.check_output(['git', 'ls-tree', '-rz', '--full-tree', source])
+    selected = next((project for project in configured_projects().values()
+                     if project.get('package') == package), {})
+    paths = selected.get('payload_paths', [])
+    entries = subprocess.check_output(['git', 'ls-tree', '-rz', '--full-tree', source, '--', *paths])
     relevant = []
     for entry in entries.split(b'\0'):
         if not entry:
             continue
         path = entry.split(b'\t', 1)[1].decode('utf-8', errors='surrogateescape')
-        if path.startswith(('docs/', '.agents/', '.github/workflows/', '.github/rulesets/',
+        if (paths and path.endswith('.md')) or path.startswith(('docs/', '.agents/', '.github/workflows/', '.github/rulesets/',
                             '.github/ISSUE_TEMPLATE/', 'tests/')) or path in {
                 'README.md', 'AGENTS.md', 'CONTRIBUTING.md', 'CHANGELOG.md', 'CODE_OF_CONDUCT.md',
                 '.github/CODEOWNERS', '.github/pull_request_template.md', '.github/release.yml',
@@ -416,22 +419,34 @@ def write_current_metadata(destination, path, original, notes, repository, sourc
         (destination / 'release-notes.md').write_text(notes)
 
 
-def configured_prefix(repository, package, architecture):
+def configured_projects():
     path = Path(__file__).resolve().parents[3] / 'config/projects.toml'
-    projects = tomllib.loads(path.read_text())['projects']
-    selected = [project for project in projects.values() if project['repository'] == repository]
-    if len(selected) != 1 or selected[0].get('package') != package or selected[0].get('architecture') != architecture:
+    return tomllib.loads(path.read_text())['projects']
+
+
+def configured_component(repository, package, architecture):
+    selected = [project for project in configured_projects().values()
+                if project['repository'] == repository and project.get('package') == package]
+    if len(selected) != 1 or selected[0].get('architecture') != architecture:
         raise ValueError('Component identity differs from the shared project configuration')
-    return tag_prefix(selected[0])
+    return selected[0]
+
+
+def configured_prefix(repository, package, architecture):
+    return tag_prefix(configured_component(repository, package, architecture))
 
 
 def main():
     repository, source, version, package, architecture = [os.environ['CANDIDATE_' + key]
         for key in ('REPOSITORY', 'SOURCE', 'VERSION', 'PACKAGE', 'ARCHITECTURE')]
-    prefix = configured_prefix(repository, package, architecture)
+    project = configured_component(repository, package, architecture)
+    prefix = tag_prefix(project)
     if os.environ['CANDIDATE_MODE'] == 'configuration':
         with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
             output.write(f'tag-prefix={prefix}\n')
+            paths = project.get('payload_paths', [])
+            if paths:
+                output.write('change-path=' + ' '.join([*paths, ':(exclude)**/*.md']) + '\n')
         return
     if not SHA.fullmatch(source):
         raise ValueError('Expected an immutable source')
