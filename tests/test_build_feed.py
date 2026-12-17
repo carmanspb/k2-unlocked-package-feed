@@ -108,7 +108,7 @@ class FeedTests(unittest.TestCase):
         self.assertFalse(config.get("directories"))
         for component, filename in (("moonraker", "moonraker.conf"),
                                      ("touchscreen", "touchscreen.cfg"),
-                                     ("creality-bridge", "creality-bridge.json")):
+                                     ("creality-bridge", "creality-bridge.cfg")):
             layout = packages["k2-unlocked-" + component]
             self.assertEqual(layout["files"][filename],
                              f"/etc/k2-unlocked/defaults/{component}/{filename}")
