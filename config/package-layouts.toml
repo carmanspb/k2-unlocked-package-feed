@@ -158,6 +158,7 @@ restart_fail_fast = true
 "printer/klipper/models/cartographer-k2-pro.cfg" = "/etc/k2-unlocked/defaults/klipper/cartographer-K2Pro.cfg"
 "printer/klipper/micro-swiss-flowtech.cfg" = "/etc/k2-unlocked/defaults/klipper/micro-swiss-flowtech.cfg"
 "printer/klipper/macros.cfg" = "/etc/k2-unlocked/defaults/klipper/macros.cfg"
+"printer/klipper/timelapse.cfg" = "/etc/k2-unlocked/defaults/klipper/timelapse.cfg"
 "printer/klipper/prtouch.cfg" = "/etc/k2-unlocked/defaults/klipper/prtouch.cfg"
 "printer/klipper/cfs.cfg" = "/etc/k2-unlocked/defaults/klipper/cfs.cfg"
 
