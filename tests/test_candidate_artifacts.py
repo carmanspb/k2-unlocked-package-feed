@@ -70,6 +70,7 @@ class CandidateArtifactTests(unittest.TestCase):
         for name, job_name in (
             ('component-candidate', 'Prepare verified component candidate / Prepare component payload v1.0.0-alpha.1'),
             ('component-candidate', 'Prepare verified component candidate / Prepare component payload k2-v1.38.1-alpha.1'),
+            ('component-candidate', 'Prepare verified component candidate / Prepare component payload bed-debris-v1.0.0-beta.1'),
             ('component-candidate', 'Prepare component payload k2-v1.14.0'),
             ('service-release-assets', 'Prepare service assets v1.0.0-alpha.1'),
             ('platform-release-assets', 'Prepare Platform 1.2.3'),

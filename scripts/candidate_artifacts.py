@@ -4,6 +4,7 @@ from datetime import datetime
 import re
 
 from candidate_sources import github_json
+from release_tags import PREFIX
 
 SHA = re.compile(r'[0-9a-f]{40}')
 DIGEST = re.compile(r'sha256:[0-9a-f]{64}')
@@ -11,7 +12,7 @@ VERSION = r'(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-(?:alpha|
 
 EMITTING_JOBS = {
     'component-candidate': ('Prepare component payload',
-                            re.compile(r'Prepare component payload (?:k2-)?v' + VERSION)),
+                            re.compile(r'Prepare component payload ' + PREFIX.pattern + VERSION)),
     'service-release-assets': ('Collect metadata and prepare verified service assets',
                                re.compile(r'Prepare service assets v' + VERSION)),
     'platform-release-assets': ('Build and verify artifacts', 'Attach unchanged verified Platform assets',
