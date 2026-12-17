@@ -62,13 +62,14 @@ class ReleaseNotesTests(unittest.TestCase):
     def test_failed_print_notes_exclude_bed_model(self):
         failed, bed = "a" * 40, "b" * 40
         with (patch.object(NOTES, "ancestor", return_value=True),
-              patch.object(NOTES, "run", side_effect=[failed + "\n" + bed, "models/failed_print/manifest.json", ""]),
+              patch.object(NOTES, "run", side_effect=[failed + "\n" + bed, "docs/failed-print-release-notes.md", "models/failed_print/manifest.json", ""]),
               patch.object(NOTES, "github_rows", return_value=[
                   pr(1, "feat: Failure detection", [], failed),
                   pr(2, "feat: Bed inspection", [], bed)])):
             notes = NOTES.generate("owner/project", failed, "failed-print-v1.1.0", "failed-print-v1.0.0", "")
         self.assertIn("Failure detection", notes)
         self.assertIn("chamber images", notes)
+        self.assertIn(f"/blob/{failed}/docs/failed-print-release-notes.md#known-limitation", notes)
         self.assertNotIn("Bed inspection", notes)
 
     def test_conventional_titles_keep_user_facing_description(self):

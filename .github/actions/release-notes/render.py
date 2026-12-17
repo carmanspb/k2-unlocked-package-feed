@@ -122,6 +122,10 @@ def generate(repository, source, tag, starting_tag, highlights):
     model = MODEL_NOTES.get(release_family(tag))
     if model:
         directory, summary = model
+        if directory == "models/failed_print":
+            path = "docs/failed-print-release-notes.md"
+            if run("git", "ls-tree", "--name-only", source, "--", path):
+                summary += f" [Known limitations and fixture results](https://github.com/{repository}/blob/{source}/{path}#known-limitation)"
         highlights = highlights or summary
         # Both models live in the same repository. Compare each merged change
         # with its first parent so unrelated model PRs cannot leak into notes.
