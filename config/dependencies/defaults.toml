@@ -5,7 +5,7 @@
 [requires]
 k2-network = ["k2-system"]
 k2-application-settings = ["k2-system", "k2-data-layout"]
-k2-print-watch = ["k2-application-settings", "k2-print-watch-model-bed-debris"]
+k2-print-watch = ["k2-application-settings", "k2-print-watch-model-bed-debris", "k2-print-watch-model-failed-print"]
 k2-dev-wifi = ["k2-network", "k2-data-layout"]
 k2-unlocked-ngnix-config = ["k2-data-layout"]
 k2-unlocked-config = ["k2-application-settings"]
