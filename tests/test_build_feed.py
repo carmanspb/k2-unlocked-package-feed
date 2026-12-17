@@ -484,6 +484,14 @@ EOF
         self.assertEqual(FEED.apk_version("0.1.0-alpha.1"), "0.1.0_alpha1")
         self.assertEqual(FEED.apk_version("v1.2.3"), "1.2.3")
 
+    def test_named_model_resolves_within_its_repository(self):
+        import tomllib
+        projects = tomllib.loads((SCRIPT.parents[1] / "config/projects.toml").read_text())["projects"]
+        model = "k2-print-watch-model-failed-print"
+        self.assertEqual(FEED.package_name("k2-unlocked-print-watch", model, projects), model)
+        with self.assertRaises(ValueError):
+            FEED.package_name("k2-unlocked-camera", model, projects)
+
     def test_dependency_metadata_maps_model_repository_to_package(self):
         repository = "k2-unlocked-print-watch"
         model = "k2-print-watch-model-bed-debris"

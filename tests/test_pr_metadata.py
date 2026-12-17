@@ -17,6 +17,11 @@ class PRMetadataTests(unittest.TestCase):
     def validate(self, title="fix(wizard)!: Update calibration", body=None):
         validate(self.repo, {"number": 79, "title": title, "body": body}, self.projects, self.provider)
 
+    def test_print_watch_model_requires_specific_runner(self):
+        self.repo = "carmanspb/k2-unlocked-print-watch"
+        self.validate(body="Requires: k2-unlocked-print-watch/k2-print-watch-model-failed-print -> k2-unlocked-platform-services/k2-print-watch#1")
+        self.provider.assert_called_once_with("carmanspb/k2-unlocked-platform-services", 1)
+
     def test_dependency_is_optional(self):
         self.validate()
         self.provider.assert_not_called()

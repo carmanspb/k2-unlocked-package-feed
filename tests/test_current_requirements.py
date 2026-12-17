@@ -31,6 +31,13 @@ NEW_REQUIREMENT = {'consumer': 'k2-unlocked-example', 'provider': 'k2-unlocked-m
 
 
 class CurrentRequirementsTests(unittest.TestCase):
+    def test_model_dependencies_are_independent(self):
+        repo = "carmanspb/k2-unlocked-print-watch"
+        rows = [{"consumer": "k2-unlocked-print-watch" + suffix} for suffix in
+                ("", "/k2-print-watch-model-bed-debris", "/k2-print-watch-model-failed-print")]
+        self.assertEqual(COLLECTOR.scoped_requirements(repo, "bed-debris-v1.0.0", rows), rows[:2])
+        self.assertEqual(COLLECTOR.scoped_requirements(repo, "failed-print-v1.0.0", rows), rows[2:])
+
     def test_previous_release_belongs_to_same_model(self):
         records = [{'tag_name': model + '-v1.0.0', 'draft': False, 'prerelease': False, 'published_at': date}
                    for model, date in [('bed-debris', '2026-02-02'), ('failed-print', '2026-01-01')]]

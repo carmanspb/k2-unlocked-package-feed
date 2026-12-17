@@ -37,7 +37,9 @@ def validate(repository, pr, projects, provider):
             services = config.get("services", [])
             if services and package not in services:
                 raise ValueError(f"Name a package for {project}. Valid packages: {', '.join(services)}.")
-            if not services and package and package != config["package"]:
+            if not services and package and not any(
+                    row["repository"] == config["repository"] and row.get("package") == package
+                    for row in projects.values()):
                 raise ValueError(f"Unknown APK package: {endpoint}")
         upstream = projects[dependency.split("/")[0]]["repository"]
         try:

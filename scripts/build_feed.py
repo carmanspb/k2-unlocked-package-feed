@@ -412,6 +412,9 @@ def package_name(project, service, projects):
             raise ValueError("Platform Services dependencies must name a service")
         return service
     if service:
+        if any(entry.get("repository") == f"{OWNER}/{project}" and entry.get("package") == service
+               for entry in projects.values()):
+            return service
         raise ValueError(f"Single-package project cannot name a subpackage: {project}/{service}")
     return projects.get(project, {}).get("package", project)
 
