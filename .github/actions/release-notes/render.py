@@ -48,7 +48,7 @@ def previous_tag(repository, source, tag=""):
     # A stable promotion summarizes the whole cycle. Prerelease notes compare
     # against the preceding candidate on the same channel, including drafts.
     channel = re.search(r"-(alpha|beta)\.[0-9]+$", tag)
-    for release in sorted(releases, key=lambda row: row["created_at"], reverse=True):
+    for release in sorted(releases, key=lambda row: row.get("published_at") or row["created_at"], reverse=True):
         name = release["tag_name"]
         if name == tag or release_family(name) != prefix or not re.fullmatch(
                 rf"{re.escape(prefix or 'v')}[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta)\.[0-9]+)?", name):
