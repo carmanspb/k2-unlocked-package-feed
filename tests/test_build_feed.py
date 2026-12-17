@@ -24,13 +24,23 @@ class FeedTests(unittest.TestCase):
         layouts = tomllib.loads((root / 'config/package-layouts.toml').read_text())['packages']
         self.assertIn('k2-print-watch', projects['k2-unlocked-platform-services']['services'])
         self.assertIn('k2-print-watch', projects['k2-unlocked-platform-services']['historical_optional_services'])
-        dependencies = tomllib.loads((root / 'config/dependencies/defaults.toml').read_text())
-        self.assertIn('k2-application-settings', dependencies['requires']['k2-print-watch'])
         files = layouts['k2-print-watch']['files']
         self.assertEqual(files['runner'], '/usr/lib/k2-unlocked/print-watch/runner')
         self.assertEqual(files['print-watch.cfg'], '/etc/k2-unlocked/defaults/print-watch/print-watch.cfg')
         self.assertEqual(files['k2-print-watch.init'], '/etc/init.d/k2-print-watch')
         self.assertFalse(any(path.endswith(('.pt', '.bin', '.param')) for path in files))
+
+    def test_print_watch_requires_both_models(self):
+        import tomllib
+        path = SCRIPT.parents[1] / "config/dependencies/defaults.toml"
+        defaults = tomllib.loads(path.read_text())["requires"]
+        models = {"k2-print-watch-model-bed-debris", "k2-print-watch-model-failed-print"}
+        packages = {"k2-print-watch", "k2-application-settings", "k2-system", "k2-data-layout"} | models
+        resolved = FEED.resolve_dependencies(defaults, packages, [], None, None, None)
+        self.assertCountEqual(resolved["k2-print-watch"], models | {"k2-application-settings"})
+        for missing in models:
+            with self.subTest(missing=missing), self.assertRaisesRegex(ValueError, missing):
+                FEED.resolve_dependencies(defaults, packages - {missing}, [], None, None, None)
 
     def test_print_watch_models_have_independent_packages(self):
         import tomllib
