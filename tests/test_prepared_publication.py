@@ -314,7 +314,7 @@ class PreparedPublicationTests(unittest.TestCase):
         receipt = self.verify()
         record = next(row for row in receipt['releases'] if row['repository'].endswith(SERVICES))
         source = record['source']
-        with (patch.object(publisher, 'projects', return_value=self.config),
+        with (patch.object(publisher, 'configured_projects', return_value=self.config),
               patch.object(candidates, 'github_json', side_effect=self.api),
               patch.object(publisher, 'existing_release', return_value=None),
               patch.object(publisher.subprocess, 'check_output', side_effect=self.create),

@@ -24,8 +24,12 @@ ROOT = Path(__file__).resolve().parents[1]
 VERSION = r'(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)'
 
 
+def configured_projects():
+    return tomllib.loads((ROOT / 'config/projects.toml').read_text())['projects']
+
+
 def projects(selected):
-    configured = tomllib.loads((ROOT / 'config/projects.toml').read_text())['projects']
+    configured = configured_projects()
     if (not isinstance(selected, list) or not selected or any(not isinstance(name, str) for name in selected)
             or len(selected) != len(set(selected)) or set(selected) - configured.keys()):
         raise ValueError('Select a nonempty unique list of configured component project names')
@@ -272,9 +276,11 @@ def publish_one(record, release):
 
 def preserve_component_draft(repository, package, channel, tag, source_commit, artifact_digest, assets):
     """Persist the verified same-run candidate without creating any Git tags."""
-    project = projects([package])[package]
-    if project['repository'] != repository:
-        raise ValueError('Draft preparation must identify its configured component repository')
+    matches = [project for name, project in configured_projects().items()
+               if project['repository'] == repository and project.get('package', name) == package]
+    if len(matches) != 1:
+        raise ValueError('Draft preparation must identify one configured repository and package')
+    project, = matches
     if channel not in {'alpha', 'beta', 'stable'} or not candidates.SHA.fullmatch(source_commit):
         raise ValueError('Invalid draft source or channel')
     if not candidates.DIGEST.fullmatch(artifact_digest):
