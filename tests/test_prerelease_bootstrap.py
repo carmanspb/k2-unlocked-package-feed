@@ -1,6 +1,8 @@
-"""Verify that only the first reachable prerelease can seed an untagged stable lineage."""
+"""Verify that the latest reachable release seeds each version calculation."""
 
 from contextlib import chdir
+import os
+from unittest.mock import patch
 import runpy
 from pathlib import Path
 import subprocess
@@ -32,15 +34,27 @@ class BootstrapTests(unittest.TestCase):
         with chdir(self.root):
             return baseline('HEAD', prefix, namespace, **options)
 
-    def test_first_reachable_alpha_is_the_anchor_not_latest_numeric_version(self):
+    def test_latest_beta_replaces_alpha(self):
         self.git('tag', 'v0.1.0-alpha.1', self.first)
         self.git('tag', 'v0.1.1-alpha.1', self.commit('fix: repair'))
         self.git('tag', 'v0.2.0-beta.1', self.commit('feat: new feature'))
         result = self.select()
-        self.assertEqual(result, {'kind': 'prerelease', 'tag': 'v0.1.0', 'anchor-tag': 'v0.1.0-alpha.1'})
-        self.assertEqual(self.git('rev-parse', 'v0.1.0'), self.first)
+        self.assertEqual(result, {'kind': 'prerelease', 'tag': 'v0.2.0', 'anchor-tag': 'v0.2.0-beta.1'})
+        self.assertEqual(self.git('rev-parse', 'v0.2.0'), self.git('rev-parse', 'HEAD'))
         self.git('tag', '-d', result['tag'])
-        self.assertNotIn('v0.1.0', self.git('tag', '--list').splitlines())
+        self.assertNotIn('v0.2.0', self.git('tag', '--list').splitlines())
+
+    def test_unchanged_promotion_exports_actual_beta_source(self):
+        self.git('tag', 'v1.0.0')
+        current = self.commit('feat: new release')
+        self.git('tag', 'v1.1.0-beta.1')
+        output = self.root / 'output'
+        with chdir(self.root), patch.dict(os.environ, SOURCE_SHA='HEAD', TAG_PREFIX='v',
+                                          NAMESPACE='', INCLUDE_DRAFTS='false', GITHUB_OUTPUT=str(output)):
+            BOOTSTRAP['main']()
+        values = dict(line.split('=', 1) for line in output.read_text().splitlines())
+        self.assertEqual(values['anchor-version'], '1.1.0')
+        self.assertEqual(values['anchor-source'], current)
 
     def test_stable_tag_takes_precedence(self):
         self.git('tag', 'v0.1.0-alpha.1')
@@ -60,6 +74,12 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(result['tag'], 'v0.2.0-service')
         self.assertEqual(self.git('rev-parse', result['tag']), self.first)
 
+    def test_verified_service_beta_can_supersede_older_stable(self):
+        self.git('tag', 'v1.0.0-watch')
+        source = self.commit('feat: monitoring')
+        result = self.select(namespace='watch', bootstrap_version='1.1.0', bootstrap_source=source)
+        self.assertEqual(result['tag'], 'v1.1.0-watch')
+
     def test_internal_component_can_seed_from_containing_prerelease(self):
         self.git('tag', 'v0.1.0-alpha.1')
         self.commit('feat: checker')
@@ -67,12 +87,24 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(result['tag'], 'compatibility-v0.3.0')
         self.assertEqual(self.git('rev-parse', result['tag']), self.first)
 
-    def test_untagged_draft_seeds_the_first_release(self):
+    def test_latest_untagged_draft_supersedes_first_release(self):
         later = self.commit('fix: repair')
         drafts = [
             {'tag_name': 'v0.1.1-alpha.1', 'draft': True, 'prerelease': True, 'target_commitish': later},
             {'tag_name': 'v0.1.0-alpha.1', 'draft': True, 'prerelease': True, 'target_commitish': self.first},
         ]
         result = self.select(drafts=drafts)
-        self.assertEqual(result['anchor-tag'], 'v0.1.0-alpha.1')
-        self.assertEqual(self.git('rev-parse', result['tag']), self.first)
+        self.assertEqual(result['anchor-tag'], 'v0.1.1-alpha.1')
+        self.assertEqual(self.git('rev-parse', result['tag']), later)
+
+    def test_beta_after_stable_and_double_digit_sequence(self):
+        self.git('tag', 'v1.0.0')
+        self.git('tag', 'v1.1.0-alpha.1', self.commit('feat: camera'))
+        self.git('tag', 'v1.1.0-beta.9')
+        self.git('tag', 'v1.1.0-beta.10')
+        self.assertEqual(self.select()['anchor-tag'], 'v1.1.0-beta.10')
+
+    def test_stable_supersedes_beta_at_same_version(self):
+        self.git('tag', 'v1.0.0-beta.1')
+        self.git('tag', 'v1.0.0')
+        self.assertEqual(self.select()['kind'], 'stable')

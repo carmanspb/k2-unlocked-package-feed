@@ -95,6 +95,23 @@ class CandidateTests(unittest.TestCase):
             self.write(path, 'non-payload change')
         self.assertEqual(candidate.fingerprint(self.commit(), 'v1.0.0', 'example', 'noarch'), self.identity)
 
+    def test_print_watch_weights_and_notices_invalidate_reuse(self):
+        def identity(source, model='failed-print'):
+            return candidate.fingerprint(source, model + '-v1.0.0', 'k2-print-watch-model-' + model, 'noarch')
+
+        original = identity(self.source)
+        self.write('models/failed_print/README.md', 'documentation')
+        self.assertEqual(identity(self.commit()), original)
+        self.write('models/failed_print/model.onnx', 'model')
+        model = identity(self.commit())
+        self.assertNotEqual(model, original)
+        self.write('models/failed_print/licenses/LICENSE.md', 'weights notice')
+        notice = self.commit()
+        self.assertNotEqual(identity(notice), model)
+        self.assertEqual(identity(notice, 'bed-debris'), identity(self.source, 'bed-debris'))
+        self.write('models/bed_debris/model.pt', 'other weights')
+        self.assertEqual(identity(self.commit()), identity(notice))
+
     def test_packaged_root_markdown_changes_inputs(self):
         self.write('THIRD_PARTY_NOTICES.md', 'required payload notices')
         source = self.commit()

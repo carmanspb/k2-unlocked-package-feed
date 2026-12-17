@@ -412,6 +412,9 @@ def package_name(project, service, projects):
             raise ValueError("Platform Services dependencies must name a service")
         return service
     if service:
+        if any(entry.get("repository") == f"{OWNER}/{project}" and entry.get("package") == service
+               for entry in projects.values()):
+            return service
         raise ValueError(f"Single-package project cannot name a subpackage: {project}/{service}")
     return projects.get(project, {}).get("package", project)
 
@@ -780,7 +783,8 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
             project = projects[project_name]
             repo = project["repository"]
             manifest_name = "services-manifest.json" if "services" in project else "component-manifest.json"
-            component = published(repo, component_tags.get(project_name))
+            prefix = project.get("tag_prefix", "")
+            component = published(repo, component_tags.get(project_name), prefix=prefix)
             component_releases[project_name] = component["tag_name"]
             entries, current_requirements = read_component(repo, component, work / "component" / project_name, project,
                                                            historical=test_only)
@@ -792,9 +796,10 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
             # minimum provider version, but cannot override an intentional edit
             # to the currently reviewed requirement list.
             selected_source = release_commit(repo, component["tag_name"])
-            history[repo] = [entries]
+            history.setdefault(repo, []).append(entries)
             for prior in releases(repo):
-                if (prior["draft"] or prior["prerelease"] or prior["tag_name"] == component["tag_name"]
+                if (prior["draft"] or prior["prerelease"] or not prior["tag_name"].startswith(prefix)
+                        or prior["tag_name"] == component["tag_name"]
                         or not any(item["name"] == manifest_name for item in prior["assets"])):
                     continue
                 tag = prior["tag_name"]

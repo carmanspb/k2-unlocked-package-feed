@@ -80,3 +80,17 @@ payload_paths = [
   ".github/actions/bed-debris-export",
   ".github/actions/prepare-candidate-payload",
 ]
+
+[projects.k2-unlocked-print-watch-failed-print]
+repository = "carmanspb/k2-unlocked-print-watch"
+model = "failed-print"
+package = "k2-print-watch-model-failed-print"
+tag_prefix = "failed-print-v"
+architecture = "noarch"
+license = "AGPL-3.0-only AND Apache-2.0"
+historical_optional = true
+payload_paths = [
+  "models/failed_print",
+  ".github/actions/failed-print-export",
+  ".github/actions/prepare-candidate-payload",
+]

@@ -10,6 +10,7 @@ from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 from release_history import baseline_commit
+from release_tags import release_family
 
 TEMPLATE = Path(__file__).with_name("template.md")
 CATEGORIES = {
@@ -41,12 +42,28 @@ def ancestor(tag, source):
     return baseline_commit(Path.cwd(), commit, source) is not None
 
 
-def previous_tag(repository, source):
+def previous_tag(repository, source, tag=""):
     releases = github_rows(f"repos/{repository}/releases?per_page=100")
-    stable = [r for r in releases if not r["draft"] and not r["prerelease"]]
-    for release in sorted(stable, key=lambda row: row["published_at"], reverse=True):
-        if ancestor(release["tag_name"], source):
-            return release["tag_name"]
+    prefix = release_family(tag)
+    # A stable promotion summarizes the whole cycle. Prerelease notes compare
+    # against the preceding candidate on the same channel, including drafts.
+    channel = re.search(r"-(alpha|beta)\.[0-9]+$", tag)
+    for release in sorted(releases, key=lambda row: row.get("published_at") or row["created_at"], reverse=True):
+        name = release["tag_name"]
+        if name == tag or release_family(name) != prefix or not re.fullmatch(
+                rf"{re.escape(prefix or 'v')}[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta)\.[0-9]+)?", name):
+            continue
+        if release["prerelease"]:
+            if not channel or not re.search(rf"-{channel[1]}\.[0-9]+$", name):
+                continue
+        elif release["draft"]:
+            continue
+        if release["draft"]:
+            revision = release["target_commitish"]
+            if re.fullmatch(r"[0-9a-f]{40}", revision) and baseline_commit(Path.cwd(), revision, source):
+                return revision
+        elif ancestor(name, source):
+            return name
     return ""
 
 
@@ -80,16 +97,41 @@ def render(template, pulls, repository, tag, starting_tag, highlights=""):
     return "\n\n".join(parts) + "\n"
 
 
+MODEL_NOTES = {
+    "failed-print-v": ("models/failed_print", "Failed-print monitoring checks chamber images during printing. "
+                       "The model estimates the probability of a failure and does not identify its type. "
+                       "Export checks cover K2 Plus sample images only. Detection accuracy on a printer remains unverified."),
+    "bed-debris-v": ("models/bed_debris", "The bed-debris model checks for obstructions as the K2 Plus bed rises."),
+}
+
+
 def generate(repository, source, tag, starting_tag, highlights):
     if not re.fullmatch(r"[0-9a-f]{40}", source):
         raise ValueError("Expected exact source commit SHA")
-    starting_tag = starting_tag or previous_tag(repository, source)
-    if starting_tag and not ancestor(starting_tag, source):
-        raise ValueError(f"Previous release {starting_tag} has no equivalent released baseline in the release source")
-    revision = f"refs/tags/{starting_tag}..{source}" if starting_tag else source
+    automatic = not starting_tag
+    starting_tag = starting_tag or previous_tag(repository, source, tag)
+    baseline = starting_tag
+    if starting_tag and not (automatic and re.fullmatch(r"[0-9a-f]{40}", starting_tag)):
+        if not ancestor(starting_tag, source):
+            raise ValueError(f"Previous release {starting_tag} has no equivalent released baseline in the release source")
+        baseline = f"refs/tags/{starting_tag}"
+    revision = f"{baseline}..{source}" if baseline else source
     commits = set(run("git", "rev-list", revision).splitlines())
     pulls = [pr for pr in github_rows(f"repos/{repository}/pulls?state=closed&per_page=100")
              if pr["merged_at"] and pr["merge_commit_sha"] in commits]
+    model = MODEL_NOTES.get(release_family(tag))
+    if model:
+        directory, summary = model
+        if directory == "models/failed_print":
+            path = "docs/failed-print-release-notes.md"
+            if run("git", "ls-tree", "--name-only", source, "--", path):
+                summary += f" [Known limitations and fixture results](https://github.com/{repository}/blob/{source}/{path}#known-limitation)"
+        highlights = highlights or summary
+        # Both models live in the same repository. Compare each merged change
+        # with its first parent so unrelated model PRs cannot leak into notes.
+        pulls = [pr for pr in pulls if run("git", "show", "--format=", "--diff-merges=first-parent",
+                                           "--name-only",
+                                           pr["merge_commit_sha"], "--", directory)]
     return render(TEMPLATE.read_text(), pulls, repository, tag, starting_tag, highlights)
 
 

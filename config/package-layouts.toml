@@ -179,3 +179,15 @@ restart_services = ["k2-print-watch"]
 "bed-debris.bin" = "/usr/share/k2-unlocked/print-watch/bed-debris.bin"
 "model-manifest.json" = "/usr/share/k2-unlocked/print-watch/bed-debris-manifest.json"
 "LICENSE" = "/usr/share/licenses/k2-print-watch-model-bed-debris/LICENSE"
+
+[packages.k2-print-watch-model-failed-print]
+restart_services = ["k2-print-watch"]
+
+[packages.k2-print-watch-model-failed-print.files]
+"failed-print.param" = "/usr/share/k2-unlocked/print-watch/failed-print.param"
+"failed-print.bin" = "/usr/share/k2-unlocked/print-watch/failed-print.bin"
+"model-manifest.json" = "/usr/share/k2-unlocked/print-watch/failed-print-manifest.json"
+"licenses/LICENSE.md" = "/usr/share/licenses/k2-print-watch-model-failed-print/LICENSE.md"
+"licenses/THIRD_PARTY_NOTICES.md" = "/usr/share/licenses/k2-print-watch-model-failed-print/THIRD_PARTY_NOTICES.md"
+"licenses/AGPL-3.0.txt" = "/usr/share/licenses/k2-print-watch-model-failed-print/AGPL-3.0.txt"
+"licenses/APACHE-2.0.txt" = "/usr/share/licenses/k2-print-watch-model-failed-print/APACHE-2.0.txt"

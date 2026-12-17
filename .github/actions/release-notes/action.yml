@@ -9,7 +9,7 @@ inputs:
     description: Release tag
     required: true
   starting-tag:
-    description: Previous published release tag (blank selects the last stable released baseline)
+    description: Previous published release tag (blank selects the preceding compatible release)
     required: false
     default: ''
   highlights:

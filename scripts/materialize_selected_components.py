@@ -19,7 +19,7 @@ def fallback_projects(selection, projects):
         source = selection['components'][name]
         if 'fallback_release_tag' in source:
             if ('release_tag' in source or source.get('repository') != project['repository']
-                    or name != project['repository'].split('/')[1]):
+                    or name != project['repository'].split('/')[1] + ('-' + project['model'] if 'model' in project else '')):
                 raise ValueError('Invalid exact component fallback selection')
             result[name] = source
     return result

@@ -33,6 +33,8 @@ def requests(plan, projects):
         inputs = {'channel': plan['channel'], 'force-rebuild': plan['force_rebuild']}
         if name != 'k2-unlocked-platform-services':
             inputs['request_id'] = str(plan['request_id'])
+        if 'model' in projects[name]:
+            inputs['model'] = projects[name]['model']
         result.append({'repository': projects[name]['repository'], 'workflow': 'prepare-release.yml',
                        'ref': 'main' if plan['channel'] == 'stable' else 'develop', 'inputs': inputs})
     if plan['platform']:
@@ -58,7 +60,13 @@ def start(selected, allowed, destination, previous):
         repository = request['repository']
         if repository not in allowed:
             raise ValueError('Select a configured K2 Unlocked repository')
-        name = repository.split('/')[-1]
+        key = repository
+        if 'model' in request['inputs']:
+            model = request['inputs']['model']
+            if not re.fullmatch(r'[a-z][a-z0-9-]*', model):
+                raise ValueError('Invalid model name')
+            key += '-' + model
+        name = key.split('/')[-1]
         matches = []
         attempted = False
         for path in previous.rglob(f'{name}.*.json'):
@@ -81,7 +89,7 @@ def start(selected, allowed, destination, previous):
         saved.write_text(json.dumps(receipt, indent=2, sort_keys=True) + '\n')
         receipt = observe(receipt)
         saved.write_text(json.dumps(receipt, indent=2, sort_keys=True) + '\n')
-        all_receipts[repository] = receipt
+        all_receipts[key] = receipt
     (destination / 'preparation-receipts.json').write_text(json.dumps(all_receipts, indent=2, sort_keys=True) + '\n')
     return all_receipts
 
@@ -92,7 +100,7 @@ def poll(receipts, *, deadline_seconds, interval_seconds=20, now=time.monotonic,
     while pending:
         for repository, receipt in list(pending.items()):
             try:
-                run = api(repository, f"actions/runs/{receipt['run_id']}")
+                run = api(receipt['repository'], f"actions/runs/{receipt['run_id']}")
                 observe(receipt, run=run)
             except subprocess.CalledProcessError:
                 # A failed observation does not mean the source build stopped.

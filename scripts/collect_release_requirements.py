@@ -9,6 +9,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from release_history import baseline_commit
+from release_tags import release_family
 from dependency_declarations import effective_requirements
 
 NAME = r"k2-unlocked(?:-[a-z0-9]+)*"
@@ -73,8 +74,20 @@ def collect(checkout, repository, commit, previous=None, start_commit=None, *, r
     ])
 
 
+def scoped_requirements(repository, tag, rows):
+    if repository != "carmanspb/k2-unlocked-print-watch":
+        return rows
+    model = release_family(tag).removesuffix("-v")
+    consumer = "k2-unlocked-print-watch"
+    allowed = {f"{consumer}/k2-print-watch-model-{model}"}
+    if model in ("", "bed-debris"):
+        allowed.add(consumer)  # Historical declarations selected bed debris.
+    return [row for row in rows if row["consumer"] in allowed]
+
+
 def baseline_releases(records, starting_tag, target_tag, allow_existing_version):
-    published = [release for release in records if not release['draft']]
+    prefix = release_family(target_tag)
+    published = [release for release in records if not release['draft'] and release['tag_name'].startswith(prefix)]
     existing = [release for release in records if release['tag_name'] == target_tag]
     if allow_existing_version and existing:
         if len(existing) != 1 or (starting_tag and starting_tag != target_tag):
@@ -159,6 +172,7 @@ if __name__ == "__main__":
         "commit": args.commit,
         "requires": collect(args.checkout, args.repository, args.commit, previous, base if previous else None, refresh=True),
     }
+    metadata["requires"] = scoped_requirements(args.repository, args.release_tag, metadata["requires"])
     if previous:
         metadata.update(source_metadata_commit=previous["commit"], source_metadata_requires=previous["requires"])
     args.output.write_text(json.dumps(metadata, indent=2) + "\n")
