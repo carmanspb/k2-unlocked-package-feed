@@ -32,6 +32,31 @@ class FeedTests(unittest.TestCase):
         self.assertEqual(files['k2-print-watch.init'], '/etc/init.d/k2-print-watch')
         self.assertFalse(any(path.endswith(('.pt', '.bin', '.param')) for path in files))
 
+    def test_print_watch_models_have_independent_packages(self):
+        import tomllib
+        root = SCRIPT.parents[1] / 'config'
+        layouts = tomllib.loads((root / 'package-layouts.toml').read_text())['packages']
+        projects = tomllib.loads((root / 'projects.toml').read_text())['projects']
+        bed = projects['k2-unlocked-print-watch']
+        failed = projects['k2-unlocked-print-watch-failed-print']
+        self.assertEqual(bed['repository'], failed['repository'])
+        self.assertEqual(bed['license'], 'CC-BY-NC-SA-4.0')
+        self.assertIn('AGPL-3.0-only', failed['license'])
+        self.assertNotIn('CC-BY', failed['license'])
+        for model, project in [('bed-debris', bed), ('failed-print', failed)]:
+            self.assertEqual(project['package'], 'k2-print-watch-model-' + model)
+            self.assertEqual(project['tag_prefix'], model + '-v')
+            files = layouts[project['package']]['files']
+            for suffix in ('param', 'bin'):
+                filename = model + '.' + suffix
+                self.assertEqual(files[filename], '/usr/share/k2-unlocked/print-watch/' + filename)
+            self.assertEqual(files['model-manifest.json'],
+                             '/usr/share/k2-unlocked/print-watch/' + model + '-manifest.json')
+        self.assertFalse(set(layouts[bed['package']]['files'].values()) & set(files.values()))
+        for notice in ('AGPL-3.0.txt', 'APACHE-2.0.txt', 'LICENSE.md', 'THIRD_PARTY_NOTICES.md'):
+            self.assertEqual(files['licenses/' + notice],
+                             '/usr/share/licenses/k2-print-watch-model-failed-print/' + notice)
+
     def test_network_packages_are_reboot_only_and_system_restart_stays_allowed(self):
         import tomllib
         layouts = tomllib.loads((SCRIPT.parents[1] / 'config/package-layouts.toml').read_text())['packages']

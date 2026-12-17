@@ -1,4 +1,4 @@
-"""Expose the first reachable prerelease as a local semantic version baseline."""
+"""Expose the latest reachable prerelease as a local semantic version baseline."""
 
 import json
 import os
@@ -32,7 +32,7 @@ def tag_patterns(prefix, namespace=''):
             re.compile(rf'{re.escape(prefix)}({VERSION})-(?:alpha|beta)\.[1-9][0-9]*{suffix}'))
 
 
-def first_prerelease(tags, pattern, source, drafts=()):
+def latest_prerelease(tags, pattern, source, drafts=()):
     records = [(tag, match[1], git('rev-parse', tag + '^{commit}'))
                for tag in tags if (match := pattern.fullmatch(tag))]
     for draft in drafts:
@@ -51,10 +51,19 @@ def first_prerelease(tags, pattern, source, drafts=()):
             records.append((tag, match[1], revision))
     if not records:
         return None
-    earliest = [record for record in records if all(ancestor(record[2], other[2]) for other in records)]
-    if not earliest:
-        raise ValueError('Prerelease history has no unique earliest reachable source')
-    return min(earliest, key=lambda row: (tuple(map(int, row[1].split('.'))), row[0]))
+
+    def order(record):
+        channel, sequence = re.search(r'-(alpha|beta)\.([0-9]+)', record[0]).groups()
+        return (*numeric(record[1]), channel, int(sequence))
+
+    latest = max(records, key=order)
+    if any(not ancestor(other[2], latest[2]) for other in records):
+        raise ValueError('Latest prerelease does not contain earlier prerelease history')
+    return latest
+
+
+def numeric(version):
+    return tuple(map(int, version.split('.')))
 
 
 def baseline(source, prefix, namespace='', *, bootstrap_version='', bootstrap_source='',
@@ -66,16 +75,17 @@ def baseline(source, prefix, namespace='', *, bootstrap_version='', bootstrap_so
     source = git('rev-parse', source + '^{commit}')
     tags = git('tag', '--merged', source).splitlines()
     stable, prerelease = tag_patterns(prefix, namespace)
-    if any(stable.fullmatch(tag) for tag in tags):
-        return {'kind': 'stable', 'tag': '', 'anchor-tag': ''}
-    record = first_prerelease(tags, prerelease, source, drafts)
-    if record is None and bootstrap_version and bootstrap_source:
+    released = max((numeric(m[1]) for tag in tags if (m := stable.fullmatch(tag))), default=None)
+    record = latest_prerelease(tags, prerelease, source, drafts)
+    if bootstrap_version and (not record or numeric(bootstrap_version) > numeric(record[1])):
         record = ('', bootstrap_version, bootstrap_source)
+    if released and (not record or released >= numeric(record[1])):
+        return {'kind': 'stable', 'tag': '', 'anchor-tag': ''}
     if record is None and fallback_prefix and fallback_version:
         _, fallback = tag_patterns(fallback_prefix)
-        first = first_prerelease(tags, fallback, source, drafts)
-        if first:
-            record = (first[0], fallback_version, first[2])
+        containing = latest_prerelease(tags, fallback, source, drafts)
+        if containing:
+            record = (containing[0], fallback_version, containing[2])
     if record is None:
         return {'kind': 'none', 'tag': '', 'anchor-tag': ''}
     anchor, version, revision = record
@@ -103,6 +113,12 @@ def main():
                       bootstrap_source=os.environ.get('BOOTSTRAP_SOURCE', ''),
                       fallback_prefix=os.environ.get('FALLBACK_PREFIX', ''),
                       fallback_version=os.environ.get('FALLBACK_VERSION', ''), drafts=drafts)
+    # At a tag on HEAD the native action reports the *preceding* release.
+    # Keep the selected baseline identity for unchanged promotions as well.
+    if result['kind'] == 'prerelease':
+        result['anchor-source'] = git('rev-parse', result['tag'] + '^{commit}')
+        stable, _ = tag_patterns(os.environ['TAG_PREFIX'], os.environ['NAMESPACE'])
+        result['anchor-version'] = stable.fullmatch(result['tag'])[1]
     with Path(os.environ['GITHUB_OUTPUT']).open('a') as output:
         for name, value in result.items():
             output.write(f'{name}={value}\n')

@@ -66,7 +66,7 @@ jobs:
               '--jq', '.artifacts[].name'], text=True).splitlines()
           previous = any(name.startswith('component-preparation-checkpoint-') for name in artifacts)
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-              output.write('repositories=' + ','.join(names) + '\n')
+              output.write('repositories=' + ','.join(sorted(set(names))) + '\n')
               output.write('resume=' + str(previous).lower() + '\n')
           PY
       - name: Restore checkpoints from earlier attempts of this request

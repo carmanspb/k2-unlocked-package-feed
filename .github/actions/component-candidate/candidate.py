@@ -40,7 +40,7 @@ def fingerprint(source, version, package, architecture):
         if not entry:
             continue
         path = entry.split(b'\t', 1)[1].decode('utf-8', errors='surrogateescape')
-        if (paths and path.endswith('.md')) or path.startswith(('docs/', '.agents/', '.github/workflows/', '.github/rulesets/',
+        if (paths and path.endswith('/README.md')) or path.startswith(('docs/', '.agents/', '.github/workflows/', '.github/rulesets/',
                             '.github/ISSUE_TEMPLATE/', 'tests/')) or path in {
                 'README.md', 'AGENTS.md', 'CONTRIBUTING.md', 'CHANGELOG.md', 'CODE_OF_CONDUCT.md',
                 '.github/CODEOWNERS', '.github/pull_request_template.md', '.github/release.yml',
@@ -446,7 +446,7 @@ def main():
             output.write(f'tag-prefix={prefix}\n')
             paths = project.get('payload_paths', [])
             if paths:
-                output.write('change-path=' + ' '.join([*paths, ':(exclude)**/*.md']) + '\n')
+                output.write('change-path=' + ' '.join([*paths, ':(exclude)**/README.md']) + '\n')
         return
     if not SHA.fullmatch(source):
         raise ValueError('Expected an immutable source')

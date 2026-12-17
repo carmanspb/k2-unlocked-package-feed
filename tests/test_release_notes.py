@@ -49,6 +49,28 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertNotIn("Other branch", notes)
         self.assertNotIn("Not merged", notes)
 
+    def test_beta_notes_use_previous_draft_in_same_family(self):
+        rows = [{"created_at": date, "tag_name": tag, "draft": True, "prerelease": True,
+                 "target_commitish": sha * 40} for date, tag, sha in [
+                     ("03", "bed-debris-v1.0.0-beta.3", "a"),
+                     ("02", "failed-print-v1.0.0-alpha.3", "b"),
+                     ("01", "failed-print-v1.0.0-beta.1", "c")]]
+        with patch.object(NOTES, "github_rows", return_value=rows), patch.object(NOTES, "baseline_commit", return_value=True):
+            self.assertEqual(NOTES.previous_tag("owner/project", "d" * 40, "failed-print-v1.0.1-beta.1"), "c" * 40)
+            self.assertEqual(NOTES.previous_tag("owner/project", "d" * 40, "failed-print-v1.0.1"), "")
+
+    def test_failed_print_notes_exclude_bed_model(self):
+        failed, bed = "a" * 40, "b" * 40
+        with (patch.object(NOTES, "ancestor", return_value=True),
+              patch.object(NOTES, "run", side_effect=[failed + "\n" + bed, "models/failed_print/manifest.json", ""]),
+              patch.object(NOTES, "github_rows", return_value=[
+                  pr(1, "feat: Failure detection", [], failed),
+                  pr(2, "feat: Bed inspection", [], bed)])):
+            notes = NOTES.generate("owner/project", failed, "failed-print-v1.1.0", "failed-print-v1.0.0", "")
+        self.assertIn("Failure detection", notes)
+        self.assertIn("chamber images", notes)
+        self.assertNotIn("Bed inspection", notes)
+
     def test_conventional_titles_keep_user_facing_description(self):
         notes = NOTES.render(NOTES.TEMPLATE.read_text(), [
             pr(1, "feat(camera): Added preview controls", ["feature"]),

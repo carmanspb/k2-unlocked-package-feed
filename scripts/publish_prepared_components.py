@@ -353,7 +353,7 @@ def main():
     args = parser.parse_args()
     if args.mode == 'repositories':
         chosen = projects(json.loads(args.projects_json))
-        names = sorted(project['repository'].split('/')[1] for project in chosen.values())
+        names = sorted({project['repository'].split('/')[1] for project in chosen.values()})
         if any(project['repository'].split('/')[0] != 'carmanspb' for project in chosen.values()):
             raise ValueError('Publication repositories must belong to the release owner')
         with open(os.environ['GITHUB_OUTPUT'], 'a') as output:

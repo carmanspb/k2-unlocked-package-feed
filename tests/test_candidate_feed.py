@@ -523,7 +523,7 @@ class CandidateFeedDockerTests(unittest.TestCase):
             with patch.object(sys, 'argv', argv), patch.object(FEED.tomllib, 'loads', return_value={'projects': projects}):
                 runpy.run_path(str(SCRIPT.with_name('collect_candidate_sources.py')), run_name='__main__')
             plan, approved = approval(json.loads(sources_file.read_text()))
-            with patch.object(FEED.tomllib, 'loads', side_effect=[{'projects': projects}, {'requires': {}}, {'packages': layout}]):
+            with patch.object(FEED.tomllib, 'loads', return_value={'projects': projects, 'requires': {}, 'packages': layout}):
                 FEED.build_feed(version, None, root / 'feed.tar.gz', candidate_selection=selection,
                                 approved_plan=plan, approved_digest=approved,
                                 builder_image=builder_file.read_text().strip(), component_baselines=baseline)

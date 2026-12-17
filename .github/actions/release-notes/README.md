@@ -10,7 +10,7 @@ It includes merged pull requests whose merge commits belong to the selected
 source range and classifies their Conventional Commit titles, independent of
 PR labels. Use
 `starting-tag` to choose a published baseline explicitly; otherwise it selects
-the most recently published stable release with a compatible baseline.
+the preceding reachable release in the same tag family. Alpha and beta notes can also use drafts on their own channel. Stable notes cover the whole cycle since the previous stable release.
 
 ## PR titles and categories
 

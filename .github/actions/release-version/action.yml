@@ -42,7 +42,7 @@ outputs:
     description: Semantic change type (major, minor, patch, or none)
     value: ${{ steps.version.outputs.version_type }}
   changed:
-    description: Whether relevant changes occurred since the stable baseline
+    description: Whether relevant changes occurred since the release baseline
     value: ${{ steps.version.outputs.changed }}
   is-tagged:
     description: Whether HEAD already has the calculated stable tag
@@ -51,16 +51,16 @@ outputs:
     description: Source commit used for calculation
     value: ${{ steps.version.outputs.current_commit }}
   previous-sha:
-    description: Previous stable baseline commit
-    value: ${{ steps.version.outputs.previous_commit }}
+    description: Previous release baseline commit
+    value: ${{ steps.baseline.outputs.anchor-source || steps.version.outputs.previous_commit }}
   previous-version:
-    description: Previous stable baseline version
-    value: ${{ steps.version.outputs.previous_commit != '' && steps.version.outputs.previous_version || '' }}
+    description: Previous release baseline version
+    value: ${{ steps.baseline.outputs.anchor-version || steps.version.outputs.previous_commit != '' && steps.version.outputs.previous_version || '' }}
   baseline-kind:
-    description: Stable, initial prerelease, or no release baseline
+    description: Stable, prerelease, or no release baseline
     value: ${{ steps.baseline.outputs.kind }}
   anchor-tag:
-    description: Exact first prerelease tag when used as an initial baseline
+    description: Exact prerelease tag when used as the baseline
     value: ${{ steps.baseline.outputs.anchor-tag }}
 runs:
   using: composite
@@ -70,7 +70,7 @@ runs:
       env:
         VERSION_SOURCE: ${{ inputs.source-sha }}
       run: '[[ "$VERSION_SOURCE" == HEAD || "$VERSION_SOURCE" =~ ^[0-9a-f]{40}$ ]]'
-    - name: Select the first prerelease baseline if no stable tag exists
+    - name: Select the latest reachable release baseline
       id: baseline
       shell: bash
       env:

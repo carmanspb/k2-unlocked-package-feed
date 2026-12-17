@@ -35,6 +35,23 @@ class PreparationBatchTests(unittest.TestCase):
         self.assertEqual(stable['ref'], 'main')
         self.assertEqual(stable['inputs']['channel'], 'stable')
 
+    def test_model_jobs_have_distinct_checkpoints_in_one_repository(self):
+        import tomllib
+        projects = tomllib.loads((SCRIPTS.parent / 'config/projects.toml').read_text())['projects']
+        names = ['k2-unlocked-print-watch', 'k2-unlocked-print-watch-failed-print']
+        selected = BATCH.requests({**PLAN, 'components': names}, projects)
+        self.assertEqual(selected[0]['repository'], selected[1]['repository'])
+        self.assertEqual(selected[1]['inputs']['model'], 'failed-print')
+        repo = selected[0]['repository']
+        with tempfile.TemporaryDirectory() as root, patch.object(BATCH, 'observe', side_effect=lambda r: r), \
+                patch.object(BATCH, 'dispatch', side_effect=[{**r, 'run_id': i} for i, r in enumerate(selected, 1)]):
+            saved = BATCH.start(selected, {repo}, Path(root) / 'out', Path(root) / 'prior')
+            self.assertEqual([saved['carmanspb/' + name]['run_id'] for name in names], [1, 2])
+            self.assertEqual(len(list((Path(root) / 'out').glob('*.receipt.json'))), 2)
+        with patch.object(BATCH, 'api', return_value=RUN) as api, patch.object(BATCH, 'observe'):
+            self.assertTrue(BATCH.poll(saved, deadline_seconds=5))
+            self.assertEqual([c.args[0] for c in api.call_args_list], [repo, repo])
+
     def test_platform_major_requires_explicit_platform_selection(self):
         with self.assertRaisesRegex(ValueError, 'Select Platform'):
             BATCH.requests({**PLAN, 'approved_major_version': '2.0.0'}, PROJECTS)

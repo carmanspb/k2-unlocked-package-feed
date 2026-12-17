@@ -9,6 +9,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from release_history import baseline_commit
+from release_tags import release_family
 from dependency_declarations import effective_requirements
 
 NAME = r"k2-unlocked(?:-[a-z0-9]+)*"
@@ -74,7 +75,8 @@ def collect(checkout, repository, commit, previous=None, start_commit=None, *, r
 
 
 def baseline_releases(records, starting_tag, target_tag, allow_existing_version):
-    published = [release for release in records if not release['draft']]
+    prefix = release_family(target_tag)
+    published = [release for release in records if not release['draft'] and release['tag_name'].startswith(prefix)]
     existing = [release for release in records if release['tag_name'] == target_tag]
     if allow_existing_version and existing:
         if len(existing) != 1 or (starting_tag and starting_tag != target_tag):

@@ -31,3 +31,9 @@ def package_version(value):
     if not VERSION.fullmatch(version):
         raise ValueError('Expected a numeric package version')
     return version
+
+
+def release_family(tag):
+    """Limit prior releases to the same model when a repository owns multiple tags."""
+    match = re.match(r'([a-z][a-z0-9-]*-v)(?=[0-9])', tag)
+    return match[1] if match else ''

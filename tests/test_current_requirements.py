@@ -31,6 +31,12 @@ NEW_REQUIREMENT = {'consumer': 'k2-unlocked-example', 'provider': 'k2-unlocked-m
 
 
 class CurrentRequirementsTests(unittest.TestCase):
+    def test_previous_release_belongs_to_same_model(self):
+        records = [{'tag_name': model + '-v1.0.0', 'draft': False, 'prerelease': False, 'published_at': date}
+                   for model, date in [('bed-debris', '2026-02-02'), ('failed-print', '2026-01-01')]]
+        selected, _ = COLLECTOR.baseline_releases(records, '', 'failed-print-v1.1.0', False)
+        self.assertEqual(selected, records[1:])
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)

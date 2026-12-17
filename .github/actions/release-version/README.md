@@ -15,7 +15,7 @@ versioned service. Its stable baseline tags have the form
 
 ## Version rules
 
-Conventional Commit messages determine the highest bump since the latest stable release, or the first reachable prerelease when no stable release exists. `feat:` selects minor. A `!` after the type or scope, or a
+Conventional Commit messages determine the highest bump since the latest reachable release in the same tag family, including prereleases. `feat:` selects minor. A `!` after the type or scope, or a
 `BREAKING CHANGE:` footer, selects major. Other included commits select patch.
 The default change paths exclude root Markdown files, `docs/`, and `.agents/`.
 Nested Markdown remains a release input because applications can ship prompts
@@ -42,7 +42,7 @@ version and `tag` as its stable tag. Inspect `changed` and `is-tagged` before
 requesting another release. Record `source-sha`, `previous-sha`, and
 `previous-version` with the build provenance.
 
-After the first stable release, only stable tags establish the baseline. Before it, the first reachable alpha or beta release establishes the initial baseline. Use `include-drafts: true` in trusted release preparation jobs with contents write permission to include untagged prerelease drafts. The action calculates the highest bump since that source and removes its temporary local baseline tag. It does not publish a tag. Allocate channel suffixes independently for each calculated numeric version. The
+A newer alpha or beta supersedes an older stable release. An unchanged promotion keeps its numeric version. A stable tag supersedes prereleases of the same version. Use `include-drafts: true` in trusted release preparation jobs with contents write permission to include untagged prerelease drafts. The action calculates the highest bump since that source and removes its temporary local baseline tag. It does not publish a tag. Allocate channel suffixes independently for each calculated numeric version. The
 `increment` output from upstream counts commits and is unsuitable as a release
 sequence number. Platform publication must require explicit owner selection
 when `change` is `major`.

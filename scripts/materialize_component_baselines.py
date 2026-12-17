@@ -80,6 +80,8 @@ def attested_component(source, project, previous, projects):
     sources = validate_previous(previous, projects)
     repository = project['repository']
     name = repository.split('/')[-1]
+    if 'model' in project:
+        name += '-' + project['model']
     tag = source.get('fallback_release_tag', '')
     if (not isinstance(tag, str) or not TAG.fullmatch(tag)
             or previous['component_releases'].get(name) != tag):
