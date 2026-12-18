@@ -177,10 +177,10 @@ class FeedTests(unittest.TestCase):
             self.assertEqual(layout["replaces"], ["k2-unlocked-config"])
         camera = packages["k2-unlocked-camera"]
         for model in ("K2Plus", "K2Pro"):
-            self.assertEqual(camera["files"][model + ".json"],
-                             f"/etc/k2-unlocked/defaults/camera/{model}.json")
+            self.assertEqual(camera["files"][model + ".cfg"],
+                             f"/etc/k2-unlocked/defaults/camera/{model}.cfg")
         self.assertEqual(camera["settings_models"],
-                         {"camera/{model}.json": "k2-unlocked-services/camera.json"})
+                         {"camera/{model}.cfg": "k2-unlocked-services/camera.cfg"})
         self.assertEqual(camera["replaces"], ["k2-unlocked-config"])
 
     def test_camera_manifest_selects_one_model_profile(self):
@@ -193,13 +193,13 @@ class FeedTests(unittest.TestCase):
             defaults = payload / "etc/k2-unlocked/defaults/camera"
             defaults.mkdir(parents=True)
             for model in ("K2Plus", "K2Pro"):
-                (defaults / (model + ".json")).write_text("{}")
+                (defaults / (model + ".cfg")).write_text("[camera]\n")
             FEED.write_settings_manifest(payload, layout)
             manifest = payload / "etc/k2-unlocked/defaults/manifests/camera.json"
             self.assertEqual(json.loads(manifest.read_text()), [
-                {"source": "camera/{model}.json", "target": "k2-unlocked-services/camera.json"}])
+                {"source": "camera/{model}.cfg", "target": "k2-unlocked-services/camera.cfg"}])
             manifest.unlink()
-            (defaults / "K2Pro.json").unlink()
+            (defaults / "K2Pro.cfg").unlink()
             with self.assertRaisesRegex(ValueError, "Missing model setting default"):
                 FEED.write_settings_manifest(payload, layout)
 
