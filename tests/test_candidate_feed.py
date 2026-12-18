@@ -290,9 +290,12 @@ class CandidateFeedTests(unittest.TestCase):
                     'component_releases': {FEED.SERVICES: 'v1.0.0-alpha.1'},
                     'payloads': {'k2-system': archive}}
 
-        def index(work, image, folder, *args, **kwargs):
+        def validate(work, image, folder, *args, **kwargs):
             if old_major:
                 self.assertEqual(len(args), 1, 'Do not validate an old-major upgrade against the new firmware base')
+            self.assertFalse(kwargs['reindex'])
+
+        def index(work, image, folder):
             (folder / 'Packages.adb').write_bytes(b'verified index')
 
         def build(work, image, name, version, tree, dependencies, destination, *args, **kwargs):
@@ -322,7 +325,8 @@ class CandidateFeedTests(unittest.TestCase):
                 patch.object(FEED, 'published') as published, \
                 patch.object(FEED, 'download', return_value=older_platform if compatible else previous) as download, \
                 patch.object(FEED, 'resolve_dependencies', side_effect=resolve if compatible else None) as resolver, \
-                patch.object(FEED, 'index_and_validate', side_effect=index), \
+                patch.object(FEED, 'index_packages', side_effect=index) as indexer, \
+                patch.object(FEED, 'index_and_validate', side_effect=validate) as validator, \
                 patch.object(FEED, 'build_package', side_effect=build) as builder:
             request = {'schema_version': 1, 'channel': 'alpha',
                        'platform': {'version': '1.0.0-alpha.1'}, 'components': {FEED.SERVICES: {}}}
@@ -341,6 +345,10 @@ class CandidateFeedTests(unittest.TestCase):
                     builder.assert_not_called()
                 else:
                     builder.assert_called_once()
+                indexer.assert_called_once()
+                if compatible:
+                    self.assertEqual({call.kwargs['database'].name for call in validator.call_args_list},
+                                     {'platform-db', '1.0.0'})
             published.assert_not_called()
             if release_only:
                 lookup = [call for call in releases.call_args_list if call.args == ('carmanspb/k2-unlocked-package-feed',)]

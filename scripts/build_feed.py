@@ -2,6 +2,7 @@
 
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -359,16 +360,20 @@ def build_package(work, image, name, version, payload, dependencies, output, ser
     """, "package", f"/work/{payload.relative_to(work)}", *args)
 
 
-def index_and_validate(work, image, folder, packages, prior_folder=None, *, database=None):
+def index_packages(work, image, folder):
     assets = sorted(folder.glob("*.apk"))
     docker(work, image, "apk", "--allow-untrusted", "mkndx",
            "-o", f"/work/{folder.relative_to(work)}/Packages.adb",
            *(f"/work/{path.relative_to(work)}" for path in assets))
+
+def index_and_validate(work, image, folder, packages, prior_folder=None, *, database=None, reindex=True):
+    if reindex:
+        index_packages(work, image, folder)
     index = f"/work/{folder.relative_to(work)}/Packages.adb"
     previous = f"/work/{prior_folder.relative_to(work)}/Packages.adb" if prior_folder else ""
-    expected = work / "expected-packages.txt"
-    expected.write_text("".join(f"{name}-{entry['version']}\n" for name, entry in sorted(packages.items())))
     database = database or work / "platform-db"
+    expected = database.with_name(database.name + "-expected-packages.txt")
+    expected.write_text("".join(f"{name}-{entry['version']}\n" for name, entry in sorted(packages.items())))
     # Only supply our candidate repository and compare the base package inventory.
     docker(work, image, "sh", "-ec", """
         cp -a "$1" /tmp/root
@@ -376,7 +381,8 @@ def index_and_validate(work, image, folder, packages, prior_folder=None, *, data
         apk --root /tmp/root --arch armv7 --repositories-file /dev/null list --installed > /tmp/before
         index="$1"
         previous="$2"
-        shift 2
+        expected="$3"
+        shift 3
         if [ -n "$previous" ]; then
             apk --root /tmp/root --arch armv7 --repositories-file /dev/null \
                 --repository "$previous" --allow-untrusted --no-network add --no-scripts $(cat /work/prior-names.txt)
@@ -395,7 +401,7 @@ def index_and_validate(work, image, folder, packages, prior_folder=None, *, data
         cut -d' ' -f1 /tmp/after | sort > /tmp/after-names
         cut -d' ' -f1 /tmp/before | sort > /tmp/before-names
         comm -13 /tmp/before-names /tmp/after-names > /tmp/new
-        diff /work/expected-packages.txt /tmp/new
+        diff "$expected" /tmp/new
         for package in "$@"; do
             paths=$(apk --root /tmp/root --arch armv7 --repositories-file /dev/null info -L "$package")
             printf '%s\n' "$paths" | sed '1d; /^$/d' | while IFS= read -r path; do
@@ -403,7 +409,8 @@ def index_and_validate(work, image, folder, packages, prior_folder=None, *, data
                 test "$owner" = 0:0 || { echo "Incorrect APK ownership: $package/$path ($owner)"; exit 1; }
             done
         done
-    """, "validate", f"/work/{database.relative_to(work)}", index, previous, *sorted(packages))
+    """, "validate", f"/work/{database.relative_to(work)}", index, previous,
+           f"/work/{expected.relative_to(work)}", *sorted(packages))
 
 
 def package_name(project, service, projects):
@@ -734,7 +741,7 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
     major = None if test_only else platform_version.split(".", 1)[0]
     output = output.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory() as directory:
+    with tempfile.TemporaryDirectory() as directory, ThreadPoolExecutor(max_workers=2) as workers:
         work = Path(directory)
         prepared = None
         candidate_dependencies = None
@@ -927,6 +934,36 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
             for entry in prior_packages.values():
                 if Path(entry["asset"]).name != entry["asset"] or digest(prior_folder / entry["asset"]) != entry["sha256"]:
                     raise ValueError("Previous feed package checksum mismatch")
+        (work / "payload").mkdir()
+
+        def package(name, service, version, package_version, inputs):
+            repo = service["repository"]
+            asset = f"{name}-{package_version}.apk"
+            if candidate and name in prepared['payloads']:
+                archive = prepared['payloads'][name]
+            else:
+                source_release = published(repo, service["release_tag"])
+                if release_commit(repo, service["release_tag"]) != service["source_commit"]:
+                    raise ValueError(f"Service source provenance differs for {name}")
+                archive = download(repo, source_release, service["asset"], work / "sources" / name, service["sha256"])
+            payload = work / "payload" / name
+            install_payload(archive, payload, layouts[name])
+            write_component_version(payload, layouts[name], version)
+            write_settings_manifest(payload, layouts[name])
+            build_package(work, image, name, package_version, payload, dependencies[name], folder / asset,
+                          layouts[name].get("restart_services", []),
+                          architecture=service["architecture"], license=service["license"],
+                          origin=repo.split("/")[-1],
+                          fail_fast=layouts[name].get("restart_fail_fast", True),
+                          settings_scope=layouts[name].get("settings_scope"),
+                          replaces=layouts[name].get("replaces", []))
+            return {"version": package_version, "asset": asset,
+                    "sha256": digest(folder / asset), "inputs": inputs,
+                    "source_repository": repo, "source_release": service["release_tag"],
+                    "source_commit": service["source_commit"],
+                    "reboot_required": layouts[name].get("reboot_required", False)}
+
+        builds = {}
         current_recipe = Recipe(Path(__file__).read_bytes())
         legacy_recipe = None
         legacy_checked = False
@@ -979,36 +1016,21 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
                 if prior["inputs"]["version"] == version:
                     revision = int(previous_version.rsplit("-r", 1)[1]) + 1
             package_version = f"{version}-r{revision}"
-            asset = f"{name}-{package_version}.apk"
-            if candidate and name in prepared['payloads']:
-                archive = prepared['payloads'][name]
-            else:
-                source_release = published(repo, service["release_tag"])
-                if release_commit(repo, service["release_tag"]) != service["source_commit"]:
-                    raise ValueError(f"Service source provenance differs for {name}")
-                archive = download(repo, source_release, service["asset"], work / "sources" / name, service["sha256"])
-            payload = work / "payload" / name
-            payload.parent.mkdir(exist_ok=True)
-            install_payload(archive, payload, layouts[name])
-            write_component_version(payload, layouts[name], version)
-            write_settings_manifest(payload, layouts[name])
-            build_package(work, image, name, package_version, payload, dependencies[name], folder / asset,
-                          layouts[name].get("restart_services", []),
-                          architecture=service["architecture"], license=service["license"],
-                          origin=repo.split("/")[-1],
-                          fail_fast=layouts[name].get("restart_fail_fast", True),
-                          settings_scope=layouts[name].get("settings_scope"),
-                          replaces=layouts[name].get("replaces", []))
-            packages[name] = {"version": package_version, "asset": asset,
-                              "sha256": digest(folder / asset), "inputs": inputs,
-                              "source_repository": repo, "source_release": service["release_tag"],
-                              "source_commit": service["source_commit"],
-                              "reboot_required": layouts[name].get("reboot_required", False)}
-        for database in ([entry["database"] for entry in platforms.values()] or [work / "platform-db"]):
-            index_and_validate(work, image, folder, packages, database=database)
+            builds[name] = workers.submit(package, name, service, version, package_version, inputs)
+        for name, build in builds.items():
+            packages[name] = build.result()
+        index_packages(work, image, folder)
+
+        def validate_base(database):
+            print(f"Validate APK feed against {database.relative_to(work)}", flush=True)
+            index_and_validate(work, image, folder, packages, database=database, reindex=False)
             validate_dependency_groups(work, image, folder, dependencies, database)
             if prior_folder and prior_same_major:
-                index_and_validate(work, image, folder, packages, prior_folder, database=database)
+                index_and_validate(work, image, folder, packages, prior_folder, database=database, reindex=False)
+
+        databases = [entry["database"] for entry in platforms.values()] or [work / "platform-db"]
+        for _ in workers.map(validate_base, databases):
+            pass
         manifest = {"schema_version": 1, "platform_version": platform_version, "architecture": ARCH,
                     "alpine_version": alpine, "builder_image": image,
                     "component_releases": component_releases, "component_release": component_releases[SERVICES],
