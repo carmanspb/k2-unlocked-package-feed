@@ -158,7 +158,6 @@ restart_fail_fast = true
 "printer/klipper/models/cartographer-k2-pro.cfg" = "/etc/k2-unlocked/defaults/klipper/cartographer-K2Pro.cfg"
 "printer/klipper/micro-swiss-flowtech.cfg" = "/etc/k2-unlocked/defaults/klipper/micro-swiss-flowtech.cfg"
 "printer/klipper/macros.cfg" = "/etc/k2-unlocked/defaults/klipper/macros.cfg"
-"printer/klipper/timelapse.cfg" = "/etc/k2-unlocked/defaults/klipper/timelapse.cfg"
 "printer/klipper/prtouch.cfg" = "/etc/k2-unlocked/defaults/klipper/prtouch.cfg"
 "printer/klipper/cfs.cfg" = "/etc/k2-unlocked/defaults/klipper/cfs.cfg"
 
@@ -191,3 +190,13 @@ restart_services = ["k2-print-watch"]
 "licenses/THIRD_PARTY_NOTICES.md" = "/usr/share/licenses/k2-print-watch-model-failed-print/THIRD_PARTY_NOTICES.md"
 "licenses/AGPL-3.0.txt" = "/usr/share/licenses/k2-print-watch-model-failed-print/AGPL-3.0.txt"
 "licenses/APACHE-2.0.txt" = "/usr/share/licenses/k2-print-watch-model-failed-print/APACHE-2.0.txt"
+
+[packages.k2-timelapse]
+settings_scope = "timelapse"
+settings_targets = { "timelapse/timelapse.cfg" = "k2-unlocked-services/timelapse.cfg" }
+reboot_required = true
+
+[packages.k2-timelapse.files]
+"k2-timelapse" = "/usr/sbin/k2-timelapse"
+"k2-timelapse.init" = "/etc/init.d/k2-timelapse"
+"timelapse.cfg" = "/etc/k2-unlocked/defaults/timelapse/timelapse.cfg"

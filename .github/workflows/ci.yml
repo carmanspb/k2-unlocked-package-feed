@@ -137,6 +137,9 @@ jobs:
           FAILED_TAG: ${{ steps.baseline.outputs.failed-tag }}
         run: |
           options=(--projects k2-unlocked-platform-services)
+          if jq -e '.services | has("k2-timelapse")' "$RUNNER_TEMP/smoke-services.json" >/dev/null; then
+            options+=(k2-unlocked-config k2-unlocked-klipper k2-unlocked-moonraker k2-unlocked-camera)
+          fi
           if [[ -n "$MODEL_TAG" ]]; then
             options+=(k2-unlocked-print-watch)
             tags=$(jq -cn --arg tag "$MODEL_TAG" '{"k2-unlocked-print-watch": $tag}')

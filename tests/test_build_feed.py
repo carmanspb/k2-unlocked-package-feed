@@ -17,6 +17,33 @@ SPEC.loader.exec_module(FEED)
 
 
 class FeedTests(unittest.TestCase):
+    def test_native_timelapse_service(self):
+        import tomllib
+        config = SCRIPT.parents[1] / 'config'
+        projects = tomllib.loads((config / 'projects.toml').read_text())['projects']
+        services = projects['k2-unlocked-platform-services']
+        self.assertIn('k2-timelapse', services['services'])
+        self.assertIn('k2-timelapse', services['historical_optional_services'])
+        layouts = tomllib.loads((config / 'package-layouts.toml').read_text())['packages']
+        self.assertEqual(layouts['k2-timelapse']['files'], {
+            'k2-timelapse': '/usr/sbin/k2-timelapse',
+            'k2-timelapse.init': '/etc/init.d/k2-timelapse',
+            'timelapse.cfg': '/etc/k2-unlocked/defaults/timelapse/timelapse.cfg',
+        })
+        with tempfile.TemporaryDirectory() as tmp:
+            payload = Path(tmp)
+            defaults = payload / 'etc/k2-unlocked/defaults'
+            (defaults / 'timelapse').mkdir(parents=True)
+            (defaults / 'timelapse/timelapse.cfg').write_text('[timelapse]\n')
+            FEED.write_settings_manifest(payload, layouts['k2-timelapse'])
+            self.assertEqual(json.loads((defaults / 'manifests/timelapse.json').read_text()), [
+                {'source': 'timelapse/timelapse.cfg', 'target': 'k2-unlocked-services/timelapse.cfg'},
+            ])
+        deps = tomllib.loads((config / 'dependencies/defaults.toml').read_text())['requires']
+        self.assertCountEqual(deps['k2-timelapse'], [
+            'k2-system', 'k2-application-settings', 'k2-unlocked-camera', 'k2-unlocked-moonraker',
+        ])
+
     def test_print_watch_layout_installs_runner_without_model(self):
         import tomllib
         root = SCRIPT.parents[1]
