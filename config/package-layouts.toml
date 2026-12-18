@@ -192,8 +192,11 @@ restart_services = ["k2-print-watch"]
 "licenses/APACHE-2.0.txt" = "/usr/share/licenses/k2-print-watch-model-failed-print/APACHE-2.0.txt"
 
 [packages.k2-timelapse]
+settings_scope = "timelapse"
+settings_targets = { "timelapse/timelapse.cfg" = "k2-unlocked-services/timelapse.cfg" }
 reboot_required = true
 
 [packages.k2-timelapse.files]
 "k2-timelapse" = "/usr/sbin/k2-timelapse"
 "k2-timelapse.init" = "/etc/init.d/k2-timelapse"
+"timelapse.cfg" = "/etc/k2-unlocked/defaults/timelapse/timelapse.cfg"
