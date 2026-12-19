@@ -13,6 +13,7 @@ import tarfile
 import zipfile
 
 import candidate_sources as candidates
+import package_notes
 from candidate_artifacts import select_artifact
 
 DISTRIBUTION = 'carmanspb/k2-unlocked'
@@ -166,6 +167,12 @@ def signed_manifest(bundle):
             if name in expected:
                 raise ValueError('Duplicate signed APK asset')
             expected[name] = entry['sha256']
+        if 'release_notes_sha256' in manifest:
+            member = files.get(package_notes.FILE)
+            if not member or member.size > package_notes.MAX_SIZE:
+                raise ValueError('Missing or oversized package release notes')
+            package_notes.verify(archive.extractfile(member).read(), manifest)
+            files.pop(package_notes.FILE)
         if set(files) != {'manifest.json', *expected}:
             raise ValueError('Signed feed inventory differs from its manifest')
         for name, checksum in expected.items():

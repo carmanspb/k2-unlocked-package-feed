@@ -100,7 +100,9 @@ class FeedHandoffTests(unittest.TestCase):
                         'packages': [{'name': PROJECT, 'version': '1.0.0-r0', 'notes': 'Improved preview'}]}
             data = json.dumps(document).encode()
             fixture(root, declare, notes=data)
+            import assembly_gate
             self.assertIn('release_notes_sha256', HANDOFF.signed_manifest(bundle))
+            self.assertEqual(assembly_gate.signed_manifest(bundle), HANDOFF.signed_manifest(bundle))
             for modify, payload in ((None, data), (declare, None), (declare, data + b' ')):
                 fixture(root, modify, notes=payload)
                 with self.assertRaises(ValueError):
