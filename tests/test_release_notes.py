@@ -2,6 +2,7 @@
 
 import importlib.util
 from pathlib import Path
+import subprocess
 import unittest
 from unittest.mock import patch
 
@@ -52,12 +53,19 @@ class ReleaseNotesTests(unittest.TestCase):
     def test_beta_notes_use_previous_draft_in_same_family(self):
         rows = [{"created_at": date, "tag_name": tag, "draft": True, "prerelease": True,
                  "target_commitish": sha * 40} for date, tag, sha in [
+                     ("04", "failed-print-v1.0.0-beta.2", "e"),
                      ("03", "bed-debris-v1.0.0-beta.3", "a"),
                      ("02", "failed-print-v1.0.0-alpha.3", "b"),
                      ("01", "failed-print-v1.0.0-beta.1", "c")]]
-        with patch.object(NOTES, "github_rows", return_value=rows), patch.object(NOTES, "baseline_commit", return_value=True):
+        with (patch.object(NOTES, "github_rows", return_value=rows),
+              patch.object(NOTES.subprocess, "run", side_effect=[
+                  subprocess.CompletedProcess([], 1),
+                  subprocess.CompletedProcess([], 0),
+              ]),
+              patch.object(NOTES, "baseline_commit", return_value="c" * 40) as baseline):
             self.assertEqual(NOTES.previous_tag("owner/project", "d" * 40, "failed-print-v1.0.1-beta.1"), "c" * 40)
             self.assertEqual(NOTES.previous_tag("owner/project", "d" * 40, "failed-print-v1.0.1"), "")
+            baseline.assert_called_once_with(Path.cwd(), "c" * 40, "d" * 40)
 
     def test_failed_print_notes_exclude_bed_model(self):
         failed, bed = "a" * 40, "b" * 40
