@@ -10,6 +10,9 @@ jobs:
   prepare:
     name: Verify approved alpha and beta feeds
     if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      actions: read
     environment: release-orchestration
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -17,6 +20,9 @@ jobs:
       artifact-id: ${{ steps.upload.outputs.artifact_id }}
       artifact-name: ${{ steps.artifact.outputs.name }}
     steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
       - name: Check out trusted distribution tooling
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -44,12 +50,10 @@ jobs:
       - name: Stage both approved testing channels
         env:
           GH_TOKEN: ${{ steps.access.outputs.token }}
+          ARTIFACT_TOKEN: ${{ github.token }}
+          PYTHONPATH: distribution/packaging
         run: |
-          mkdir "$GITHUB_WORKSPACE/site"
-          for channel in alpha beta; do
-            python3 -B distribution/packaging/apk_feed.py \
-              --registry development/config/apk-feeds.json --site "$GITHUB_WORKSPACE/site" --channel "$channel"
-          done
+          python3 -B scripts/stage_testing_pages.py
           test -d site/alpha || test -d site/beta
       - name: Select Pages artifact name
         id: artifact
