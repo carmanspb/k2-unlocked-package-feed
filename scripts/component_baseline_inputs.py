@@ -45,6 +45,8 @@ def load_staged_component(source, project, staged, destination):
     with tempfile.TemporaryDirectory(dir=destination.parent) as directory:
         ready = Path(directory) / 'payloads'
         ready.mkdir()
+        if (staged / 'release-notes.md').exists():
+            assets.add('release-notes.md')
         for name in (*assets, manifest_name, 'release-metadata.json'):
             if (staged / name).is_symlink():
                 raise ValueError('Unexpected staged component symlink')

@@ -483,6 +483,7 @@ class CandidateFeedDockerTests(unittest.TestCase):
         outer = root / 'services.zip'
         with zipfile.ZipFile(outer, 'w') as stream:
             stream.write(archive, archive.name)
+            stream.writestr('release-notes.md', '## Features\n- New system settings\n- Another service')
             stream.writestr('services-manifest.json', json.dumps({
                 'schema_version': 1, 'source_commit': 'a' * 40, 'release_tag': f'v{version}',
                 'services': {'k2-system': entry}}))
@@ -510,7 +511,9 @@ class CandidateFeedDockerTests(unittest.TestCase):
             if staged and not materializing and descriptor['repository'].endswith('/' + FEED.SERVICES):
                 self.fail('Read-only source collection and APK build must use the verified staged payload')
             return artifacts[descriptor['repository'].split('/')[-1]]
+        history = [[json.dumps(['feat: New system settings', 'c' * 40])], ['c' * 40]]
         with patch.object(candidate_sources, 'download_candidate', side_effect=download), \
+                patch.object(FEED.package_notes, 'rows', side_effect=history), \
                 patch.object(FEED, 'published') as published, patch.object(FEED, 'releases', return_value=[]):
             baseline = None
             if staged:
@@ -545,10 +548,16 @@ class CandidateFeedDockerTests(unittest.TestCase):
             with tarfile.open(root / 'signed-feed.tar.gz') as stream:
                 signed = json.load(stream.extractfile('manifest.json'))
                 self.assertTrue(signed['signed'])
+                self.assertNotIn('package_notes', signed)
+                data = stream.extractfile('release-notes.json').read()
+                self.assertEqual(FEED.package_notes.verify(data, signed), {'k2-system': 'New system settings'})
+                self.assertEqual(json.loads(data)['index_sha256'],
+                                 hashlib.sha256(stream.extractfile('armv7/Packages.adb').read()).hexdigest())
                 self.assertEqual(signed['approved_dependencies_sha256'], approved)
         with tarfile.open(root / 'feed.tar.gz') as stream:
             manifest = json.load(stream.extractfile('manifest.json'))
             self.assertEqual(manifest['candidate_channel'], channel)
+            self.assertEqual(manifest['package_notes'], {'k2-system': 'New system settings'})
             self.assertEqual(manifest['approved_dependencies_sha256'], approved)
             self.assertEqual(manifest['packages']['k2-system']['version'], FEED.apk_version(version) + '-r0')
 

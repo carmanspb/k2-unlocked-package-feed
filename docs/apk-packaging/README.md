@@ -191,6 +191,7 @@ and channel. Its signed release contains:
 ```text
 apk-feed.tar.gz
 ├── manifest.json
+├── release-notes.json (optional)
 ├── armv7/
 │   ├── Packages.adb
 │   ├── k2-unlocked-camera-1.0.0-r0.apk
@@ -205,6 +206,21 @@ The release also attaches `apk-feed.tar.gz.sha256` and
 The manifest records the Platform version and root filesystem hash, supported
 Platform bases, component release tags, package inventory, dependency plan
 digest, builder image, index hash and public signing-key fingerprint.
+
+The builder uses release notes from the selected component artifact or
+published release. Platform Services shares one set of release notes across
+several APKs. A service receives a line only when its title identifies one
+merged PR and the merge commit touched that service directory in the selected
+source history. Missing or ambiguous notes are omitted. Reused APKs keep
+their prior notes when the version and package checksum match.
+
+The signing job writes `release-notes.json` when notes are available. Its
+`index_sha256` identifies the signed `armv7/Packages.adb`. Each entry in
+`packages` contains the APK `name`, exact `version` including revision and
+plain-text `notes` of up to 1 KiB in UTF-8. The file is limited to 256 KiB.
+The manifest records its `release_notes_sha256` and the approved bundle
+checksum covers both files. Older feeds can omit both the file and its hash.
+Notes have no effect on package selection, revisions or dependencies.
 
 The signing script verifies the unsigned input manifest, signs newly built
 packages, preserves the signatures of unchanged APKs, signs the repository

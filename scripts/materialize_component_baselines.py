@@ -6,12 +6,11 @@ from pathlib import Path
 import re
 import tempfile
 import tomllib
-import zipfile
 
 from release_tags import package_version, version_from_tag
 
 from build_feed import apk_version, digest, download, release_commit, releases
-from candidate_sources import (CandidateUnavailable, download_candidate, members,
+from candidate_sources import (CandidateUnavailable, download_candidate,
                                release_source_contains, unpack_component)
 from plan_dependencies import validate as validate_sources
 
@@ -222,12 +221,6 @@ def materialize_component(source, project, previous_manifest, destination, *, pr
             archive = download_candidate(source, project, work / 'candidate.zip')
             staging = work / 'payloads'
             packages, requires = unpack_component(archive, source, project, staging)
-            with zipfile.ZipFile(archive) as bundle:
-                files = members(bundle)
-                if 'release-notes.md' in files:
-                    if files['release-notes.md'].file_size > 4 * 1024 * 1024:
-                        raise ValueError('Oversized component release notes')
-                    (staging / 'release-notes.md').write_bytes(bundle.read(files['release-notes.md']))
             staging.rename(destination)
         return packages, requires
     except CandidateUnavailable:

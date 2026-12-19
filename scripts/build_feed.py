@@ -17,6 +17,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import package_notes
 from release_tags import version_from_tag
 from dependency_declarations import effective_requirements
 from recipe_fingerprints import LEGACY, Recipe, reusable
@@ -142,6 +143,8 @@ def read_component(repo, release, path, project, *, historical=False):
         entry["repository"] = repo
         entry["architecture"] = project.get("service_architectures", {}).get(name, project.get("architecture", ARCH))
         entry["license"] = project.get("license", "GPL-3.0-only")
+    if release.get('body'):
+        (path / 'release-notes.md').write_text(release['body'], encoding='utf-8')
     return packages, metadata["requires"]
 
 
@@ -1063,6 +1066,9 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
             manifest.update(candidate_channel=candidate_selection['channel'],
                             approved_dependencies_sha256=approved_digest,
                             candidate_sources=prepared['sources'])
+        notes = package_notes.collect(work, manifest, projects, prior_manifest)
+        if notes:
+            manifest['package_notes'] = notes
         (work / "bundle/manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
         with tarfile.open(output, "w:gz") as stream:
             stream.add(work / "bundle/manifest.json", arcname="manifest.json")

@@ -15,6 +15,7 @@ import tomllib
 import zipfile
 
 from build_feed import approved_candidate_dependencies, digest
+import package_notes
 from candidate_sources import artifact_record, download_candidate, github_json, members, read_json
 from candidate_artifacts import EMITTING_JOBS, records, select_artifact
 
@@ -158,6 +159,12 @@ def signed_manifest(bundle):
             if name in expected:
                 raise ValueError('Duplicate signed APK asset')
             expected[name] = entry['sha256']
+        if 'release_notes_sha256' in manifest:
+            member = files.get(package_notes.FILE)
+            if not member or member.size > package_notes.MAX_SIZE:
+                raise ValueError('Missing or oversized package release notes')
+            package_notes.verify(stream.extractfile(member).read(), manifest)
+            files.pop(package_notes.FILE)
         if set(files) != {'manifest.json', *expected}:
             raise ValueError('Signed feed inventory differs from its manifest')
         for name, checksum in expected.items():
