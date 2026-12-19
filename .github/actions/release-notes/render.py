@@ -60,8 +60,20 @@ def previous_tag(repository, source, tag=""):
             continue
         if release["draft"]:
             revision = release["target_commitish"]
-            if re.fullmatch(r"[0-9a-f]{40}", revision) and baseline_commit(Path.cwd(), revision, source):
-                return revision
+            if not re.fullmatch(r"[0-9a-f]{40}", revision):
+                continue
+            # A draft can outlive the refs that made its source fetchable.
+            available = subprocess.run(
+                ["git", "rev-parse", "--verify", "--quiet", f"{revision}^{{commit}}"],
+                stdout=subprocess.DEVNULL,
+                check=False,
+            )
+            if available.returncode == 1:
+                continue
+            available.check_returncode()
+            baseline = baseline_commit(Path.cwd(), revision, source)
+            if baseline:
+                return baseline
         elif ancestor(name, source):
             return name
     return ""
