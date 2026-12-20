@@ -43,27 +43,26 @@ class PackageNotesTests(unittest.TestCase):
     def test_stable_ignores_drafts_and_uses_exact_tag(self):
         rows = [json.dumps([self.package['source_release'], True, 'Private'])]
         with patch.object(notes, 'rows', return_value=rows):
-            self.assertEqual(notes.collect(self.manifest, {}, False), [])
+            self.assertEqual(notes.collect(self.manifest, {}, False)['packages'], [])
             rows.append(json.dumps([self.package['source_release'], False, '## Fixes\n- **Fixed** [display](url)']))
-            self.assertEqual(notes.collect(self.manifest, {}, False)[0]['notes'], 'Fixed display')
-            self.assertEqual(notes.collect(self.manifest, {}, True), [])
+            self.assertEqual(notes.collect(self.manifest, {}, False)['packages'][0]['notes'], 'Fixed display')
+            self.assertEqual(notes.collect(self.manifest, {}, True)['packages'], [])
 
-    def test_service_versions_and_explicit_editorial_sections(self):
-        self.package.update(source_repository=notes.SERVICES, source_release='v1')
-        self.manifest['packages'] = {'k2-system': self.package, 'k2-network': dict(self.package, source_release='v2')}
-        releases = {'v1': '## k2-system\nEdited\n## k2-network\nWrong version',
-                    'v2': '## k2-network\nUpdated\n---\nFooter'}
-        with patch.object(notes, 'descriptions', return_value=releases) as api:
-            entries = notes.collect(self.manifest, {}, True)
-            self.assertEqual([entry['notes'] for entry in entries], ['Updated', 'Edited'])
-            api.assert_called_once_with(notes.SERVICES, True)
-
-    def test_generated_service_scope_for_merge_and_squash(self):
-        selected = {'k2-network': 'a' * 40, 'k2-system': 'b' * 40}
-        with patch.object(notes, 'rows', side_effect=[['fix: Connect'], ['feat(system): Reboot (#4)'], [json.dumps([4, 'fix: Restart'])]]) as api:
-            result = notes.reviewed_services(selected, '- Connect\n- Restart\n- Other')
-        self.assertEqual(result, {'k2-system': 'Restart', 'k2-network': 'Connect'})
-        self.assertIn('sha=' + 'a' * 40 + '&path=services/k2-network/', api.call_args_list[0].args[1])
+    def test_one_description_per_repository_and_tag(self):
+        repo = 'carmanspb/k2-unlocked-platform-services'
+        self.package.update(source_repository=repo, source_release='v1')
+        self.manifest['packages'] = {
+            'k2-system': self.package, 'k2-network': dict(self.package, version='2-r0'),
+            'k2-data-layout': dict(self.package, source_release='v2'),
+            'k2-camera': dict(self.package, source_repository='carmanspb/k2-unlocked-camera')}
+        text = 'Edited after finalization. ' + 'Details ' * 200
+        with patch.object(notes, 'descriptions', return_value={'v1': text, 'v2': 'Other'}) as api:
+            doc = notes.collect(self.manifest, {}, True)
+        self.assertEqual(api.call_count, 2)
+        self.assertEqual(doc['releases'], [dict(repository=repo, tag='v1', notes=text.strip(), packages=[
+            dict(name='k2-network', version='2-r0'), dict(name='k2-system', version=self.package['version'])])])
+        self.assertEqual([p['name'] for p in doc['packages']], ['k2-camera', 'k2-data-layout'])
+        self.assertEqual(doc['packages'][1]['notes'], 'Other')
 
     def test_bounds_and_identity(self):
         self.assertLessEqual(len(notes.plain(['打印' * 300]).encode()), 1024)

@@ -212,14 +212,13 @@ includes reviewed drafts. Stable Pages uses published releases only.
 To publish a wording correction, edit the component release and redeploy
 Pages. No build, signing or finalization rerun is needed.
 
-For Platform Services, put rewritten text under a heading such as
-`## k2-system` to assign it to that service. Without a service heading,
-generated bullets are matched to commit titles in the service directory
-at the selected source revision. Unattributed lines are omitted.
-
-Pages writes `release-notes.json` beside each verified `Packages.adb`.
-It contains the signed index digest and up to 1 KiB of plain text per
-package name and APK version. Display text stays outside the signed bundle.
+APKs with the same source repository and release tag share one description.
+Edit the GitHub release once for the whole group. Different tags stay separate.
+Pages writes `release-notes.json` beside each verified `Packages.adb`. The
+`releases` list includes the repository, tag, up to 8 KiB of shared text and
+the member APK names and versions. Individual packages keep the existing
+`packages` format and 1 KiB limit. Both use the same signed index digest.
+Display text stays outside the signed bundle.
 
 The signing script verifies the unsigned input manifest, signs newly built
 packages, preserves the signatures of unchanged APKs, signs the repository
