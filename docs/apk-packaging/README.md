@@ -206,6 +206,21 @@ The manifest records the Platform version and root filesystem hash, supported
 Platform bases, component release tags, package inventory, dependency plan
 digest, builder image, index hash and public signing-key fingerprint.
 
+Each Pages deployment reads the current GitHub release descriptions for
+the exact source repository and tag recorded for each APK. Testing Pages
+includes reviewed drafts. Stable Pages uses published releases only.
+To publish a wording correction, edit the component release and redeploy
+Pages. No build, signing or finalization rerun is needed.
+
+For Platform Services, put rewritten text under a heading such as
+`## k2-system` to assign it to that service. Without a service heading,
+generated bullets are matched to commit titles in the service directory
+at the selected source revision. Unattributed lines are omitted.
+
+Pages writes `release-notes.json` beside each verified `Packages.adb`.
+It contains the signed index digest and up to 1 KiB of plain text per
+package name and APK version. Display text stays outside the signed bundle.
+
 The signing script verifies the unsigned input manifest, signs newly built
 packages, preserves the signatures of unchanged APKs, signs the repository
 index, and verifies every signature. K2 Unlocked publishes the approved
