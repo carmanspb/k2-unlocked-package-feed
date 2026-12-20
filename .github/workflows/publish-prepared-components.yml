@@ -65,7 +65,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           repository: carmanspb/k2-unlocked-package-feed
-          ref: f2edcb06c8124459583835bb66576e5ad807912c # shared signed feed verification
+          ref: 731ad5d3cfeab18020dd1a0b4ba7df05a8bd096b # reviewed shared draft tooling
           token: ${{ secrets.release-token || github.token }}
           persist-credentials: false
       - name: Select the configured publication repositories

@@ -31,7 +31,7 @@ def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':')).encode()
 
 
-def fixture(root, mutate=None, manual=False, notes=None):
+def fixture(root, mutate=None, manual=False):
     component = {'repository': 'carmanspb/' + PROJECT, 'source_commit': 'c' * 40, 'branch': 'develop',
                  'workflow': HANDOFF.WORKFLOW, 'run_id': 7, 'artifact_id': 8, 'sha256': 'f' * 64}
     platform = {'version': '1.0.0-alpha.1', 'source': {'source_commit': 'b' * 40}}
@@ -58,8 +58,7 @@ def fixture(root, mutate=None, manual=False, notes=None):
         mutate(selection, sources, plan, manifest)
     bundle = root / 'apk-feed.tar.gz'
     with tarfile.open(bundle, 'w:gz') as stream:
-        extra = {'release-notes.json': notes} if notes else {}
-        for name, data in {**extra, 'manifest.json': json.dumps(manifest).encode(), 'armv7/Packages.adb': index,
+        for name, data in {'manifest.json': json.dumps(manifest).encode(), 'armv7/Packages.adb': index,
                            'armv7/camera.apk': apk, 'keys/k2-unlocked.rsa.pub': pub}.items():
             item = tarfile.TarInfo(name)
             item.size = len(data)
@@ -87,31 +86,6 @@ class FeedHandoffTests(unittest.TestCase):
                 patch.object(HANDOFF, 'read_archive', side_effect=lambda source, target: archives[source['artifact_id']]) as downloads:
             candidate = HANDOFF.prepare(41, PROJECTS, root / 'handoff')
         return candidate, downloads.call_count
-
-    def test_optional_package_notes_must_match_the_manifest_and_index(self):
-        def declare(selection, sources, plan, manifest):
-            manifest['release_notes_sha256'] = hashlib.sha256(data).hexdigest()
-            manifest['packages'][PROJECT]['version'] = '1.0.0-r0'
-
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            bundle = root / 'apk-feed.tar.gz'
-            document = {'index_sha256': hashlib.sha256(b'index bytes').hexdigest(),
-                        'packages': [{'name': PROJECT, 'version': '1.0.0-r0', 'notes': 'Improved preview'}]}
-            data = json.dumps(document).encode()
-            fixture(root, declare, notes=data)
-            import assembly_gate
-            self.assertIn('release_notes_sha256', HANDOFF.signed_manifest(bundle))
-            self.assertEqual(assembly_gate.signed_manifest(bundle), HANDOFF.signed_manifest(bundle))
-            for modify, payload in ((None, data), (declare, None), (declare, data + b' ')):
-                fixture(root, modify, notes=payload)
-                with self.assertRaises(ValueError):
-                    HANDOFF.signed_manifest(bundle)
-            document['index_sha256'] = 'a' * 64
-            data = json.dumps(document).encode()
-            fixture(root, declare, notes=data)
-            with self.assertRaises(ValueError):
-                HANDOFF.signed_manifest(bundle)
 
     def test_discovery_uses_successful_sign_job_interval_and_pins_attempt(self):
         run = dict(RUN, run_attempt=2)

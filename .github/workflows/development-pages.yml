@@ -55,6 +55,31 @@ jobs:
         run: |
           python3 -B scripts/stage_testing_pages.py
           test -d site/alpha || test -d site/beta
+      - name: Read reviewed component drafts
+        id: notes
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: ${{ vars.K2_RELEASE_APP_CLIENT_ID || vars.K2_RELEASE_APP_ID }}
+          private-key: ${{ secrets.K2_RELEASE_APP_PRIVATE_KEY }}
+          owner: carmanspb
+          repositories: |
+            k2-unlocked-platform-services
+            k2-unlocked-camera
+            k2-unlocked-config
+            k2-unlocked-creality-bridge
+            k2-unlocked-fluidd
+            k2-unlocked-klipper
+            k2-unlocked-mainsail
+            k2-unlocked-moonraker
+            k2-unlocked-touchscreen
+            k2-unlocked-print-watch
+          # GitHub requires push-authorized contents visibility for drafts.
+          permission-contents: write
+          permission-pull-requests: read
+      - name: Collect current release notes for the staged APK versions
+        env:
+          GH_TOKEN: ${{ steps.notes.outputs.token }}
+        run: python3 -B scripts/package_notes.py --drafts site/alpha site/beta
       - name: Select Pages artifact name
         id: artifact
         run: echo "name=github-pages-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"

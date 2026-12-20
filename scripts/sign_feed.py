@@ -8,7 +8,6 @@ import tarfile
 import tempfile
 
 from build_feed import ARCH, digest, run
-import package_notes
 
 HASH = re.compile(r"[0-9a-f]{64}")
 
@@ -87,15 +86,8 @@ def sign_feed(bundle, output, key):
             entry.setdefault("candidate_sha256", entry["sha256"])
             entry["sha256"] = digest(folder / ARCH / entry["asset"])
         manifest.update(signed=True, signing_key_sha256=key_sha256)
-        notes = manifest.pop('package_notes', {})
-        if notes:
-            path = folder / package_notes.FILE
-            path.write_bytes(package_notes.encode(manifest, notes))
-            manifest['release_notes_sha256'] = digest(path)
         (folder / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
         with tarfile.open(output, "w:gz") as stream:
-            if notes:
-                stream.add(path, arcname=package_notes.FILE)
             for name in ("manifest.json", ARCH, "keys"):
                 stream.add(folder / name, arcname=name)
         print(f"Signed {len(names)} APKs and repository index; public key SHA-256: {key_sha256}", flush=True)

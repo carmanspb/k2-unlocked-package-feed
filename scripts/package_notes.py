@@ -1,7 +1,9 @@
-"""Prepare optional display text for exact APK versions in an approved feed."""
+"""Collect current component release descriptions when deploying verified APK feeds."""
 
+import argparse
 import hashlib
 import json
+from pathlib import Path
 import re
 import subprocess
 
@@ -15,7 +17,7 @@ def lines(markdown):
         line = raw.strip()
         if line == '---' or line.startswith('**Full Changelog**'):
             break
-        if not line or line.startswith('#'):
+        if not line or line.startswith(('#', '<!--')):
             continue
         yield re.sub(r'^[-*+]\s+', '', line)
 
@@ -43,78 +45,115 @@ def rows(repository, endpoint, query):
 
 
 def service_notes(repository, selected, items):
-    # Service releases contain repository-wide notes. Only use a unique merged
-    # title if its commit touched this service in the selected payload's history.
-    try:
-        titles = {}
-        for row in rows(repository, 'pulls?state=closed&per_page=100',
-                        '.[] | select(.merged_at) | [.title, .merge_commit_sha] | @json'):
-            title, commit = json.loads(row)
-            title = re.sub(r'^[a-z]+(?:\([^)]+\))?!?:\s+', '', title)
-            titles[title] = commit if title not in titles else None
-    except (subprocess.SubprocessError, OSError, ValueError):
-        return {}
+    # Path history contains the original commits for merge PRs and the
+    # squashed subject for squash PRs. Neither requires the merge SHA.
     results = {}
+    pull_titles = None
     for name, source in selected.items():
-        endpoint = f'commits?sha={source}&path=services/{name}/&per_page=100'
-        try:
-            commits = set(rows(repository, endpoint, '.[].sha'))
-        except (subprocess.SubprocessError, OSError):
+        if not re.fullmatch(r'[a-f0-9]{40}', source or '') or not re.fullmatch(r'k2-[a-z0-9-]+', name):
             continue
-        results[name] = plain(item for item in items if titles.get(item) in commits)
+        endpoint = f'commits?sha={source}&path=services/{name}/&per_page=100'
+        subjects = rows(repository, endpoint, r'.[] | .commit.message | split("\n")[0]')
+        titles = set()
+        for subject in subjects:
+            title = re.sub(r'^[a-z]+(?:\([^)]+\))?!?:\s+', '', subject)
+            # Squash commits can have a different subject from the release bullet.
+            squash = re.search(r' \(#(\d+)\)$', title)
+            if squash:
+                if pull_titles is None:
+                    pulls = rows(repository, 'pulls?state=closed&per_page=100',
+                                 '.[] | select(.merged_at) | [.number, .title] | @json')
+                    pull_titles = dict(map(json.loads, pulls))
+                original = pull_titles.get(int(squash[1]), '')
+                titles.add(re.sub(r'^[a-z]+(?:\([^)]+\))?!?:\s+', '', original))
+                title = title[:squash.start()]
+            titles.add(title)
+        results[name] = plain(item for item in items if item in titles)
     return results
 
 
-def collect(work, manifest, projects, prior):
-    notes = {}
-    packages = manifest['packages']
-    if prior and 'release_notes_sha256' in prior:
-        old = verify((work / 'prior' / FILE).read_bytes(), prior)
-        for name, text in old.items():
-            if name in packages and all(packages[name][key] == prior['packages'][name][key]
-                                        for key in ('version', 'sha256')):
-                notes[name] = text
-    for key, tag in manifest['component_releases'].items():
-        project = projects[key]
-        source = work / 'component' / key / 'release-notes.md'
-        if not source.is_file():
-            continue
-        try:
-            items = list(lines(source.read_text(encoding='utf-8')))
-        except UnicodeDecodeError:
-            continue
-        if not items:
-            continue
-        names = project['services'] if 'services' in project else [project['package']]
-        selected = {name: packages[name]['source_commit'] for name in names if name in packages
-                    and name not in notes and packages[name]['source_release'] == tag
-                    and packages[name]['source_repository'] == project['repository']}
-        if selected and 'services' in project:
-            notes.update(service_notes(project['repository'], selected, items))
-        elif selected:
-            notes[project['package']] = plain(items)
-    return {name: text for name, text in notes.items() if text}
+SERVICES = 'carmanspb/k2-unlocked-platform-services'
 
 
-def encode(manifest, notes):
+def descriptions(repository, drafts):
+    releases = {}
+    for row in rows(repository, 'releases?per_page=100', '.[] | [.tag_name, .draft, .body] | @json'):
+        tag, draft, body = json.loads(row)
+        if draft and not drafts:
+            continue
+        # Never guess between duplicate draft tags.
+        releases[tag] = None if tag in releases else body
+    return releases
+
+
+def reviewed_services(selected, body):
+    # Explicit package headings preserve editorial rewrites. For generated
+    # bullets without a heading, use the service paths from the merged PR.
+    scoped, general = {}, []
+    current = None
+    for line in body.splitlines():
+        line = line.strip()
+        if line == '---' or line.startswith('**Full Changelog**'):
+            break
+        if line.startswith('#'):
+            heading = line.lstrip('# ').strip('`')
+            current = heading if heading.startswith('k2-') else None
+        elif current:
+            scoped.setdefault(current, []).append(line)
+        else:
+            general.append(line)
+    result = {name: plain(lines('\n'.join(scoped[name]))) for name in selected if name in scoped}
+    unscoped = {name: sha for name, sha in selected.items() if name not in scoped}
+    items = list(lines('\n'.join(general)))
+    if items and unscoped:
+        result.update(service_notes(SERVICES, unscoped, items))
+    return result
+
+
+def collect(manifest, catalog, drafts):
+    groups = {}
+    for name, package in manifest['packages'].items():
+        repo, tag = package.get('source_repository'), package.get('source_release')
+        if not tag or not re.fullmatch(r'carmanspb/k2-unlocked-[a-z0-9-]+', repo or ''):
+            continue
+        groups.setdefault((repo, tag), {})[name] = package.get('source_commit')
     entries = []
-    for name, text in sorted(notes.items()):
-        if (name not in manifest['packages'] or not isinstance(text, str) or not text.strip()
-                or len(text.encode()) > MAX_NOTE or any(not c.isprintable() and c != '\n' for c in text)):
-            raise ValueError('Invalid package release note')
-        entries.append({'name': name, 'version': manifest['packages'][name]['version'], 'notes': text})
-    document = {'index_sha256': manifest['index_sha256'], 'packages': entries}
-    data = (json.dumps(document, ensure_ascii=False, separators=(',', ':')) + '\n').encode()
-    if len(data) > MAX_SIZE:
-        raise ValueError('Oversized package release notes')
-    return data
+    for (repo, tag), selected in groups.items():
+        if repo not in catalog:
+            catalog[repo] = descriptions(repo, drafts)
+        body = catalog[repo].get(tag)
+        if not body:
+            continue
+        if repo == SERVICES:
+            notes = reviewed_services(selected, body)
+        else:
+            notes = dict.fromkeys(selected, plain(lines(body)))
+        for name, text in notes.items():
+            if text:
+                entries.append(dict(name=name, version=manifest['packages'][name]['version'], notes=text))
+    return sorted(entries, key=lambda entry: entry['name'])
 
 
-def verify(data, manifest):
-    if len(data) > MAX_SIZE or hashlib.sha256(data).hexdigest() != manifest['release_notes_sha256']:
-        raise ValueError('Invalid package release notes checksum or size')
-    document = json.loads(data)
-    notes = {entry['name']: entry['notes'] for entry in document['packages']}
-    if json.loads(encode(manifest, notes)) != document:
-        raise ValueError('Package release notes differ from the signed feed')
-    return notes
+def stage(roots, drafts=False):
+    catalog = {}
+    for root in roots:
+        for path in sorted(root.glob('v*/manifest.json')):
+            manifest = json.loads(path.read_bytes())
+            arch = path.parent / 'armv7'
+            index = hashlib.sha256((arch / 'Packages.adb').read_bytes()).hexdigest()
+            if index != manifest['index_sha256']:
+                raise ValueError('Staged APK index differs from its manifest')
+            entries = collect(manifest, catalog, drafts)
+            data = (json.dumps(dict(index_sha256=index, packages=entries), ensure_ascii=False) + '\n').encode()
+            if len(data) > MAX_SIZE:
+                raise ValueError('Oversized package release notes')
+            (arch / FILE).write_bytes(data)
+            print(f'Collected notes for {len(entries)} packages in {arch}')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--drafts', action='store_true')
+    parser.add_argument('roots', type=Path, nargs='+')
+    args = parser.parse_args()
+    stage(args.roots, args.drafts)

@@ -336,11 +336,6 @@ def unpack_component(artifact, source, project, destination):
         for name in (manifest_name, 'release-metadata.json'):
             with (staging / name).open('xb') as output:
                 output.write(archive.read(files[name]))
-        if 'release-notes.md' in files:
-            if files['release-notes.md'].file_size > 4 * 1024 * 1024:
-                raise ValueError('Oversized component release notes')
-            with (staging / 'release-notes.md').open('xb') as output:
-                output.write(archive.read(files['release-notes.md']))
         staging.rename(destination)
     return packages, requires
 

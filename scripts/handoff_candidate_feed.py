@@ -4,17 +4,17 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import time
 import tomllib
 import zipfile
 
 from build_feed import approved_candidate_dependencies, digest
-from assembly_gate import signed_manifest
 from candidate_sources import artifact_record, download_candidate, github_json, members, read_json
 from candidate_artifacts import EMITTING_JOBS, records, select_artifact
 
@@ -130,6 +130,40 @@ def verify_root_origin(candidate, selection):
                 or not isinstance(receipt['inputs']['selection-json'], str)
                 or json.loads(receipt['inputs']['selection-json']) != selection):
             raise ValueError('Root Feed dispatch receipt differs from the complete stored selection')
+
+
+def signed_manifest(bundle):
+    with tarfile.open(bundle) as stream:
+        files = {}
+        for item in stream.getmembers():
+            name = PurePosixPath(item.name)
+            if name.is_absolute() or '..' in name.parts or not (item.isdir() or item.isfile()):
+                raise ValueError('Unsafe signed feed member')
+            if item.isdir():
+                continue
+            if str(name) in files or item.size > 1024 * 1024 * 1024:
+                raise ValueError('Duplicate or oversized signed feed member')
+            files[str(name)] = item
+        if 'manifest.json' not in files or files['manifest.json'].size > 4 * 1024 * 1024:
+            raise ValueError('Missing or oversized signed feed manifest')
+        manifest = json.load(stream.extractfile(files['manifest.json']))
+        if manifest.get('signed') is not True or manifest.get('test_only') or manifest.get('architecture') != 'armv7':
+            raise ValueError('Expected a production signed feed')
+        expected = {'armv7/Packages.adb': manifest['index_sha256'],
+                    'keys/k2-unlocked.rsa.pub': manifest['signing_key_sha256']}
+        for entry in manifest['packages'].values():
+            if Path(entry['asset']).name != entry['asset']:
+                raise ValueError('Unsafe signed APK asset')
+            name = 'armv7/' + entry['asset']
+            if name in expected:
+                raise ValueError('Duplicate signed APK asset')
+            expected[name] = entry['sha256']
+        if set(files) != {'manifest.json', *expected}:
+            raise ValueError('Signed feed inventory differs from its manifest')
+        for name, checksum in expected.items():
+            if not HASH.fullmatch(checksum) or hashlib.file_digest(stream.extractfile(files[name]), 'sha256').hexdigest() != checksum:
+                raise ValueError('Signed feed member checksum differs')
+    return manifest
 
 
 def verify_selection(selection, sources, plan, manifest, projects):
