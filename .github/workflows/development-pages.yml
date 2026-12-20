@@ -75,7 +75,6 @@ jobs:
             k2-unlocked-print-watch
           # GitHub requires push-authorized contents visibility for drafts.
           permission-contents: write
-          permission-pull-requests: read
       - name: Collect current release notes for the staged APK versions
         env:
           GH_TOKEN: ${{ steps.notes.outputs.token }}
