@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -41,6 +42,16 @@ def artifact(path, *, payload=PAYLOAD, entry=None, extra=None, services=False, i
 
 
 class CandidateTests(unittest.TestCase):
+    def test_source_comparison_failure_exposes_github_stderr_in_traceback(self):
+        endpoint = f"repos/{SOURCE['repository']}/compare/{'a' * 40}...{'b' * 40}"
+        detail = 'gh: API rate limit exceeded (HTTP 403)\n'
+        failure = subprocess.CalledProcessError(1, ['gh', 'api', endpoint], stderr=detail)
+        with patch.object(MODULE.subprocess, 'check_output', side_effect=failure):
+            with self.assertRaises(subprocess.CalledProcessError) as caught:
+                MODULE.source_contains(SOURCE['repository'], 'a' * 40, 'b' * 40)
+        self.assertEqual(caught.exception.stderr, detail)
+        self.assertEqual(caught.exception.__notes__, [f'GitHub API error for {endpoint}: {detail.strip()!r}'])
+
     def test_component_inputs_retain_existing_manifest_contract(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

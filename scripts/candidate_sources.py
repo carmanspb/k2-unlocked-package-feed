@@ -36,8 +36,16 @@ class CandidateUnavailable(ValueError):
 
 
 def github_json(repository, endpoint, *, timeout=None):
-    return json.loads(subprocess.check_output(['gh', 'api', f'repos/{repository}/{endpoint}'],
-                                               text=True, stderr=subprocess.PIPE, timeout=timeout))
+    api_path = f'repos/{repository}/{endpoint}'
+    try:
+        response = subprocess.check_output(['gh', 'api', api_path],
+                                           text=True, stderr=subprocess.PIPE, timeout=timeout)
+    except subprocess.CalledProcessError as error:
+        detail = (error.stderr or '').strip()
+        if detail:
+            error.add_note(f'GitHub API error for {api_path}: {detail!r}')
+        raise
+    return json.loads(response)
 
 
 def digest(path):
