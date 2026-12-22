@@ -124,9 +124,14 @@ def normalize_payloads(destination):
 
 def unchanged_release(repository, source, channel, package, architecture, request=api, *, prefix="v"):
     identity = fingerprint(source, '', package, architecture)
+    # An identical beta can satisfy an alpha request when no alpha matches.
+    channels = '(?:alpha|beta)' if channel == 'alpha' else channel
     pattern = re.compile(r'[0-9]+\.[0-9]+\.[0-9]+' +
-                         (r'$' if channel == 'stable' else rf'-{channel}\.[0-9]+$'))
-    for release in request(repository, 'releases?per_page=100'):
+                         (r'$' if channel == 'stable' else rf'-{channels}\.[0-9]+$'))
+    releases = request(repository, 'releases?per_page=100')
+    if channel == 'alpha':
+        releases = sorted(releases, key=lambda release: '-beta.' in str(release.get('tag_name', '')))
+    for release in releases:
         try:
             numeric = version_from_tag(release['tag_name'], prefix)
             if not pattern.fullmatch(numeric) or (channel == 'stable' and release['draft']):

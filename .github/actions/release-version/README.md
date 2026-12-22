@@ -11,7 +11,11 @@ Pass `change-path` with all shipped source, packaging, shared libraries, and
 build recipe paths that affect the payload. Use `namespace` for an independently
 versioned service. Its stable baseline tags have the form
 `v1.2.3-network` for namespace `network`. A repository-wide baseline uses
-`v1.2.3`. The owner establishes each initial baseline during migration.
+`v1.2.3`. Alternatively, pass a separate `tag-prefix` for each independently
+released package. Print Watch uses `bed-debris-v` and `failed-print-v` with
+their own payload paths. The owner chooses each initial version when that tag
+family has no baseline. Existing tags and verified drafts supply subsequent
+baselines for that package.
 
 ## Version rules
 
@@ -24,8 +28,10 @@ recipe changes remain eligible for a patch regardless of their commit prefix.
 When you supply explicit change paths, include every relevant shared input
 and exclude documentation paths that do not affect the payload.
 
-The action examines commit bodies so breaking footers work. Configure squash
-merges to retain the Conventional Commit title and relevant description.
+The action examines commit bodies and includes version signals from merge
+commits that change the selected payload relative to their first parent.
+Configure squash merges to retain the Conventional Commit title and relevant
+description.
 Promotion merges must preserve the original commits in the release branch.
 Use the [release source action](../release-source/README.md) to verify stable
 promotions. Pass its `source-sha` output to this action to calculate from
@@ -42,10 +48,17 @@ version and `tag` as its stable tag. Inspect `changed` and `is-tagged` before
 requesting another release. Record `source-sha`, `previous-sha`, and
 `previous-version` with the build provenance.
 
-A newer alpha or beta supersedes an older stable release. An unchanged promotion keeps its numeric version. A stable tag supersedes prereleases of the same version. Use `include-drafts: true` in trusted release preparation jobs with contents write permission to include untagged prerelease drafts. The action calculates the highest bump since that source and removes its temporary local baseline tag. It does not publish a tag. Allocate channel suffixes independently for each calculated numeric version. The
-`increment` output from upstream counts commits and is unsuitable as a release
-sequence number. Platform publication must require explicit owner selection
-when `change` is `major`.
+A newer alpha or beta supersedes an older stable release. When alpha and beta
+share a numeric version, the latest source on a single line of history
+supplies the baseline. An unchanged promotion keeps its numeric version. A
+stable tag supersedes prereleases of the same version. Enable
+`include-drafts: true` in trusted preparation jobs with contents write
+permission to include untagged prerelease drafts. The action calculates the
+highest bump since that source and removes its temporary local baseline tag.
+
+Allocate channel suffixes independently for each numeric version. The upstream
+`increment` output counts commits. Platform publication requires explicit
+owner selection when `change` is `major`.
 
 ## Verify the integration
 

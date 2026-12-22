@@ -90,15 +90,7 @@ jobs:
           source-sha: ${{ steps.source.outputs.source-sha }}
           package: ${{ inputs.package }}
           architecture: ${{ inputs.architecture }}
-      - name: Calculate component version
-        id: version
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@99094647254d491fa64efd138f9701a7a06958cb
-        with:
-          source-sha: ${{ steps.source.outputs.source-sha }}
-          tag-prefix: ${{ steps.configuration.outputs.tag-prefix }}
-          change-path: ${{ steps.configuration.outputs.change-path || '. :(exclude)docs/** :(exclude).agents/** :(exclude).github/workflows/** :(exclude).github/rulesets/** :(exclude).github/ISSUE_TEMPLATE/** :(exclude)tests/** :(top,exclude)README.md :(top,exclude)AGENTS.md :(top,exclude)CONTRIBUTING.md :(top,exclude)CHANGELOG.md :(top,exclude)CODE_OF_CONDUCT.md :(top,exclude).github/CODEOWNERS :(top,exclude).github/pull_request_template.md :(top,exclude).github/release.yml :(top,exclude)release-metadata.json' }}
-          include-drafts: 'true'
-      - name: Detect unchanged same-channel release inputs
+      - name: Detect unchanged release inputs
         id: baseline
         uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@main
         with:
@@ -107,6 +99,23 @@ jobs:
           channel: ${{ inputs.channel }}
           package: ${{ inputs.package }}
           architecture: ${{ inputs.architecture }}
+      - name: Check out release tools from the reusable workflow revision
+        if: steps.baseline.outputs.unchanged-tag == ''
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .component-release-tools
+          persist-credentials: false
+      - name: Calculate component version
+        id: version
+        if: steps.baseline.outputs.unchanged-tag == ''
+        uses: ./.component-release-tools/.github/actions/release-version
+        with:
+          source-sha: ${{ steps.source.outputs.source-sha }}
+          tag-prefix: ${{ steps.configuration.outputs.tag-prefix }}
+          change-path: ${{ steps.configuration.outputs.change-path || '. :(exclude)docs/** :(exclude).agents/** :(exclude).github/workflows/** :(exclude).github/rulesets/** :(exclude).github/ISSUE_TEMPLATE/** :(exclude)tests/** :(top,exclude)README.md :(top,exclude)AGENTS.md :(top,exclude)CONTRIBUTING.md :(top,exclude)CHANGELOG.md :(top,exclude)CODE_OF_CONDUCT.md :(top,exclude).github/CODEOWNERS :(top,exclude).github/pull_request_template.md :(top,exclude).github/release.yml :(top,exclude)release-metadata.json' }}
+          include-drafts: 'true'
       - name: Allocate a version only for changed payloads
         id: channel
         if: steps.baseline.outputs.unchanged-tag == '' && (steps.version.outputs.changed == 'true' || steps.version.outputs.baseline-kind != 'stable')
