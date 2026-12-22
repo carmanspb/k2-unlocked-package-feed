@@ -18,6 +18,7 @@ from release_assets import redundant_web_asset, retained_web_assets
 
 SHA = re.compile(r'[0-9a-f]{40}')
 DIGEST = re.compile(r'[0-9a-f]{64}')
+PRINT_WATCH_MODELS = frozenset({'k2-print-watch-model-bed-debris', 'k2-print-watch-model-failed-print'})
 
 
 def api(repository, endpoint):
@@ -124,8 +125,8 @@ def normalize_payloads(destination):
 
 def unchanged_release(repository, source, channel, package, architecture, request=api, *, prefix="v"):
     identity = fingerprint(source, '', package, architecture)
-    # An identical beta already carries the payload an alpha request needs.
-    channels = '(?:alpha|beta)' if channel == 'alpha' else channel
+    # An identical beta already carries the model payload an alpha request needs.
+    channels = '(?:alpha|beta)' if channel == 'alpha' and package in PRINT_WATCH_MODELS else channel
     pattern = re.compile(r'[0-9]+\.[0-9]+\.[0-9]+' +
                          (r'$' if channel == 'stable' else rf'-{channels}\.[0-9]+$'))
     for release in request(repository, 'releases?per_page=100'):

@@ -218,6 +218,12 @@ class CandidateTests(unittest.TestCase):
             self.assertEqual(candidate.unchanged_release('owner/repo', self.source, 'beta', 'example',
                 'noarch', lambda *args: releases), '')
 
+    def test_other_components_keep_same_channel_reuse(self):
+        releases = [{'tag_name': 'v1.0.0-beta.1', 'draft': False}]
+        with patch.object(candidate, 'release_source', side_effect=AssertionError('wrong channel')):
+            self.assertEqual(candidate.unchanged_release('owner/repo', self.source, 'alpha',
+                'example', 'noarch', lambda *args: releases), '')
+
     def test_published_exact_version_is_preferred_for_unchanged_source(self):
         archive, run, artifact = self.artifact()
         with zipfile.ZipFile(archive) as bundle:

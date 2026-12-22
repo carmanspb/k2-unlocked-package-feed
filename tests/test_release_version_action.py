@@ -244,6 +244,24 @@ class ReleaseVersionActionTests(unittest.TestCase):
         self.assertEqual(result["previous_commit"], promoted)
         self.assertEqual(self.git("tag", "--list", "v1.3.0*"), "v1.3.0")
 
+    def test_model_version_workflow_keeps_the_existing_path_for_other_packages(self):
+        import yaml
+
+        workflow = ACTION.parents[2] / "workflows/prepare-component-candidate.yml"
+        resolve = yaml.safe_load(workflow.read_text())["jobs"]["resolve"]
+        self.assertEqual(resolve["env"]["PRINT_WATCH_MODEL"],
+                         "${{ inputs.package == 'k2-print-watch-model-bed-debris' || "
+                         "inputs.package == 'k2-print-watch-model-failed-print' }}")
+        steps = {step["id"]: step for step in resolve["steps"] if "id" in step}
+        self.assertEqual(steps["version"]["if"], "env.PRINT_WATCH_MODEL != 'true'")
+        self.assertTrue(steps["version"]["uses"].endswith("@99094647254d491fa64efd138f9701a7a06958cb"))
+        self.assertEqual(steps["model-version"]["if"],
+                         "env.PRINT_WATCH_MODEL == 'true' && steps.baseline.outputs.unchanged-tag == ''")
+        self.assertEqual(steps["model-version"]["with"], steps["version"]["with"])
+        keys = list(steps)
+        self.assertLess(keys.index("version"), keys.index("baseline"))
+        self.assertLess(keys.index("baseline"), keys.index("model-version"))
+
     def test_source_input_rejects_refs_and_shell_syntax(self):
         import yaml
 
