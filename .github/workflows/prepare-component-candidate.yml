@@ -54,8 +54,6 @@ jobs:
     name: Select source, version, and verified reusable bytes
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    env:
-      PRINT_WATCH_MODEL: ${{ inputs.package == 'k2-print-watch-model-bed-debris' || inputs.package == 'k2-print-watch-model-failed-print' }}
     permissions:
       # Reading draft releases requires push-authorized release visibility.
       contents: write
@@ -92,15 +90,6 @@ jobs:
           source-sha: ${{ steps.source.outputs.source-sha }}
           package: ${{ inputs.package }}
           architecture: ${{ inputs.architecture }}
-      - name: Calculate component version
-        id: version
-        if: env.PRINT_WATCH_MODEL != 'true'
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@99094647254d491fa64efd138f9701a7a06958cb
-        with: &version-inputs
-          source-sha: ${{ steps.source.outputs.source-sha }}
-          tag-prefix: ${{ steps.configuration.outputs.tag-prefix }}
-          change-path: ${{ steps.configuration.outputs.change-path || '. :(exclude)docs/** :(exclude).agents/** :(exclude).github/workflows/** :(exclude).github/rulesets/** :(exclude).github/ISSUE_TEMPLATE/** :(exclude)tests/** :(top,exclude)README.md :(top,exclude)AGENTS.md :(top,exclude)CONTRIBUTING.md :(top,exclude)CHANGELOG.md :(top,exclude)CODE_OF_CONDUCT.md :(top,exclude).github/CODEOWNERS :(top,exclude).github/pull_request_template.md :(top,exclude).github/release.yml :(top,exclude)release-metadata.json' }}
-          include-drafts: 'true'
       - name: Detect unchanged release inputs
         id: baseline
         uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@main
@@ -110,28 +99,32 @@ jobs:
           channel: ${{ inputs.channel }}
           package: ${{ inputs.package }}
           architecture: ${{ inputs.architecture }}
-      - name: Check out model version tools from the reusable workflow revision
-        if: env.PRINT_WATCH_MODEL == 'true' && steps.baseline.outputs.unchanged-tag == ''
+      - name: Check out release tools from the reusable workflow revision
+        if: steps.baseline.outputs.unchanged-tag == ''
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
           path: .component-release-tools
           persist-credentials: false
-      - name: Calculate Print Watch model version
-        id: model-version
-        if: env.PRINT_WATCH_MODEL == 'true' && steps.baseline.outputs.unchanged-tag == ''
+      - name: Calculate component version
+        id: version
+        if: steps.baseline.outputs.unchanged-tag == ''
         uses: ./.component-release-tools/.github/actions/release-version
-        with: *version-inputs
+        with:
+          source-sha: ${{ steps.source.outputs.source-sha }}
+          tag-prefix: ${{ steps.configuration.outputs.tag-prefix }}
+          change-path: ${{ steps.configuration.outputs.change-path || '. :(exclude)docs/** :(exclude).agents/** :(exclude).github/workflows/** :(exclude).github/rulesets/** :(exclude).github/ISSUE_TEMPLATE/** :(exclude)tests/** :(top,exclude)README.md :(top,exclude)AGENTS.md :(top,exclude)CONTRIBUTING.md :(top,exclude)CHANGELOG.md :(top,exclude)CODE_OF_CONDUCT.md :(top,exclude).github/CODEOWNERS :(top,exclude).github/pull_request_template.md :(top,exclude).github/release.yml :(top,exclude)release-metadata.json' }}
+          include-drafts: 'true'
       - name: Allocate a version only for changed payloads
         id: channel
-        if: steps.baseline.outputs.unchanged-tag == '' && ((steps.model-version.outputs.changed || steps.version.outputs.changed) == 'true' || (steps.model-version.outputs.baseline-kind || steps.version.outputs.baseline-kind) != 'stable')
+        if: steps.baseline.outputs.unchanged-tag == '' && (steps.version.outputs.changed == 'true' || steps.version.outputs.baseline-kind != 'stable')
         uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-channel@175a36694e9e85e8fb6189f12cc36568ceedf1cc
         with:
           channel: ${{ inputs.channel }}
-          base-version: ${{ steps.model-version.outputs.version || steps.version.outputs.version }}
-          previous-version: ${{ steps.model-version.outputs.previous-version || steps.version.outputs.previous-version }}
-          initial-version: ${{ (steps.model-version.outputs.previous-version || steps.version.outputs.previous-version) == '' && (inputs.initial-version || vars.K2_INITIAL_VERSION) || '' }}
+          base-version: ${{ steps.version.outputs.version }}
+          previous-version: ${{ steps.version.outputs.previous-version }}
+          initial-version: ${{ steps.version.outputs.previous-version == '' && (inputs.initial-version || vars.K2_INITIAL_VERSION) || '' }}
           tag-prefix: ${{ steps.configuration.outputs.tag-prefix }}
       - name: Identify a previously preserved stable draft
         id: pending
@@ -162,7 +155,7 @@ jobs:
           UNCHANGED_TAG: ${{ steps.baseline.outputs.unchanged-tag }}
           SELECTED_EXISTS: ${{ steps.channel.outputs.exists }}
           SELECTED_PENDING: ${{ steps.pending.outputs.pending }}
-          PREVIOUS_VERSION: ${{ steps.model-version.outputs.previous-version || steps.version.outputs.previous-version }}
+          PREVIOUS_VERSION: ${{ steps.version.outputs.previous-version }}
           TAG_PREFIX: ${{ steps.configuration.outputs.tag-prefix }}
         run: |
           if [ -n "$UNCHANGED_TAG" ]; then

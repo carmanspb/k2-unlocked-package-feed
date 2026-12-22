@@ -11,7 +11,11 @@ Pass `change-path` with all shipped source, packaging, shared libraries, and
 build recipe paths that affect the payload. Use `namespace` for an independently
 versioned service. Its stable baseline tags have the form
 `v1.2.3-network` for namespace `network`. A repository-wide baseline uses
-`v1.2.3`. The owner establishes each initial baseline during migration.
+`v1.2.3`. Alternatively, pass a separate `tag-prefix` for each independently
+released package. Print Watch uses `bed-debris-v` and `failed-print-v` with
+their own payload paths. The owner chooses each initial version when that tag
+family has no baseline. Existing tags and verified drafts supply subsequent
+baselines for that package.
 
 ## Version rules
 

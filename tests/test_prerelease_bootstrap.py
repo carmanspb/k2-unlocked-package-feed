@@ -34,6 +34,11 @@ class BootstrapTests(unittest.TestCase):
         with chdir(self.root):
             return baseline('HEAD', prefix, namespace, **options)
 
+    def test_first_release_of_a_package_does_not_inherit_a_sibling_baseline(self):
+        self.git('tag', 'bed-debris-v1.1.0-beta.1', self.first)
+        self.assertEqual(self.select('failed-print-v')['kind'], 'none')
+        self.assertEqual(self.select('bed-debris-v')['anchor-tag'], 'bed-debris-v1.1.0-beta.1')
+
     def test_latest_beta_replaces_alpha(self):
         self.git('tag', 'v0.1.0-alpha.1', self.first)
         self.git('tag', 'v0.1.1-alpha.1', self.commit('fix: repair'))

@@ -212,17 +212,21 @@ class CandidateTests(unittest.TestCase):
                 'noarch', lambda *args: releases, prefix='failed-print-v')
         self.assertEqual(selected, '')
 
+    def test_alpha_prefers_existing_verified_alpha_to_beta_for_any_component(self):
+        releases = [
+            {'tag_name': 'v1.0.0-beta.1', 'draft': False},
+            {'tag_name': 'v1.0.0-alpha.4', 'draft': False},
+        ]
+        with patch.object(candidate, 'release_source', return_value=self.source):
+            selected = candidate.unchanged_release('owner/repo', self.source, 'alpha',
+                'example', 'noarch', lambda *args: releases)
+        self.assertEqual(selected, 'v1.0.0-alpha.4')
+
     def test_channels_do_not_share_prerelease_sequence_baselines(self):
         releases = [{'tag_name': 'v1.0.0-alpha.4', 'draft': True}]
         with patch.object(candidate, 'release_source', side_effect=AssertionError('wrong channel')):
             self.assertEqual(candidate.unchanged_release('owner/repo', self.source, 'beta', 'example',
                 'noarch', lambda *args: releases), '')
-
-    def test_other_components_keep_same_channel_reuse(self):
-        releases = [{'tag_name': 'v1.0.0-beta.1', 'draft': False}]
-        with patch.object(candidate, 'release_source', side_effect=AssertionError('wrong channel')):
-            self.assertEqual(candidate.unchanged_release('owner/repo', self.source, 'alpha',
-                'example', 'noarch', lambda *args: releases), '')
 
     def test_published_exact_version_is_preferred_for_unchanged_source(self):
         archive, run, artifact = self.artifact()
