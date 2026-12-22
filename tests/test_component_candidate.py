@@ -194,6 +194,24 @@ class CandidateTests(unittest.TestCase):
             self.assertEqual(candidate.unchanged_release('owner/repo', source, 'alpha', 'example',
                 'noarch', lambda *args: releases), '')
 
+    def test_alpha_reuses_identical_beta_release_for_the_same_model(self):
+        self.write('models/bed_debris/model', 'new debris model')
+        source = self.commit()
+        releases = [{'tag_name': 'failed-print-v1.0.1-beta.1', 'draft': False}]
+        with patch.object(candidate, 'release_source', return_value=self.source):
+            selected = candidate.unchanged_release(
+                'owner/repo', source, 'alpha', 'k2-print-watch-model-failed-print',
+                'noarch', lambda *args: releases, prefix='failed-print-v')
+        self.assertEqual(selected, 'failed-print-v1.0.1-beta.1')
+
+        self.write('models/failed_print/model', 'new failed-print model')
+        changed = self.commit()
+        with patch.object(candidate, 'release_source', return_value=self.source):
+            selected = candidate.unchanged_release(
+                'owner/repo', changed, 'alpha', 'k2-print-watch-model-failed-print',
+                'noarch', lambda *args: releases, prefix='failed-print-v')
+        self.assertEqual(selected, '')
+
     def test_channels_do_not_share_prerelease_sequence_baselines(self):
         releases = [{'tag_name': 'v1.0.0-alpha.4', 'draft': True}]
         with patch.object(candidate, 'release_source', side_effect=AssertionError('wrong channel')):

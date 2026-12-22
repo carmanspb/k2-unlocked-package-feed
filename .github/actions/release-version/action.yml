@@ -34,13 +34,13 @@ inputs:
 outputs:
   version:
     description: Calculated major.minor.patch base version
-    value: ${{ steps.version.outputs.version }}
+    value: ${{ steps.merges.outputs.version || steps.version.outputs.version }}
   tag:
     description: Calculated stable tag, including the optional service namespace
-    value: ${{ steps.version.outputs.version_tag }}
+    value: ${{ steps.merges.outputs.tag || steps.version.outputs.version_tag }}
   change:
     description: Semantic change type (major, minor, patch, or none)
-    value: ${{ steps.version.outputs.version_type }}
+    value: ${{ steps.merges.outputs.change || steps.version.outputs.version_type }}
   changed:
     description: Whether relevant changes occurred since the release baseline
     value: ${{ steps.version.outputs.changed }}
@@ -100,6 +100,20 @@ runs:
         enable_prerelease_mode: false
         bump_each_commit: false
         version_format: '${major}.${minor}.${patch}'
+    - name: Include version signals from payload-changing merges
+      id: merges
+      shell: bash
+      env:
+        SOURCE: ${{ steps.version.outputs.current_commit }}
+        PREVIOUS_SOURCE: ${{ steps.baseline.outputs.anchor-source || steps.version.outputs.previous_commit }}
+        PREVIOUS_VERSION: ${{ steps.baseline.outputs.anchor-version || steps.version.outputs.previous_version }}
+        CHANGE: ${{ steps.version.outputs.version_type }}
+        CHANGED: ${{ steps.version.outputs.changed }}
+        IS_TAGGED: ${{ steps.version.outputs.is_tagged }}
+        CHANGE_PATH: ${{ inputs.change-path }}
+        TAG_PREFIX: ${{ inputs.tag-prefix }}
+        NAMESPACE: ${{ inputs.namespace }}
+      run: python3 "$GITHUB_ACTION_PATH/merge_version.py"
     - name: Remove the local prerelease baseline alias
       if: always() && steps.baseline.outputs.tag != ''
       shell: bash

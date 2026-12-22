@@ -44,6 +44,23 @@ class BootstrapTests(unittest.TestCase):
         self.git('tag', '-d', result['tag'])
         self.assertNotIn('v0.2.0', self.git('tag', '--list').splitlines())
 
+    def test_descendant_alpha_wins_over_ancestor_beta_with_same_base(self):
+        self.git('tag', 'failed-print-v1.0.1-beta.1', self.first)
+        alpha = self.commit('fix(bed-debris): adjust model')
+        self.git('tag', 'failed-print-v1.0.1-alpha.1', alpha)
+        result = self.select('failed-print-v')
+        self.assertEqual(result['anchor-tag'], 'failed-print-v1.0.1-alpha.1')
+        self.assertEqual(self.git('rev-parse', result['tag']), alpha)
+
+    def test_divergent_prereleases_still_fail(self):
+        self.git('switch', '-qc', 'alpha')
+        self.git('tag', 'v1.1.0-alpha.1', self.commit('fix: alpha'))
+        self.git('switch', '-qc', 'beta', self.first)
+        self.git('tag', 'v1.1.0-beta.1', self.commit('fix: beta'))
+        self.git('merge', '--no-ff', '-qm', 'merge alpha', 'alpha')
+        with self.assertRaisesRegex(ValueError, 'earlier prerelease history'):
+            self.select()
+
     def test_unchanged_promotion_exports_actual_beta_source(self):
         self.git('tag', 'v1.0.0')
         current = self.commit('feat: new release')

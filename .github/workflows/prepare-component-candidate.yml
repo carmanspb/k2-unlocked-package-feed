@@ -82,31 +82,39 @@ jobs:
         env:
           SOURCE_SHA: ${{ steps.source.outputs.source-sha }}
         run: git checkout --detach "$SOURCE_SHA"
+      - name: Check out release tools from the reusable workflow revision
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .component-release-tools
+          persist-credentials: false
       - name: Read the centrally configured component tag prefix
         id: configuration
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@main
+        uses: ./.component-release-tools/.github/actions/component-candidate
         with:
           mode: configuration
           source-sha: ${{ steps.source.outputs.source-sha }}
           package: ${{ inputs.package }}
           architecture: ${{ inputs.architecture }}
-      - name: Calculate component version
-        id: version
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/release-version@99094647254d491fa64efd138f9701a7a06958cb
-        with:
-          source-sha: ${{ steps.source.outputs.source-sha }}
-          tag-prefix: ${{ steps.configuration.outputs.tag-prefix }}
-          change-path: ${{ steps.configuration.outputs.change-path || '. :(exclude)docs/** :(exclude).agents/** :(exclude).github/workflows/** :(exclude).github/rulesets/** :(exclude).github/ISSUE_TEMPLATE/** :(exclude)tests/** :(top,exclude)README.md :(top,exclude)AGENTS.md :(top,exclude)CONTRIBUTING.md :(top,exclude)CHANGELOG.md :(top,exclude)CODE_OF_CONDUCT.md :(top,exclude).github/CODEOWNERS :(top,exclude).github/pull_request_template.md :(top,exclude).github/release.yml :(top,exclude)release-metadata.json' }}
-          include-drafts: 'true'
-      - name: Detect unchanged same-channel release inputs
+      - name: Detect unchanged release inputs
         id: baseline
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@main
+        uses: ./.component-release-tools/.github/actions/component-candidate
         with:
           mode: baseline
           source-sha: ${{ steps.source.outputs.source-sha }}
           channel: ${{ inputs.channel }}
           package: ${{ inputs.package }}
           architecture: ${{ inputs.architecture }}
+      - name: Calculate component version
+        id: version
+        if: steps.baseline.outputs.unchanged-tag == ''
+        uses: ./.component-release-tools/.github/actions/release-version
+        with:
+          source-sha: ${{ steps.source.outputs.source-sha }}
+          tag-prefix: ${{ steps.configuration.outputs.tag-prefix }}
+          change-path: ${{ steps.configuration.outputs.change-path || '. :(exclude)docs/** :(exclude).agents/** :(exclude).github/workflows/** :(exclude).github/rulesets/** :(exclude).github/ISSUE_TEMPLATE/** :(exclude)tests/** :(top,exclude)README.md :(top,exclude)AGENTS.md :(top,exclude)CONTRIBUTING.md :(top,exclude)CHANGELOG.md :(top,exclude)CODE_OF_CONDUCT.md :(top,exclude).github/CODEOWNERS :(top,exclude).github/pull_request_template.md :(top,exclude).github/release.yml :(top,exclude)release-metadata.json' }}
+          include-drafts: 'true'
       - name: Allocate a version only for changed payloads
         id: channel
         if: steps.baseline.outputs.unchanged-tag == '' && (steps.version.outputs.changed == 'true' || steps.version.outputs.baseline-kind != 'stable')
@@ -168,7 +176,7 @@ jobs:
           echo "release-required=$required" >> "$GITHUB_OUTPUT"
       - name: Reuse verified identical payload bytes
         id: reuse
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@main
+        uses: ./.component-release-tools/.github/actions/component-candidate
         with:
           mode: restore
           source-sha: ${{ steps.source.outputs.source-sha }}
@@ -196,7 +204,7 @@ jobs:
           PY
       - name: Read current merged dependency declarations
         if: steps.pending.outputs.pending != 'true'
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/component-candidate@main
+        uses: ./.component-release-tools/.github/actions/component-candidate
         with:
           mode: metadata
           source-sha: ${{ steps.source.outputs.source-sha }}

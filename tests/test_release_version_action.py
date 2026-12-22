@@ -72,6 +72,22 @@ class ReleaseVersionActionTests(unittest.TestCase):
             end = rows.index(delimiter, index)
             values[name] = "\n".join(rows[index:end])
             index = end + 1
+        calculated = self.root / "merge-version-output"
+        calculated.write_text("")
+        env.update({
+            "GITHUB_OUTPUT": str(calculated), "CHANGE_PATH": inputs["change_path"],
+            "TAG_PREFIX": prefix, "NAMESPACE": namespace,
+            "SOURCE": values["current_commit"], "PREVIOUS_SOURCE": values["previous_commit"],
+            "PREVIOUS_VERSION": values["previous_version"], "CHANGE": values["version_type"],
+            "CHANGED": values["changed"], "IS_TAGGED": values["is_tagged"],
+        })
+        result = subprocess.run(["python3", str(ACTION.with_name("merge_version.py"))],
+                                cwd=self.root, env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        output_names = {"tag": "version_tag", "version": "version", "change": "version_type"}
+        for row in calculated.read_text().splitlines():
+            name, value = row.split("=", 1)
+            values[output_names[name]] = value
         return values
 
     def test_feature_and_fix_choose_one_minor_bump(self):
@@ -80,6 +96,28 @@ class ReleaseVersionActionTests(unittest.TestCase):
         result = self.calculate()
         self.assertEqual(result["version_tag"], "v1.3.0")
         self.assertEqual(result["changed"], "true")
+
+    def merge_pull_request(self, message, path):
+        base = self.git("branch", "--show-current")
+        self.git("switch", "-qc", "topic")
+        self.commit("Implement changes", path)
+        self.git("switch", "-q", base)
+        self.git("merge", "--no-ff", "-qm", f"Merge pull request #8\n\n{message}", "topic")
+
+    def test_feature_in_pull_request_merge_selects_minor(self):
+        self.merge_pull_request("feat(failed-print): add INT8 classifier", "src/service")
+        result = self.calculate("src")
+        self.assertEqual(result["version_tag"], "v1.3.0")
+        self.assertEqual(result["version_type"], "minor")
+
+    def test_breaking_footer_in_pull_request_merge_selects_major(self):
+        self.merge_pull_request("fix: change settings\n\nBREAKING CHANGE: migrate settings", "src/service")
+        self.assertEqual(self.calculate("src")["version_tag"], "v2.0.0")
+
+    def test_other_model_feature_merge_does_not_upgrade_a_patch(self):
+        self.merge_pull_request("feat: add obstruction detection", "other/model")
+        self.commit("fix: repair classifier", "src/service")
+        self.assertEqual(self.calculate("src")["version_tag"], "v1.2.4")
 
     def test_breaking_footer_selects_major(self):
         self.commit("fix: configuration\n\nBREAKING CHANGE: migrate configuration", "src/service")

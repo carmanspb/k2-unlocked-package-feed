@@ -56,10 +56,16 @@ def latest_prerelease(tags, pattern, source, drafts=()):
         channel, sequence = re.search(r'-(alpha|beta)\.([0-9]+)', record[0]).groups()
         return (*numeric(record[1]), channel, int(sequence))
 
-    latest = max(records, key=order)
-    if any(not ancestor(other[2], latest[2]) for other in records):
+    # Channel precedence only compares tags on the same source. A later
+    # alpha can share the numeric version of a beta on an ancestor commit.
+    revisions = sorted({record[2] for record in records})
+    tips = git('merge-base', '--independent', *revisions).splitlines()
+    latest_version = max(numeric(record[1]) for record in records)
+    candidates = [record for record in records
+                  if record[2] in tips and numeric(record[1]) == latest_version]
+    if len(tips) != 1 or not candidates:
         raise ValueError('Latest prerelease does not contain earlier prerelease history')
-    return latest
+    return max(candidates, key=order)
 
 
 def numeric(version):
