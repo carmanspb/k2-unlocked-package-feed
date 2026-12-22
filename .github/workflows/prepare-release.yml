@@ -119,10 +119,11 @@ jobs:
           if-no-files-found: error
   review:
     name: Resolve and approve complete dependencies
-    needs: sources
+    needs: [sources, previous]
     uses: ./.github/workflows/review-dependencies.yml
     with:
       sources-artifact: candidate-package-sources
+      previous-feed-artifact: ${{ needs.previous.outputs.present == 'true' && 'previous-signed-feed' || '' }}
       builder-image: ${{ needs.sources.outputs.builder-image }}
       tooling-ref: ${{ github.sha }}
     secrets: inherit
