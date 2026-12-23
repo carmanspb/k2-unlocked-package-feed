@@ -20,6 +20,7 @@ The source document has schema version 1 and these fields.
 | `platform` | Selected Platform `version`, full `source_commit`, and rootfs `sha256` |
 | `packages` | Every configured package mapped to its version, repository, source commit, and payload SHA-256 |
 | `requires` | Cumulative cross-repository PR requirements from component metadata |
+| `repository_scope` | `platform` for alpha/beta feeds, binding the feed to the exact selected firmware |
 | `history` | Optional prior provider versions and source commits, keyed by package name |
 | `dependency_overrides` | Optional release-specific replacement dependency rows |
 
@@ -40,6 +41,12 @@ can establish an earlier sufficient minimum.
 The planner resolves provider repositories concurrently with bounded workers.
 Git ancestry identifies the verified source and Alpine compares version
 floors. All results go into one complete dependency map for approval.
+
+Testing plans include `platform_compatibility` with the exact supported Platform
+version and rootfs checksum. If the prior signed feed used a different Platform,
+the plan records that firmware upgrade requirement before approval. The previous
+feed remains the package reuse and dependency-history baseline. It does not
+extend a testing feed to an older firmware URL.
 
 ## Mutually dependent packages
 

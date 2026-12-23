@@ -93,6 +93,32 @@ rechecks the selected descriptor, manifest, dependency metadata, and payload
 checksums before using the staged bytes. Fresh CI artifacts continue through
 the normal read-only path.
 
+## Testing feeds follow the exact Platform version
+
+Alpha and beta feeds use separate paths on Package Feed's GitHub Pages site:
+`https://dev.k2unlocked.org/alpha/vPLATFORM_VERSION/armv7/Packages.adb`
+and `https://dev.k2unlocked.org/beta/vPLATFORM_VERSION/armv7/Packages.adb`.
+For example, Platform `2.0.1-beta.1` uses `/beta/v2.0.1-beta.1/`.
+A component-only feed update replaces the repository for that exact Platform;
+a Platform upgrade creates a new path. Older paths retain their last approved
+feed, including legacy `/alpha/vMAJOR/` and `/beta/vMAJOR/` URLs.
+
+Testing manifests use schema version 2 and `repository_scope: "platform"`.
+The source map and approved plan bind that scope to the selected Platform.
+The plan displays its rootfs checksum and any change from the previous Platform.
+All declared Platform PRs must be present in that selected source before approval.
+The builder validates installation and same-major package upgrades on the selected
+rootfs. A previous signed feed provides unchanged APKs and dependency history;
+it does not require new packages to support the previous firmware.
+
+The Assembler must support schema 2 before these feeds can be integrated or
+published. Its registry archives the old feed identity, assembly writes the
+exact Platform URL, and rootfs validation checks that URL. Older tooling rejects
+schema 2 rather than publishing it at a shared-major path. Testing Pages reads
+trusted Assembler tooling from `main` and the reviewed registry from `develop`;
+promote the Assembler support to `main` before deploying this format.
+Stable feeds retain their existing major-version paths and compatibility checks.
+
 ## Start a new Platform major channel
 
 Preparation updates only the selected newest Platform major. An older major's

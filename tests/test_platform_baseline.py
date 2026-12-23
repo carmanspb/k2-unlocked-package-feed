@@ -81,6 +81,12 @@ class PlatformBaselineTests(unittest.TestCase):
         self.assertEqual((copied / 'kernel-bundle.tar').read_bytes(), b'approved kernel')
         lookup.assert_called_once_with(PLATFORM.REPOSITORY)
 
+    def test_platform_scoped_feed_can_restore_exact_previous_platform_assets(self):
+        values = fixtures()
+        values[3].update(schema_version=2, repository_scope='platform', candidate_channel='alpha')
+        _, folder, _ = self.restore(values)
+        self.assertTrue((folder / 'rootfs.tar').is_file())
+
     def test_ci_is_preferred_and_preserves_full_assets_without_release_lookup(self):
         payloads, manifest, _, authority = fixtures()
         manifest['source_revision'] = SOURCE['source_commit']

@@ -42,3 +42,13 @@ class SigningTests(unittest.TestCase):
                 stream.add(source / "manifest.json", arcname="manifest.json")
             with self.assertRaisesRegex(ValueError, "Candidate checksum mismatch"):
                 sign_feed.unpack_candidate(candidate, root / "unpacked")
+
+            manifest.update(schema_version=2, repository_scope='platform', candidate_channel='beta')
+            manifest['packages']['service']['sha256'] = sign_feed.digest(package)
+            (source / 'manifest.json').write_text(json.dumps(manifest))
+            with tarfile.open(candidate, 'w:gz') as stream:
+                stream.add(folder, arcname='armv7')
+                stream.add(source / 'manifest.json', arcname='manifest.json')
+            checked = sign_feed.unpack_candidate(candidate, root / 'scoped')
+            self.assertEqual(checked['schema_version'], 2)
+            self.assertEqual(checked['repository_scope'], 'platform')

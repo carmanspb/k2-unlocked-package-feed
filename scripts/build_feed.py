@@ -29,6 +29,17 @@ ARCH = "armv7"
 VERSION = re.compile(r"v?(\d+\.\d+\.\d+)(?:-(alpha|beta|pre|rc)\.?([0-9]+)?)?")
 
 
+def valid_feed_schema(manifest):
+    if not isinstance(manifest, dict):
+        return False
+    scope = manifest.get('repository_scope', 'major')
+    if scope not in {'major', 'platform'}:
+        return False
+    scoped = scope == 'platform'
+    return (manifest.get('schema_version') == (2 if scoped else 1)
+            and (not scoped or manifest.get('candidate_channel') in {'alpha', 'beta'}))
+
+
 def run(*args):
     return subprocess.check_output(args, text=True).strip()
 
@@ -662,6 +673,8 @@ def prepare_candidate_inputs(selection, projects, work, component_baselines=None
     sources = {'schema_version': 1,
                'platform': {'version': version, 'source_commit': platform_commit, 'sha256': digest(archive)},
                'packages': services, 'requires': requirements}
+    if selection['channel'] in {'alpha', 'beta'}:
+        sources['repository_scope'] = 'platform'
     for key in ('history', 'previous_feed', 'dependency_overrides'):
         if key in selection:
             sources[key] = selection[key]
@@ -883,11 +896,12 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
                 prior_compatible = prior_manifest.get("compatible_platforms", {
                     prior_manifest["platform_version"]: prior_manifest["platform_rootfs_sha256"]
                 })
-        compatible = {} if test_only else compatible_platforms(
+        scoped_platform = candidate and prepared['sources'].get('repository_scope') == 'platform'
+        compatible = {} if test_only or scoped_platform else compatible_platforms(
             releases(platform_repo), platform_version, platform, prior_compatible)
         # Older prerelease bases are drafts and cannot be enumerated by the read-only
         # build token. Recover only the exact checksums from the approved prior feed.
-        if candidate and component_baselines is not None:
+        if candidate and not scoped_platform and component_baselines is not None:
             staged_root = component_baselines / 'platform-compatibility'
             if staged_root.is_dir():
                 from materialize_prior_platforms import staged_base
@@ -921,7 +935,7 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
         prior_packages = {}
         prior_folder = None
         if prior_manifest is not None:
-            if any(version not in platforms or platforms[version]["rootfs_sha256"] != sha
+            if not scoped_platform and any(version not in platforms or platforms[version]["rootfs_sha256"] != sha
                    for version, sha in prior_compatible.items()):
                 raise ValueError("Candidate drops or changes a previously validated Platform base")
             prior_packages = prior_manifest["packages"]
@@ -1059,6 +1073,8 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
                             platform_major=int(major),
                             compatible_platforms={version: entry["rootfs_sha256"]
                                                   for version, entry in platforms.items()})
+        if scoped_platform:
+            manifest.update(schema_version=2, repository_scope='platform')
         if candidate:
             manifest.update(candidate_channel=candidate_selection['channel'],
                             approved_dependencies_sha256=approved_digest,

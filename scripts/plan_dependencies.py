@@ -199,6 +199,15 @@ def plan(sources, projects, defaults, compare, *, previous_manifest=None):
     canonical = json.dumps(sources, sort_keys=True, separators=(",", ":")).encode()
     result = {"schema_version": 1, "sources_sha256": hashlib.sha256(canonical).hexdigest(),
               "sources": sources, "dependencies": dependencies}
+    if sources.get('repository_scope') == 'platform':
+        selected = sources['platform']
+        result['platform_compatibility'] = {
+            'repository_scope': 'platform',
+            'supported_platforms': {selected['version']: selected['sha256']},
+        }
+        if manifest.get('platform_version') and manifest['platform_version'] != selected['version']:
+            result['platform_compatibility']['previous_platform_version'] = manifest['platform_version']
+            result['platform_compatibility']['firmware_upgrade_required'] = True
     if original:
         result["original_dependencies"] = original
     groups = feed.dependency_groups(dependencies)

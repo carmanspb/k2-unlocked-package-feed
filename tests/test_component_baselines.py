@@ -200,6 +200,12 @@ class ComponentBaselineTests(unittest.TestCase):
         self.assertEqual(checked, packages)
         lookup.assert_called_once_with(SOURCE['repository'])
 
+    def test_platform_scoped_feed_can_restore_unchanged_component_payloads(self):
+        values = fixtures()
+        values[2].update(schema_version=2, repository_scope='platform', candidate_channel='alpha')
+        (packages, _), _, _ = self.recover(values)
+        self.assertIn('k2-unlocked-example', packages)
+
     def test_services_preserve_independent_versions_and_original_per_payload_sources(self):
         values = fixtures(services=True)
         (packages, requires), output, lookup = self.recover(values)

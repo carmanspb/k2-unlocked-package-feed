@@ -118,6 +118,21 @@ class FeedHandoffTests(unittest.TestCase):
             inputs = json.loads((root / 'handoff/workflow-inputs.json').read_text())
             self.assertEqual(json.loads(inputs['candidate-json']), candidate)
 
+    def test_platform_repository_scope_survives_verified_handoff(self):
+        def scoped(selection, sources, plan, manifest):
+            sources['repository_scope'] = 'platform'
+            plan['sources'] = copy.deepcopy(sources)
+            plan['sources_sha256'] = hashlib.sha256(canonical(sources)).hexdigest()
+            manifest['candidate_sources'] = copy.deepcopy(sources)
+            manifest.update(schema_version=2, repository_scope='platform')
+            manifest['approved_dependencies_sha256'] = hashlib.sha256(canonical(plan)).hexdigest()
+        with tempfile.TemporaryDirectory() as temp:
+            candidate, _ = self.run_prepare(Path(temp), mutate=scoped)
+        self.assertEqual(candidate['feed']['repository_scope'], 'platform')
+        with tempfile.TemporaryDirectory() as temp:
+            with self.assertRaisesRegex(ValueError, 'repository scope'):
+                self.run_prepare(Path(temp), mutate=lambda *args: args[-1].update(schema_version=2, repository_scope='platform'))
+
     def test_direct_manual_feed_skips_handoff_and_signed_bundle_download(self):
         with tempfile.TemporaryDirectory() as temp:
             candidate, count = self.run_prepare(Path(temp), manual=True)

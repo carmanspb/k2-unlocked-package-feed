@@ -27,6 +27,24 @@ def sources():
 
 
 class DependencyPlanTests(unittest.TestCase):
+    def test_platform_upgrade_is_reviewed_and_selected_platform_must_contain_pr(self):
+        data = sources()
+        data['repository_scope'] = 'platform'
+        data['platform']['version'] = '2.0.1-beta.1'
+        data['requires'] = [{'consumer': 'k2-unlocked-camera',
+                             'provider': 'k2-unlocked-platform', 'pull_request': 159}]
+        previous = {'platform_version': '2.0.0-beta.1'}
+        with patch.object(PLAN.feed, 'merged_commit', return_value='c' * 40), \
+                patch.object(PLAN, 'release_source_contains', return_value=True):
+            result = PLAN.plan(data, PROJECTS, {}, self.compare, previous_manifest=previous)
+        self.assertEqual(result['platform_compatibility'], {
+            'repository_scope': 'platform', 'supported_platforms': {'2.0.1-beta.1': '1' * 64},
+            'previous_platform_version': '2.0.0-beta.1', 'firmware_upgrade_required': True})
+        with patch.object(PLAN.feed, 'merged_commit', return_value='c' * 40), \
+                patch.object(PLAN, 'release_source_contains', return_value=False):
+            with self.assertRaisesRegex(ValueError, 'requires Platform PR #159'):
+                PLAN.plan(data, PROJECTS, {}, self.compare, previous_manifest=previous)
+
     def test_resolves_provider_minimum_before_apk_build(self):
         with patch.object(PLAN.feed, "merged_commit", return_value="c" * 40), \
                 patch.object(PLAN, "release_source_contains", return_value=True), \
