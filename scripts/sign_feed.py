@@ -7,7 +7,7 @@ import re
 import tarfile
 import tempfile
 
-from build_feed import ARCH, digest, run
+from build_feed import valid_feed_schema, ARCH, digest, run
 
 HASH = re.compile(r"[0-9a-f]{64}")
 
@@ -25,7 +25,7 @@ def unpack_candidate(bundle, folder):
                 raise ValueError(f"Unexpected candidate member: {member.name}")
         stream.extractall(folder, filter="data")
     manifest = json.loads((folder / "manifest.json").read_text())
-    if manifest["schema_version"] != 1 or manifest["architecture"] != ARCH or manifest.get("signed"):
+    if not valid_feed_schema(manifest) or manifest["architecture"] != ARCH or manifest.get("signed"):
         raise ValueError("Expected a prepared unsigned feed manifest")
     expected = {"Packages.adb": manifest["index_sha256"]}
     for entry in manifest["packages"].values():

@@ -29,6 +29,10 @@ class PriorPlatformTests(unittest.TestCase):
             selection = {'platform': {'version': '0.1.1-alpha.1'},
                          'previous_feed': {'sha256': prior.digest(bundle)}}
             self.assertEqual(prior.prior_bases(selection, bundle), {'0.1.0-alpha.1': 'b' * 64})
+            for channel in ('alpha', 'beta'):
+                selection['channel'] = channel
+                self.assertEqual(prior.prior_bases(selection, bundle), {})
+            selection.pop('channel')
             selection['platform']['version'] = '1.0.0-alpha.1'
             self.assertEqual(prior.prior_bases(selection, bundle), {})
             selection['previous_feed']['sha256'] = 'd' * 64

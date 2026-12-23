@@ -8,7 +8,7 @@ import shutil
 import tempfile
 import zipfile
 
-from build_feed import digest, download, release_commit, releases
+from build_feed import valid_feed_schema, digest, download, release_commit, releases
 from candidate_sources import CandidateUnavailable, download_candidate, members, read_json, release_source_contains
 
 REPOSITORY = 'carmanspb/k2-unlocked-platform'
@@ -27,7 +27,7 @@ def approved_platform(platform, manifest):
     source = platform.get('source', {})
     if not isinstance(platform.get('version'), str) or not VERSION.fullmatch(platform['version']):
         raise ValueError('Select an exact Platform version')
-    if (not isinstance(manifest, dict) or manifest.get('schema_version') != 1
+    if (not valid_feed_schema(manifest)
             or manifest.get('signed') is not True or manifest.get('test_only')
             or manifest.get('architecture') != 'armv7'):
         raise ValueError('Platform recovery requires an approved production signed Feed manifest')

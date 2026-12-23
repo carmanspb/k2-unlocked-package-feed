@@ -55,6 +55,8 @@ jobs:
         run: |
           python3 -B scripts/stage_testing_pages.py
           test -d site/alpha || test -d site/beta
+          test "$(cat site/CNAME)" = dev.k2unlocked.org
+          test -f site/.nojekyll
       - name: Read reviewed component drafts
         id: notes
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc

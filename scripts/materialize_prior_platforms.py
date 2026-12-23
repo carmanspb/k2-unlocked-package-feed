@@ -24,6 +24,10 @@ def prior_bases(selection, bundle):
         manifest = json.load(stream.extractfile('manifest.json'))
     if not manifest.get('signed') or manifest.get('test_only'):
         raise ValueError('Expected an approved signed production feed')
+    # Testing feeds have a separate URL for each exact Platform version.
+    # The previous signed feed remains an APK reuse cache, not a supported base.
+    if selection.get('channel') in {'alpha', 'beta'}:
+        return {}
     selected = selection['platform']['version']
     if manifest['platform_version'].split('.')[0] != selected.split('.')[0]:
         return {}

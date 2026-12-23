@@ -229,7 +229,7 @@ class CandidateFeedTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'rootfs checksum'):
                     FEED.candidate_platform(selection, root / 'tampered')
 
-    def run_candidate(self, root, *, tamper=False, reuse=False, compatible=False, baseline_tamper=False, old_major=False, legacy=False, release_only=False, trusted_source=False):
+    def run_candidate(self, root, *, tamper=False, reuse=False, compatible=False, baseline_tamper=False, old_major=False, legacy=False, release_only=False, trusted_source=False, scoped=False):
         project = {FEED.SERVICES: {'repository': 'owner/services', 'services': ['k2-system']}}
         layout = {'k2-system': {'files': {'payload': '/usr/bin/k2-system'}}}
         payload = root / 'payload'
@@ -245,6 +245,8 @@ class CandidateFeedTests(unittest.TestCase):
                    'platform': {'version': '1.0.0-alpha.1', 'source_commit': 'b' * 40,
                                 'sha256': hashlib.sha256(b'base').hexdigest()},
                    'packages': packages, 'requires': []}
+        if scoped:
+            sources['repository_scope'] = 'platform'
         previous = None
         legacy_source = SCRIPT.read_bytes() + b'\n# previous orchestration source\n'
         if reuse:
@@ -305,7 +307,7 @@ class CandidateFeedTests(unittest.TestCase):
         older_platform = root / 'older-rootfs.tar'
         older_platform.write_bytes(b'older base')
         available = [{'tag_name': 'v1.0.0', 'draft': False, 'prerelease': False,
-                      'assets': [{'name': 'rootfs.tar'}]}] if compatible else []
+                      'assets': [{'name': 'rootfs.tar'}]}] if compatible or scoped else []
         def resolve(*args, **kwargs):
             self.assertEqual(args[4]('k2-system', 'c' * 40), '1.0.0_alpha1-r0')
             return {}
@@ -376,6 +378,16 @@ class CandidateFeedTests(unittest.TestCase):
             self.assertEqual(manifest['candidate_channel'], 'alpha')
             self.assertEqual(manifest['approved_dependencies_sha256'], approved)
             self.assertEqual(manifest['packages']['k2-system']['version'], '1.0.0_alpha1-r0')
+
+    def test_prerelease_feed_validates_only_selected_firmware_and_reuses_prior_apks(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.run_candidate(root, reuse=True, scoped=True)
+            with tarfile.open(root / 'feed.tar.gz') as stream:
+                manifest = json.load(stream.extractfile('manifest.json'))
+            self.assertEqual(manifest['schema_version'], 2)
+            self.assertEqual(manifest['repository_scope'], 'platform')
+            self.assertEqual(set(manifest['compatible_platforms']), {'1.0.0-alpha.1'})
 
     def test_local_prior_bundle_must_match_the_approved_baseline_before_apk_generation(self):
         with tempfile.TemporaryDirectory() as temp:

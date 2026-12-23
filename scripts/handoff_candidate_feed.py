@@ -14,7 +14,7 @@ import time
 import tomllib
 import zipfile
 
-from build_feed import approved_candidate_dependencies, digest
+from build_feed import valid_feed_schema, approved_candidate_dependencies, digest
 from candidate_sources import artifact_record, download_candidate, github_json, members, read_json
 from candidate_artifacts import EMITTING_JOBS, records, select_artifact
 
@@ -168,7 +168,7 @@ def signed_manifest(bundle):
 
 def verify_selection(selection, sources, plan, manifest, projects):
     if (selection.get('schema_version') != 1 or selection.get('channel') not in {'alpha', 'beta', 'stable'}
-            or set(selection['components']) != set(projects) or manifest.get('schema_version') != 1
+            or set(selection['components']) != set(projects) or not valid_feed_schema(manifest)
             or manifest['candidate_channel'] != selection['channel'] or manifest['candidate_sources'] != sources):
         raise ValueError('Signed feed differs from its verified selection and source map')
     platform = selection['platform']
@@ -178,6 +178,8 @@ def verify_selection(selection, sources, plan, manifest, projects):
         raise ValueError('Signed feed Platform identity differs')
     if 'source' in platform and sources['platform']['source_commit'] != platform['source']['source_commit']:
         raise ValueError('Signed feed Platform source differs')
+    if manifest.get('repository_scope') != sources.get('repository_scope'):
+        raise ValueError('Signed feed repository scope differs from the approved sources')
     dependencies = approved_candidate_dependencies(plan, sources, manifest['approved_dependencies_sha256'])
     expected = {package: project for project, config in projects.items()
                 for package in config.get('services', [config.get('package')])}
@@ -229,6 +231,8 @@ def prepare(run_id, projects, output, attempt=None):
                      'bundle_sha256': digest(bundle), 'source': signed_source}, 'components': selection['components'],
                      'orchestration': {key: context[key] for key in ('request_id', 'workflow_commit')},
                      'release_projects': context['release_projects'], 'release_platform': context['release_platform'], 'release_feed': True}
+        if manifest.get('repository_scope') == 'platform':
+            candidate['feed']['repository_scope'] = 'platform'
         (output / 'candidate-selection.json').write_text(json.dumps(selection, indent=2, sort_keys=True) + '\n')
         (output / 'candidate.json').write_text(json.dumps(candidate, indent=2, sort_keys=True) + '\n')
         payload = {'candidate-json': json.dumps(candidate, sort_keys=True, separators=(',', ':'), allow_nan=False)}

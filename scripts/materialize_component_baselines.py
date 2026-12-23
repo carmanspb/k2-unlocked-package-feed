@@ -10,7 +10,7 @@ import zipfile
 
 from release_tags import package_version, version_from_tag
 
-from build_feed import apk_version, digest, download, release_commit, releases
+from build_feed import valid_feed_schema, apk_version, digest, download, release_commit, releases
 from candidate_sources import (CandidateUnavailable, download_candidate, members,
                                release_source_contains, unpack_component)
 from plan_dependencies import validate as validate_sources
@@ -48,7 +48,7 @@ def requirements_for(sources, project):
 
 
 def validate_previous(previous, projects):
-    if (not isinstance(previous, dict) or previous.get('schema_version') != 1 or previous.get('signed') is not True
+    if (not valid_feed_schema(previous) or previous.get('signed') is not True
             or previous.get('test_only') or previous.get('architecture') != 'armv7'):
         raise ValueError('Component recovery requires a production signed Feed manifest')
     sources = previous.get('candidate_sources')

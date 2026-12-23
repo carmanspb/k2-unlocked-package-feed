@@ -14,6 +14,7 @@ import zipfile
 
 import candidate_sources as candidates
 from candidate_artifacts import select_artifact
+from build_feed import valid_feed_schema
 
 DISTRIBUTION = 'carmanspb/k2-unlocked'
 FEED = 'carmanspb/k2-unlocked-package-feed'
@@ -220,7 +221,7 @@ def verify_feed(selection, inputs, destination):
             inputs['artifacts']['apk-feed'].get(key) != value for key, value in required.items()):
         raise ValueError('Assembled APK feed differs from the approved signed candidate')
     manifest = signed_manifest(target)
-    if (manifest.get('schema_version') != 1 or manifest.get('signed') is not True
+    if (not valid_feed_schema(manifest) or manifest.get('signed') is not True
             or (repository == FEED and manifest.get('candidate_channel') != selection['channel'])):
         raise ValueError('Expected the signed feed for the assembled release channel')
     verify_stable_inventory(selection, manifest)

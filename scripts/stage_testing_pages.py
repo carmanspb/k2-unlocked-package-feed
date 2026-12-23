@@ -29,18 +29,19 @@ def stage(feed, registry, site):
     tags = set(feed.run('gh', 'api', '--paginate', f'repos/{feed.FEED_REPOSITORY}/releases?per_page=100',
                         '--jq', '.[].tag_name').splitlines())
     site.mkdir()
+    (site / 'CNAME').write_text('dev.k2unlocked.org\n')
+    (site / '.nojekyll').touch()
     for channel in ('alpha', 'beta'):
-        entries = feed.channel_entries(publication, channel)
+        entries = feed.publication_entries(publication, channel)
         missing = [entry for entry in entries.values() if entry['release_tag'] not in tags]
-        # The distribution stager accepts one reviewed candidate per channel.
-        if len(missing) > 1:
-            raise ValueError(f'Multiple {channel} feeds need recovery')
         with tempfile.TemporaryDirectory() as directory:
-            bundle = None
-            if missing:
-                print(f"Recovering {missing[0]['release_tag']} from its approved build", flush=True)
-                bundle = recover_bundle(missing[0], Path(directory), feed)
-            feed.stage(registry, site, channel=channel, candidate_bundle=bundle)
+            bundles = {}
+            for index, entry in enumerate(missing):
+                print(f"Recovering {entry['release_tag']} from its approved build", flush=True)
+                destination = Path(directory) / str(index)
+                destination.mkdir()
+                bundles[entry['sha256']] = recover_bundle(entry, destination, feed)
+            feed.stage(registry, site, channel=channel, candidate_bundles=bundles)
 
 
 if __name__ == '__main__':
