@@ -52,6 +52,10 @@ restart_services = ["k2-print-watch"]
 "print-watch.cfg" = "/etc/k2-unlocked/defaults/print-watch/print-watch.cfg"
 "runner" = "/usr/lib/k2-unlocked/print-watch/runner"
 "ncnn-LICENSE.txt" = "/usr/share/licenses/k2-print-watch/ncnn-LICENSE.txt"
+
+# NV12-only runners no longer ship libjpeg-turbo. Preserve its notice when
+# packaging an older, checksum-verified payload that still includes it.
+[packages.k2-print-watch.optional_files]
 "libjpeg-turbo-LICENSE.md" = "/usr/share/licenses/k2-print-watch/libjpeg-turbo-LICENSE.md"
 
 [packages.k2-system]

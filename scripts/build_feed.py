@@ -179,7 +179,7 @@ def install_payload(archive, destination, layout):
             stream.extractall(source, filter="data")
         consumed = set()
         installed = set()
-        for kind in ("files", "directories"):
+        for kind in ("files", "optional_files", "directories"):
             for relative, absolute in layout.get(kind, {}).items():
                 src = Path(relative)
                 target = Path(absolute)
@@ -188,7 +188,9 @@ def install_payload(archive, destination, layout):
                     raise ValueError(f"Invalid installation mapping: {relative} -> {absolute}")
                 dst = destination / target.relative_to("/")
                 origin = source / src
-                if kind == "files" and origin.is_file():
+                if kind == "optional_files" and not origin.exists():
+                    continue
+                if kind in {"files", "optional_files"} and origin.is_file():
                     pairs = [(origin, dst)]
                 elif kind == "directories" and origin.is_dir():
                     pairs = [(item, dst / item.relative_to(origin))

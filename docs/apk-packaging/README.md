@@ -61,7 +61,10 @@ The source names are relative to the payload archive. The destination
 names are absolute paths on the printer. Directory mappings copy the
 contents recursively. The builder rejects missing, overlapping or unmapped
 payload files, unsafe archive paths, unsupported file types, and privileged
-file modes.
+file modes. Use `optional_files` only for explicitly named files that are absent
+from some supported payload versions, such as the retired Print Watch JPEG
+notice. An optional file is installed when present; missing required files and
+unmapped archive members still fail packaging.
 
 The generated camera settings manifest maps `camera/{model}.cfg` to the single
 installed `k2-unlocked-services/camera.cfg`. K2 application settings gets `K2Plus` or `K2Pro`
