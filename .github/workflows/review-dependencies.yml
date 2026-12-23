@@ -14,6 +14,10 @@ on:
         description: Immutable Package Feed commit containing dependency planning scripts
         type: string
         default: 10504f2bbfe6e29dccaf58b0175c42e5a133753d
+      previous-feed-artifact:
+        description: Exact previous signed feed bundle already verified for this selection
+        type: string
+        default: ''
     secrets:
       K2_RELEASE_APP_PRIVATE_KEY:
         description: Optional GitHub App key for cross-repository source reads
@@ -85,15 +89,25 @@ jobs:
         with:
           name: ${{ inputs.sources-artifact }}
           path: selected
+      - uses: actions/download-artifact@v7
+        if: inputs.previous-feed-artifact != ''
+        with:
+          name: ${{ inputs.previous-feed-artifact }}
+          path: previous
       - name: Resolve dependencies without generating APKs
         id: resolve
         env:
           GH_TOKEN: ${{ steps.access.outputs.token || github.token }}
           BUILDER_IMAGE: ${{ inputs.builder-image }}
+          PREVIOUS_FEED_ARTIFACT: ${{ inputs.previous-feed-artifact }}
         run: |
+          args=()
+          if [[ -n "$PREVIOUS_FEED_ARTIFACT" ]]; then
+            args+=(--previous-feed previous/apk-feed.tar.gz)
+          fi
           digest=$(python3 -B scripts/plan_dependencies.py \
             --sources selected/package-sources.json --builder-image "$BUILDER_IMAGE" \
-            --output dependency-plan.json)
+            --output dependency-plan.json "${args[@]}")
           printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
           {
             echo '## Review package dependencies before APK generation'

@@ -25,11 +25,21 @@ The source document has schema version 1 and these fields.
 
 Build artifact retrieval must verify the recorded checksums and provenance before
 producing this document. The planner validates the complete configured package
-inventory and repository identities. It checks merged provider PR ancestry using
-the existing feed resolver and uses Alpine to compare package versions. Historical
-provider versions preserve an earlier sufficient minimum when one is available.
-A prior main promotion is accepted only after the shared verifier proves its
-identical develop source and that source belongs to the selected history.
+inventory and repository identities. When the selection includes a previous
+signed feed, the planner verifies that exact bundle and uses its resolved
+dependency constraints as the baseline.
+
+A constraint carries forward when every previously approved PR on the edge
+still applies, the selected provider contains the prior provider source, and
+the selected version satisfies the recorded floor. Previous overrides and
+removed declarations require revalidation. New requirements use the baseline
+provider version if it already contains the PR, or the selected version if the
+PR arrived afterward. Without a usable provider baseline, historical releases
+can establish an earlier sufficient minimum.
+
+The planner resolves provider repositories concurrently with bounded workers.
+Git ancestry identifies the verified source and Alpine compares version
+floors. All results go into one complete dependency map for approval.
 
 ## Mutually dependent packages
 

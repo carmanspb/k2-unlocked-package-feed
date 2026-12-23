@@ -1,6 +1,9 @@
 """Resolve the complete package dependency map before APK generation."""
 
 import argparse
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from functools import cache
 import hashlib
 import json
 from pathlib import Path
@@ -72,32 +75,126 @@ def apply_overrides(dependencies, overrides, packages, compare):
     return original
 
 
-def plan(sources, projects, defaults, compare):
+def requirement_groups(requirements, projects):
+    groups = defaultdict(list)
+    for row in feed.effective_requirements(requirements):
+        repository, _, provider = row["provider"].partition("/")
+        consumer_repo, _, service = row["consumer"].partition("/")
+        consumer = feed.package_name(consumer_repo, service, projects)
+        if repository not in {feed.PLATFORM, feed.PACKAGE_FEED} or provider:
+            provider = feed.package_name(repository, provider, projects)
+        groups[(repository, consumer, provider)].append(row)
+    return groups
+
+
+def continuity(provider, selected, prior_sources, contains):
+    prior = prior_sources.get("packages", {}).get(provider, {})
+    source = prior.get("source_commit", "")
+    if (prior.get("repository") == selected["repository"] and SHA.fullmatch(source)
+            and contains(selected["repository"], source, selected["source_commit"])):
+        return prior
+    return None
+
+
+def retained_floor(consumer, provider, rows, previous_rows, manifest, selected, prior, compare):
+    if not prior or not previous_rows:
+        return "", rows
+    if consumer in manifest["candidate_sources"].get("dependency_overrides", {}):
+        return "", rows
+    # The stored floor is the maximum for this edge, so all old PRs must
+    # still apply before it can stand in for their individual checks.
+    before = {row["pull_request"] for row in previous_rows}
+    if not before <= {row["pull_request"] for row in rows}:
+        return "", rows
+    dependencies = manifest["packages"].get(consumer, {}).get("inputs", {}).get("dependencies", [])
+    prefix = provider + ">="
+    floors = [value.removeprefix(prefix) for value in dependencies if value.startswith(prefix)]
+    if len(floors) != 1 or compare(floors[0], feed.apk_version(selected["version"]) + "-r0") == ">":
+        return "", rows
+    return floors[0], [row for row in rows if row["pull_request"] not in before]
+
+
+def lowest_provider_version(provider, required_commit, selected, history, prior, contains, compare):
+    repo = selected["repository"]
+    version = feed.apk_version(selected["version"]) + "-r0"
+    if prior:
+        if contains(repo, required_commit, prior["source_commit"]):
+            floor = feed.apk_version(prior["version"]) + "-r0"
+            if compare(floor, version) != ">":
+                return floor
+        return version
+    minimum = version
+    for entry in history.get(provider, []):
+        commit = entry.get("source_commit", "")
+        if not SHA.fullmatch(commit):
+            raise ValueError(f"Invalid historical source for {provider}")
+        if contains(repo, required_commit, commit) and contains(repo, commit, selected["source_commit"]):
+            floor = feed.apk_version(entry["version"]) + "-r0"
+            if compare(floor, minimum) == "<":
+                minimum = floor
+    return minimum
+
+
+def merge_floors(dependencies, rows, compare):
+    for consumer, values in rows.items():
+        existing = {}
+        for value in dependencies[consumer]:
+            provider, _, floor = value.partition(">=")
+            existing[provider] = floor
+        for value in values:
+            provider, _, floor = value.partition(">=")
+            previous = existing.get(provider, "")
+            if not previous or (floor and compare(floor, previous) == ">"):
+                existing[provider] = floor
+        dependencies[consumer] = [f"{provider}>={floor}" if floor else provider
+                                  for provider, floor in sorted(existing.items())]
+
+
+def resolve_repository(groups, packages, sources, projects, manifest, previous, contains, compare):
+    prior_sources = manifest.get("candidate_sources", {})
+    pending = []
+    retained = defaultdict(list)
+    baselines = {}
+    for key, rows in groups:
+        _, consumer, provider = key
+        if provider in packages and consumer in packages:
+            selected = packages[provider]
+            if provider not in baselines:
+                baselines[provider] = continuity(provider, selected, prior_sources, contains)
+            floor, rows = retained_floor(consumer, provider, rows, previous.get(key, []),
+                                         manifest, selected, baselines[provider], compare)
+            if floor:
+                retained[consumer].append(f"{provider}>={floor}")
+        pending.extend(rows)
+
+    @cache
+    def minimum(provider, required_commit):
+        return lowest_provider_version(provider, required_commit, packages[provider],
+                                       sources.get("history", {}), baselines.get(provider), contains, compare)
+
+    resolved = feed.resolve_dependencies({}, packages, pending, sources["platform"]["source_commit"],
+                                         minimum, compare, contains_source=contains, projects=projects)
+    merge_floors(resolved, retained, compare)
+    return resolved
+
+
+def plan(sources, projects, defaults, compare, *, previous_manifest=None):
     packages = validate(sources, projects)
-    history = sources.get("history", {})
+    manifest = previous_manifest or {}
+    previous = requirement_groups(manifest.get("candidate_sources", {}).get("requires", []), projects)
+    repositories = defaultdict(list)
+    for key, rows in requirement_groups(sources["requires"], projects).items():
+        repositories[key[0]].append((key, rows))
 
-    def minimum_version(provider, required_commit):
-        selected = packages[provider]
-        repo = selected["repository"]
-        versions = {feed.apk_version(selected["version"]) + "-r0"}
-        for entry in history.get(provider, []):
-            commit = entry.get("source_commit", "")
-            if not SHA.fullmatch(commit):
-                raise ValueError(f"Invalid historical source for {provider}")
-            if (release_source_contains(repo, required_commit, commit)
-                    and release_source_contains(repo, commit, selected["source_commit"])):
-                versions.add(feed.apk_version(entry["version"]) + "-r0")
-        ordered = sorted(versions)
-        minimum = ordered[0]
-        for version in ordered[1:]:
-            if compare(version, minimum) == "<":
-                minimum = version
-        return minimum
-
-    dependencies = feed.resolve_dependencies(
-        defaults, packages, sources["requires"], sources["platform"]["source_commit"],
-        minimum_version, compare, contains_source=release_source_contains, projects=projects,
-    )
+    contains = cache(release_source_contains)
+    compare = cache(compare)
+    dependencies = feed.resolve_dependencies(defaults, packages, [], sources["platform"]["source_commit"],
+                                             None, compare, projects=projects)
+    with ThreadPoolExecutor(max_workers=4) as workers:
+        results = [workers.submit(resolve_repository, groups, packages, sources, projects, manifest,
+                                  previous, contains, compare) for _, groups in sorted(repositories.items())]
+        for result in results:
+            merge_floors(dependencies, result.result(), compare)
     original = apply_overrides(dependencies, sources.get("dependency_overrides", {}), packages, compare)
     canonical = json.dumps(sources, sort_keys=True, separators=(",", ":")).encode()
     result = {"schema_version": 1, "sources_sha256": hashlib.sha256(canonical).hexdigest(),
@@ -123,11 +220,21 @@ def verify(plan_record, sources, approved_digest):
         raise ValueError("Dependency approval does not match the selected build inputs")
 
 
+def read_baseline(sources, bundle):
+    if bundle is None:
+        return None
+    from handoff_candidate_feed import signed_manifest
+    if feed.digest(bundle) != sources.get("previous_feed", {}).get("sha256"):
+        raise ValueError("Prior dependency feed differs from the approved baseline")
+    return signed_manifest(bundle)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sources", type=Path, required=True)
     parser.add_argument("--builder-image", required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--previous-feed", type=Path)
     args = parser.parse_args()
     if not re.fullmatch(r"(?:docker.io/library/)?alpine@sha256:[0-9a-f]{64}", args.builder_image):
         parser.error("Use the pinned Alpine builder image selected for this feed")
@@ -138,6 +245,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
         def compare(left, right):
             return feed.docker(Path(directory), args.builder_image, "apk", "version", "--test", left, right)
-        result = plan(sources, projects, defaults, compare)
+        result = plan(sources, projects, defaults, compare,
+                      previous_manifest=read_baseline(sources, args.previous_feed))
     args.output.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
     print(plan_digest(result))

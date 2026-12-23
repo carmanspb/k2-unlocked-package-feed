@@ -4,6 +4,7 @@ import copy
 import importlib.util
 from pathlib import Path
 import sys
+from threading import Barrier
 import unittest
 from unittest.mock import patch
 
@@ -99,6 +100,78 @@ class DependencyPlanTests(unittest.TestCase):
                 patch.object(PLAN, "release_source_contains", return_value=True):
             result = PLAN.plan(data, PROJECTS, {}, lambda a, b: "<" if a < b else "=" if a == b else ">")
         self.assertEqual(result["dependencies"]["k2-unlocked-camera"], ["k2-unlocked-config>=1.0.0-r0"])
+
+    def signed_baseline(self, data):
+        prior = copy.deepcopy(data)
+        prior["packages"]["k2-unlocked-config"]["source_commit"] = "d" * 40
+        prior["packages"]["k2-unlocked-config"]["version"] = "1.1.0"
+        return {"candidate_sources": prior, "packages": {"k2-unlocked-camera": {
+            "inputs": {"dependencies": ["k2-unlocked-config>=1.0.0-r0"]}}}}
+
+    @staticmethod
+    def compare(left, right):
+        return "<" if left < right else ">" if left > right else "="
+
+    def test_carries_approved_floor_forward_without_rechecking_the_old_pr(self):
+        data = sources()
+        prior = self.signed_baseline(data)
+        with patch.object(PLAN.feed, "merged_commit") as merged, \
+                patch.object(PLAN, "release_source_contains", return_value=True) as ancestry:
+            result = PLAN.plan(data, PROJECTS, {}, self.compare, previous_manifest=prior)
+        self.assertEqual(result["dependencies"]["k2-unlocked-camera"], ["k2-unlocked-config>=1.0.0-r0"])
+        merged.assert_not_called()
+        ancestry.assert_called_once_with("carmanspb/k2-unlocked-config", "d" * 40, "b" * 40)
+
+    def test_new_requirement_resolves_from_the_baseline_without_scanning_older_history(self):
+        data = sources()
+        prior = self.signed_baseline(data)
+        data["history"] = {"k2-unlocked-config": [{"source_commit": "older", "version": "1.0.0"}]}
+        data["requires"].append({**data["requires"][0], "pull_request": 4})
+        with patch.object(PLAN.feed, "merged_commit", return_value="c" * 40) as merged, \
+                patch.object(PLAN, "release_source_contains", return_value=True):
+            result = PLAN.plan(data, PROJECTS, {}, self.compare, previous_manifest=prior)
+        merged.assert_called_once_with("carmanspb/k2-unlocked-config", 4)
+        self.assertEqual(result["dependencies"]["k2-unlocked-camera"], ["k2-unlocked-config>=1.1.0-r0"])
+
+    def test_diverged_provider_revalidates_the_original_requirement(self):
+        data = sources()
+        prior = self.signed_baseline(data)
+        with patch.object(PLAN.feed, "merged_commit", return_value="c" * 40), \
+                patch.object(PLAN, "release_source_contains", return_value=False):
+            with self.assertRaisesRegex(ValueError, "missing service change"):
+                PLAN.plan(data, PROJECTS, {}, self.compare, previous_manifest=prior)
+
+    def test_does_not_carry_forward_a_removed_requirement_or_a_prior_override(self):
+        for remove in (True, False):
+            with self.subTest(remove=remove):
+                data = sources()
+                prior = self.signed_baseline(data)
+                if remove:
+                    prior["candidate_sources"]["requires"].append({**data["requires"][0], "pull_request": 2})
+                else:
+                    prior["candidate_sources"]["dependency_overrides"] = {"k2-unlocked-camera": []}
+                with patch.object(PLAN.feed, "merged_commit", return_value="c" * 40) as merged, \
+                        patch.object(PLAN, "release_source_contains", return_value=True):
+                    PLAN.plan(data, PROJECTS, {}, self.compare, previous_manifest=prior)
+                merged.assert_called_once_with("carmanspb/k2-unlocked-config", 3)
+
+    def test_resolves_independent_provider_repositories_concurrently(self):
+        data = sources()
+        data["requires"].append({"consumer": "k2-unlocked-config",
+                                 "provider": "k2-unlocked-camera", "pull_request": 7})
+        workers = Barrier(2)
+
+        def merged_commit(repository, number):
+            workers.wait(timeout=3)
+            return "c" * 40
+
+        with patch.object(PLAN.feed, "merged_commit", side_effect=merged_commit), \
+                patch.object(PLAN, "release_source_contains", return_value=True):
+            result = PLAN.plan(data, PROJECTS, {}, self.compare)
+        self.assertEqual(result["dependencies"], {
+            "k2-unlocked-camera": ["k2-unlocked-config>=1.2.0-r0"],
+            "k2-unlocked-config": ["k2-unlocked-camera>=1.2.0-r0"],
+        })
 
     def test_source_or_artifact_changes_invalidate_approval(self):
         data = sources()
