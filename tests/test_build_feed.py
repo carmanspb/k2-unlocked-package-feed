@@ -57,6 +57,28 @@ class FeedTests(unittest.TestCase):
         self.assertEqual(files['k2-print-watch.init'], '/etc/init.d/k2-print-watch')
         self.assertFalse(any(path.endswith(('.pt', '.bin', '.param')) for path in files))
 
+    def test_print_watch_payloads_accept_nv12_only_and_preserve_legacy_notice(self):
+        import io
+        import tomllib
+        layout = tomllib.loads((SCRIPT.parents[1] / 'config/package-layouts.toml').read_text())['packages']['k2-print-watch']
+        names = ['k2-print-watch', 'k2-print-watch.init', 'print-watch.cfg', 'runner', 'ncnn-LICENSE.txt']
+        for legacy_jpeg in (False, True):
+            with self.subTest(legacy_jpeg=legacy_jpeg), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                archive = root / 'service.tar.gz'
+                with tarfile.open(archive, 'w:gz') as stream:
+                    for name in names + (['libjpeg-turbo-LICENSE.md'] if legacy_jpeg else []):
+                        data = ('fixture ' + name).encode()
+                        member = tarfile.TarInfo(name)
+                        member.size = len(data)
+                        stream.addfile(member, io.BytesIO(data))
+                payload = root / 'payload'
+                FEED.install_payload(archive, payload, layout)
+                notices = payload / 'usr/share/licenses/k2-print-watch'
+                self.assertTrue((notices / 'ncnn-LICENSE.txt').is_file())
+                self.assertEqual((notices / 'libjpeg-turbo-LICENSE.md').is_file(), legacy_jpeg)
+                self.assertTrue((payload / 'usr/lib/k2-unlocked/print-watch/runner').is_file())
+
     def test_print_watch_requires_both_models(self):
         import tomllib
         path = SCRIPT.parents[1] / "config/dependencies/defaults.toml"
@@ -667,6 +689,23 @@ EOF
             self.assertEqual((output / "usr/sbin/service").stat().st_mode & 0o777, 0o755)
             self.assertEqual((output / "var/www/application/assets/app.js").read_text(), "javascript")
             self.assertEqual((output / "var/www/application/index.html").read_text(), "index")
+
+    def test_optional_files_do_not_relax_required_or_unmapped_payload_checks(self):
+        cases = [({'files': {'required': '/required'}, 'optional_files': {'notice': '/notice'}},
+                  'Missing mapped payload'),
+                 ({'optional_files': {'notice': '/notice'}}, 'Unmapped payload files'),
+                 ({'files': {'service': '/service'}, 'optional_files': {'../notice': '/notice'}},
+                  'Invalid installation mapping')]
+        for layout, error in cases:
+            with self.subTest(error=error), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                source = root / 'service'
+                source.write_bytes(b'fixture')
+                archive = root / 'payload.tar.gz'
+                with tarfile.open(archive, 'w:gz') as stream:
+                    stream.add(source, arcname='service')
+                with self.assertRaisesRegex(ValueError, error):
+                    FEED.install_payload(archive, root / 'output', layout)
 
     def test_installed_rootfs_paths_are_not_implicit_sources(self):
         with tempfile.TemporaryDirectory() as temp:
