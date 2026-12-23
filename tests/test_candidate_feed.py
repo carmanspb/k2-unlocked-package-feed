@@ -58,6 +58,21 @@ class CandidateFeedTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'differs'):
                 FEED.approved_candidate_dependencies(plan, changed, digest)
 
+    def test_stable_sources_keep_major_scope_and_testing_sources_use_exact_platform(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive = root / 'rootfs.tar'
+            archive.write_bytes(b'platform')
+            for channel in ('stable', 'alpha', 'beta'):
+                selection = {'schema_version': 1, 'channel': channel,
+                             'platform': {'version': '1.0.0'}, 'components': {'services': {}}}
+                with self.subTest(channel=channel), \
+                        patch.object(FEED, 'candidate_platform', return_value=({}, 'a' * 40, archive)), \
+                        patch.object(FEED, 'candidate_components', return_value=({'k2-system': {}}, [], {}, {})):
+                    prepared = FEED.prepare_candidate_inputs(selection, {'services': {}}, root)
+                self.assertEqual(prepared['sources'].get('repository_scope', 'major'),
+                                 'major' if channel == 'stable' else 'platform')
+
     def test_complete_selection_is_required_before_downloads(self):
         selection = {'schema_version': 1, 'channel': 'alpha',
                      'platform': {'version': '1.0.0'}, 'components': {}}
