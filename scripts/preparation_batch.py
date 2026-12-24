@@ -98,6 +98,7 @@ def poll(receipts, *, deadline_seconds, interval_seconds=20, now=time.monotonic,
     deadline = now() + deadline_seconds
     pending = dict(receipts)
     while pending:
+        failures = []
         for repository, receipt in list(pending.items()):
             try:
                 run = api(receipt['repository'], f"actions/runs/{receipt['run_id']}")
@@ -107,8 +108,11 @@ def poll(receipts, *, deadline_seconds, interval_seconds=20, now=time.monotonic,
                 continue
             if run['status'] == 'completed':
                 if run['conclusion'] != 'success':
-                    raise ValueError(f"Preparation {run['conclusion']}: {receipt['url']}")
+                    failures.append(f"Preparation {run['conclusion']}: {receipt['url']}")
                 del pending[repository]
+        if failures:
+            outstanding = [f"Still pending: {item['url']}" for item in pending.values()]
+            raise ValueError('\n'.join(failures + outstanding))
         if not pending:
             return True
         remaining = deadline - now()

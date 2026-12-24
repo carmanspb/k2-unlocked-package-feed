@@ -26,6 +26,15 @@ caller. The linked action definition lists its inputs, outputs and defaults.
 | [release-notes](../../.github/actions/release-notes/action.yml) | Generate the shared categorized release notes from merged PR titles. Uses the common [template](../../.github/actions/release-notes/template.md), not labels. |
 | [dispatch-workflow](../../.github/actions/dispatch-workflow/action.yml) | Start a selected workflow and preserve its exact native run identity and dispatch receipt. Used by release orchestration and Feed integration. |
 
+### Recover a stable component
+
+A forced build still restores an exact pending stable draft. The component
+checks the tag, canonical source, input identity, payload and required assets
+before staging the original bytes and release notes. A mismatch stops the
+job. The preparation summary records draft recovery separately from ordinary
+payload reuse. Batch errors list failures and outstanding runs observed in
+the same polling pass.
+
 ### Reuse an action
 
 An action caller identifies the shared action and a specific approved revision:
