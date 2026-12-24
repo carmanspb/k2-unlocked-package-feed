@@ -306,13 +306,14 @@ jobs:
           RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
           RELEASE_REQUIRED: ${{ needs.resolve.outputs.release-required }}
           REUSED: ${{ needs.resolve.outputs.reused }}
+          RECOVERED_DRAFT: ${{ needs.resolve.outputs.pending-draft }}
           REQUEST_ID: ${{ inputs.request_id }}
         run: |
           python3 - <<'PY'
           import os
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as report:
               for label, key in [('Version', 'RELEASE_TAG'), ('New release required', 'RELEASE_REQUIRED'),
-                                 ('Reused payload', 'REUSED'), ('Request', 'REQUEST_ID')]:
+                                 ('Recovered stable draft', 'RECOVERED_DRAFT'), ('Reused payload', 'REUSED'), ('Request', 'REQUEST_ID')]:
                   report.write(f'{label}: `{os.environ[key]}`\n\n')
           PY
 

@@ -281,6 +281,26 @@ class CandidateTests(unittest.TestCase):
         self.assertEqual(provenance['release_notes'], 'Original notes')
         self.assertEqual((self.root / 'restored/component.tar.gz').read_bytes(), payload)
 
+    def test_pending_draft_can_be_beyond_first_page(self):
+        draft = {'tag_name': 'v1.0.0'}
+        pages = iter([[{'tag_name': 'v2.0.0'}] * 100, [draft]])
+        self.assertEqual(candidate.matching_releases('owner/repo', 'v1.0.0', lambda *_: next(pages)), [draft])
+
+    def test_force_recovers_only_a_verified_pending_draft(self):
+        args = ('owner/repo', self.source, 'v1.0.0', 'example', 'noarch',
+                self.identity, self.root / 'restored')
+        with patch.object(candidate, 'restore_release', return_value={'release_id': 77}) as restore:
+            record = candidate.restore_selected(*args, changed=True, force=True, pending=True)
+            restore.assert_called_once_with(*args, pending=True)
+            self.assertTrue(candidate.reuse_payload(record, force=True, pending=True))
+            self.assertFalse(candidate.reuse_payload(record, force=True, pending=False))
+            self.assertIsNone(candidate.restore_selected(*args, changed=True, force=True))
+            restore.side_effect = ValueError('source mismatch')
+            with self.assertRaisesRegex(ValueError, 'source mismatch'):
+                candidate.restore_selected(*args, changed=True, force=True, pending=True)
+        with self.assertRaisesRegex(ValueError, 'verified provenance'):
+            candidate.reuse_payload(None, force=True, pending=True)
+
     def test_pending_stable_draft_restores_exact_candidate_files(self):
         archive, _, _ = self.artifact()
         with zipfile.ZipFile(archive) as bundle:
