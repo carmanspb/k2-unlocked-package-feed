@@ -49,6 +49,9 @@ def validate(repository, pr, projects, provider):
 
 
 def status(repository, head, state, description):
+    # Read-only PR jobs report their own conclusion on GitHub's merge ref.
+    if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
+        return
     github(
         "--method", "POST", f"repos/{repository}/statuses/{head}",
         "-f", f"context={CONTEXT}", "-f", f"state={state}",

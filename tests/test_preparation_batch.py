@@ -138,6 +138,15 @@ class PreparationBatchTests(unittest.TestCase):
                                        sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds)))
             post.assert_not_called()
 
+    def test_poll_reports_all_observed_failures_and_outstanding_runs(self):
+        receipts = {name: dict(RECEIPT, url=name) for name in ('camera', 'config', 'platform')}
+        runs = [dict(RUN, conclusion='failure'), dict(RUN, conclusion='cancelled'),
+                dict(RUN, status='in_progress', conclusion=None)]
+        with patch.object(BATCH, 'api', side_effect=runs), self.assertRaises(ValueError) as error:
+            BATCH.poll(receipts, deadline_seconds=10)
+        self.assertEqual(str(error.exception).splitlines(), [
+            'Preparation failure: camera', 'Preparation cancelled: config', 'Still pending: platform'])
+
     def test_failed_source_run_is_reported_without_restart(self):
         with patch.object(BATCH, 'api', return_value={**RUN, 'conclusion': 'cancelled'}), \
                 patch.object(BATCH, 'dispatch') as post, self.assertRaisesRegex(ValueError, 'cancelled'):

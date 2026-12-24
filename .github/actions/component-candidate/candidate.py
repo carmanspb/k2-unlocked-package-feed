@@ -199,13 +199,23 @@ def write_reused_metadata(destination, metadata, notes, repository, source, vers
     (destination / 'release-notes.md').write_text(notes)
 
 
+def matching_releases(repository, version, request):
+    matches = []
+    for page in range(1, 101):
+        suffix = '' if page == 1 else f'&page={page}'
+        rows = request(repository, 'releases?per_page=100' + suffix)
+        matches.extend(row for row in rows if row['tag_name'] == version)
+        if len(rows) < 100:
+            return matches
+    raise ValueError('Release listing exceeded the pagination limit')
+
+
 def restore_release(repository, source, version, package, architecture, identity, destination, request=api, *, pending=False):
     try:
         release = request(repository, f'releases/tags/{version}')
     except subprocess.CalledProcessError:
         # GitHub's tag endpoint cannot find an unpublished draft without a Git tag.
-        matches = [release for release in request(repository, 'releases?per_page=100')
-                   if release['tag_name'] == version]
+        matches = matching_releases(repository, version, request)
         if len(matches) != 1:
             raise ValueError('Expected one exact existing channel release')
         release = matches[0]
@@ -249,7 +259,8 @@ def restore_release(repository, source, version, package, architecture, identity
                 raise ValueError('Additional published payload checksum mismatch')
             (staging / extra).write_bytes(extra_path.read_bytes())
         if pending:
-            if (not release['draft'] or release['prerelease'] or original != source
+            if (not release['draft'] or release['prerelease'] or release['target_commitish'] != source
+                    or original != source
                     or manifest.get('release_required') is not True or manifest.get('input_sha256') != identity):
                 raise ValueError('Pending stable draft differs from the selected exact source')
             expected = {name, *retained_web_assets(repository, additional_assets(manifest)), 'component-manifest.json',
@@ -379,10 +390,14 @@ def finalize(destination, repository, source, version, package, architecture, id
     (destination / 'component-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
 
 
+def reuse_payload(provenance, force, pending):
+    if pending and not provenance:
+        raise ValueError('A pending stable draft requires verified provenance')
+    return provenance is not None and (pending or not force)
+
+
 def restore_selected(repository, source, version, package, architecture, identity, destination, changed, force, *, pending=False):
     if pending:
-        if force:
-            raise ValueError('Do not force-rebuild an already preserved stable draft')
         return restore_release(repository, source, version, package, architecture, identity, destination, pending=True)
     if force and changed:
         return None
@@ -472,7 +487,10 @@ def main():
         destination.mkdir(parents=True, exist_ok=True)
         state.write_text(json.dumps(provenance or {}))
         with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-            reused = provenance is not None and os.environ['CANDIDATE_FORCE'] != 'true'
+            pending = os.environ.get('CANDIDATE_PENDING_DRAFT') == 'true'
+            reused = reuse_payload(provenance, os.environ['CANDIDATE_FORCE'] == 'true', pending)
+            if pending:
+                print('Restored exact stable draft after verification. Preserved payload and edited notes.')
             output.write(f'reused={str(reused).lower()}\ninput-sha256={identity}\n')
     elif os.environ['CANDIDATE_MODE'] == 'finalize':
         provenance = json.loads(state.read_text())
