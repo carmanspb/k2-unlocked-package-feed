@@ -213,8 +213,17 @@ def install_payload(archive, destination, layout):
             raise ValueError(f"Unmapped payload files: {', '.join(map(str, sorted(unmapped)))}")
 
 
-def write_component_version(payload, layout, version):
-    """Record the component release version, not the packaging revision."""
+def write_component_version(payload, layout, name, component_version, package_version):
+    """Bind the release version to this installed APK, including revision-only updates."""
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name):
+        raise ValueError(f"Invalid version marker package name: {name}")
+    directory = payload / "usr/share/k2-unlocked/versions"
+    directory.mkdir(parents=True, exist_ok=True)
+    with (directory / f"{name}.json").open("x") as marker:
+        json.dump({"component_version": component_version, "apk_version": package_version}, marker)
+        marker.write("\n")
+
+    # Preserve the existing Alpine-formatted marker for settings provisioning.
     if "version_file" not in layout:
         return
     path = Path(layout["version_file"])
@@ -223,7 +232,7 @@ def write_component_version(payload, layout, version):
     output = payload / path.relative_to("/")
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("x") as marker:
-        marker.write(version + "\n")
+        marker.write(apk_version(component_version) + "\n")
 
 
 def write_settings_manifest(payload, layout):
@@ -952,7 +961,7 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
                     raise ValueError("Previous feed package checksum mismatch")
         (work / "payload").mkdir()
 
-        def package(name, service, version, package_version, inputs):
+        def package(name, service, package_version, inputs):
             repo = service["repository"]
             asset = f"{name}-{package_version}.apk"
             if candidate and name in prepared['payloads']:
@@ -964,7 +973,7 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
                 archive = download(repo, source_release, service["asset"], work / "sources" / name, service["sha256"])
             payload = work / "payload" / name
             install_payload(archive, payload, layouts[name])
-            write_component_version(payload, layouts[name], version)
+            write_component_version(payload, layouts[name], name, service["version"], package_version)
             write_settings_manifest(payload, layouts[name])
             build_package(work, image, name, package_version, payload, dependencies[name], folder / asset,
                           layouts[name].get("restart_services", []),
@@ -988,7 +997,7 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
             repo = service["repository"]
             inputs = {"source_sha256": service["sha256"], "dependencies": dependencies[name],
                       "architecture": service["architecture"], "license": service["license"],
-                      "source_repository": repo,
+                      "source_repository": repo, "component_version": service["version"],
                       "version": version, "recipe": current_recipe.fingerprint(layouts[name]), "builder": image,
                       "layout": layouts[name]}
             prior = prior_packages.get(name, {})
@@ -1032,7 +1041,7 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
                 if prior["inputs"]["version"] == version:
                     revision = int(previous_version.rsplit("-r", 1)[1]) + 1
             package_version = f"{version}-r{revision}"
-            builds[name] = workers.submit(package, name, service, version, package_version, inputs)
+            builds[name] = workers.submit(package, name, service, package_version, inputs)
         for name, build in builds.items():
             packages[name] = build.result()
         index_packages(work, image, folder)

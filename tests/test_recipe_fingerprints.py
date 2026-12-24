@@ -28,6 +28,11 @@ class RecipeFingerprintTests(unittest.TestCase):
         layout = {'restart_services': ['k2-system']}
         self.assertNotEqual(original.fingerprint(layout), changed.fingerprint(layout))
 
+    def test_component_metadata_is_part_of_every_recipe(self):
+        changed = Recipe(SOURCE.replace(b'"component_version": component_version',
+                                        b'"release_version": component_version'))
+        self.assertNotEqual(Recipe(SOURCE).fingerprint({}), changed.fingerprint({}))
+
     def test_settings_change_affects_only_packages_with_settings_scope(self):
         original = Recipe(SOURCE)
         changed = Recipe(SOURCE.replace(b'indent=2)', b'indent=4)', 1))

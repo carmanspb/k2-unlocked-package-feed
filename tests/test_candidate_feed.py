@@ -276,6 +276,7 @@ class CandidateFeedTests(unittest.TestCase):
                            'inputs': {'source_sha256': FEED.digest(archive), 'dependencies': [],
                                       'architecture': 'armv7', 'license': 'MIT',
                                       'source_repository': 'owner/services', 'version': '1.0.0_alpha1',
+                                      'component_version': '1.0.0-alpha.1',
                                       'recipe': (FEED.Recipe(legacy_source).digest if legacy else FEED.Recipe(SCRIPT.read_bytes()).fingerprint(layout['k2-system'])), 'builder': 'alpine@sha256:' + 'c' * 64,
                                       'layout': layout['k2-system']}}
             prior_manifest = {'signed': True, 'platform_version': '0.9.0' if old_major else '1.0.0-alpha.1',

@@ -292,6 +292,40 @@ class FeedTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(result.stdout.splitlines(), expected)
 
+    def test_all_packages_ship_component_identity_independent_of_revision(self):
+        for apk in ("1.2.3_beta1-r0", "1.2.3_beta1-r4"):
+            with self.subTest(apk=apk), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                FEED.write_component_version(root, {}, "k2-demo", "1.2.3-beta.1", apk)
+                marker = root / "usr/share/k2-unlocked/versions/k2-demo.json"
+                self.assertEqual(json.loads(marker.read_text()), {
+                    "component_version": "1.2.3-beta.1", "apk_version": apk})
+                with self.assertRaises(FileExistsError):
+                    FEED.write_component_version(root, {}, "k2-demo", "1.2.3-beta.1", apk)
+
+    @unittest.skipUnless(os.environ.get("K2_TEST_APK_TRANSACTION"), "requires Docker")
+    def test_apk_revision_upgrade_refreshes_component_marker_without_base_changes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            image = "alpine:3.25"
+            architecture = FEED.docker(root, image, "apk", "--print-arch")
+            for apk in ("1.2.3-r0", "1.2.3-r1"):
+                payload = root / apk
+                FEED.write_component_version(payload, {}, "k2-demo", "1.2.3", apk)
+                FEED.build_package(root, image, "k2-demo", apk, payload, [],
+                                   root / f"{apk}.apk", architecture=architecture)
+            FEED.docker(root, image, "sh", "-ec", """
+                apk --repositories-file /dev/null --no-network info -v | sort > /tmp/base
+                for apk in 1.2.3-r0 1.2.3-r1; do
+                    apk --repositories-file /dev/null --allow-untrusted --no-network add "/work/$apk.apk"
+                    cmp /usr/share/k2-unlocked/versions/k2-demo.json \
+                        "/work/$apk/usr/share/k2-unlocked/versions/k2-demo.json"
+                    apk --repositories-file /dev/null --no-network info -v | grep -v '^k2-demo-' | sort | diff /tmp/base -
+                done
+                apk --no-network del k2-demo
+                test ! -e /usr/share/k2-unlocked/versions/k2-demo.json
+            """)
+
     def test_config_component_version_and_activation_order(self):
         import tomllib
 
@@ -301,7 +335,7 @@ class FeedTests(unittest.TestCase):
             root = Path(temp)
             payload = root / "payload"
             payload.mkdir()
-            FEED.write_component_version(payload, layout, "1.2.3_alpha1")
+            FEED.write_component_version(payload, layout, "k2-unlocked-config", "1.2.3-alpha.1", "1.2.3_alpha1-r2")
             marker = payload / "etc/k2-unlocked/defaults/config-version"
             self.assertEqual(marker.read_text(), "1.2.3_alpha1\n")
             FEED.restart_hook(root, "k2-unlocked-config", "1.2.3_alpha1-r2", payload,
@@ -394,7 +428,7 @@ class FeedTests(unittest.TestCase):
                 for version in ("1.0.0", "1.1.0"):
                     payload = root / version
                     payload.mkdir()
-                    FEED.write_component_version(payload, layout, version)
+                    FEED.write_component_version(payload, layout, "k2-unlocked-config", version, version + "-r0")
                     FEED.build_package(root, image, "k2-unlocked-config", version + "-r0",
                                        payload, [], root / f"config-{version}.apk",
                                        ["k2-application-settings", "k2-klipper"], fail_fast=True)
