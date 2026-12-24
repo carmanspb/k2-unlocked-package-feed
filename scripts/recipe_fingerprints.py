@@ -6,9 +6,8 @@ import json
 import re
 
 LEGACY = re.compile(r'[0-9a-f]{64}')
-ALWAYS = ('run', 'docker', 'install_payload', 'build_package')
+ALWAYS = ('run', 'docker', 'install_payload', 'write_component_version', 'build_package')
 OPTIONAL = (
-    ('write_component_version', lambda layout: 'version_file' in layout),
     ('write_settings_manifest', lambda layout: bool(layout.get('settings_scope'))),
     ('restart_hook', lambda layout: bool(layout.get('restart_services') or layout.get('settings_scope'))),
 )

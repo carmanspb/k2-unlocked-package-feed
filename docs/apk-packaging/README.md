@@ -110,7 +110,10 @@ installation and upgrades from the preceding package versions.
 
 ## Version packages and reuse unchanged APKs
 
-The component version and APK packaging revision serve different purposes.
+Each APK installs `/usr/share/k2-unlocked/versions/<package>.json`. The
+`component_version` field comes from the component or service manifest.
+Use it for display when `apk_version` matches the installed APK version.
+APK still uses the complete version for dependencies and upgrades.
 
 | Component release tag | APK version |
 | --- | --- |
