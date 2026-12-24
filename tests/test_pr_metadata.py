@@ -2,10 +2,10 @@ from pathlib import Path
 import sys
 import tomllib
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from check_pr_metadata import PROJECTS, validate
+from check_pr_metadata import PROJECTS, validate, status
 
 
 class PRMetadataTests(unittest.TestCase):
@@ -21,6 +21,11 @@ class PRMetadataTests(unittest.TestCase):
         self.repo = "carmanspb/k2-unlocked-print-watch"
         self.validate(body="Requires: k2-unlocked-print-watch/k2-print-watch-model-failed-print -> k2-unlocked-platform-services/k2-print-watch#1")
         self.provider.assert_called_once_with("carmanspb/k2-unlocked-platform-services", 1)
+
+    def test_read_only_pull_request_does_not_post_status(self):
+        with patch.dict("os.environ", GITHUB_EVENT_NAME="pull_request"), patch("check_pr_metadata.github") as api:
+            status(self.repo, "head", "success", "validated")
+            api.assert_not_called()
 
     def test_dependency_is_optional(self):
         self.validate()
