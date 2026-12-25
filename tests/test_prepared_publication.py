@@ -340,6 +340,49 @@ class PreparedPublicationTests(unittest.TestCase):
         self.publish(receipt)
         self.assertEqual(len(self.commands), before)
 
+    def test_retry_keeps_withdrawn_components_private_and_requires_exact_tags_and_assets(self):
+        self.channel = 'stable'
+        self.fixture()
+        receipt = self.verify()
+        self.publish(receipt)
+        self.commands.clear()
+        for release in self.releases.values():
+            release.update(draft=True, published_at='2026-12-24T21:44:50Z')
+        original = deepcopy(self.releases)
+        self.publish(receipt)
+        self.assertEqual(self.releases, original)
+        self.assertFalse(self.commands)
+        key = ('carmanspb/' + CAMERA, 'v1.2.3')
+        draft = self.releases[key]
+        asset = draft['assets'].pop()
+        with self.assertRaisesRegex(ValueError, 'lacks approved'):
+            self.publish(receipt)
+        draft['assets'].append(asset)
+        asset['digest'] = 'sha256:' + 'f' * 64
+        with self.assertRaisesRegex(ValueError, 'assets differ'):
+            self.publish(receipt)
+        self.releases = original
+        del self.tags[key]
+        with self.assertRaisesRegex(ValueError, 'missing.*tag'):
+            self.publish(receipt)
+        self.assertFalse(self.commands)
+
+    def test_withdrawn_feed_and_distribution_tags_require_new_releases(self):
+        self.channel = 'stable'
+        self.fixture()
+        receipt = self.verify()
+        for repository in (gate.FEED, gate.DISTRIBUTION):
+            record = deepcopy(receipt['releases'][0])
+            record['repository'] = repository
+            selected = {'schema_version': 1, 'releases': [record]}
+            self.publish(selected)
+            draft = self.releases[repository, record['tag']]
+            draft.update(draft=True, published_at='2026-12-24T21:44:50Z')
+            self.commands.clear()
+            with self.assertRaisesRegex(ValueError, 'Refusing to reopen'):
+                self.publish(selected)
+            self.assertFalse(self.commands)
+
     def test_recovered_model_keeps_draft_tag_and_new_workflow_identity(self):
         self.channel = 'stable'
         project = dict(self.config[CAMERA], payload_paths=['models/bed', '.github/actions/shared'])

@@ -202,14 +202,22 @@ def public_checksums(repository, checksums):
     return {name: checksum for name, checksum in checksums.items() if not internal_only(repository, name)}
 
 
+def withdrawn(release):
+    # A release converted back to a draft retains its original publication time.
+    return release is not None and release['draft'] and bool(release.get('published_at'))
+
+
 def preflight(record, release_id=None):
     assets = Path(record['assets'])
     actual = {path.name: candidates.digest(path) for path in assets.iterdir()}
     if actual != record['checksums']:
         raise ValueError('Verified prepared assets changed before publication')
+    missing = []
     for tag, source in record['tags'].items():
         previous = existing_tag(record['repository'], tag)
-        if previous is not None and previous != source:
+        if previous is None:
+            missing.append(tag)
+        elif previous != source:
             raise ValueError('Existing tag identifies another canonical source')
     release = (existing_release(record['repository'], record['tag']) if release_id is None
                else candidates.github_json(record['repository'], f'releases/{release_id}'))
@@ -225,7 +233,12 @@ def preflight(record, release_id=None):
             raise ValueError('Existing release differs from the approved prepared candidate')
         if any(expected.get(name) != checksum for name, checksum in remote.items()):
             raise ValueError('Existing release assets differ from the approved prepared bytes')
-        if not release['draft'] and remote != expected:
+        if withdrawn(release):
+            if repository in {gate.DISTRIBUTION, gate.FEED}:
+                raise ValueError(f"Refusing to reopen withdrawn release {repository}@{record['tag']}")
+            if missing:
+                raise ValueError(f"Withdrawn component {repository} is missing approved tags {missing}")
+        if (not release['draft'] or withdrawn(release)) and remote != expected:
             raise ValueError('Published release lacks approved prepared assets')
     return release
 
@@ -238,6 +251,8 @@ def ensure_tags(record):
 
 
 def upload_release_assets(record, release):
+    if withdrawn(release):
+        return release
     repository, tag = record['repository'], record['tag']
     if release is None:
         payload = {'tag_name': tag, 'name': tag, 'target_commitish': record['tags'][tag],
@@ -257,7 +272,7 @@ def upload_release_assets(record, release):
     expected = {name: 'sha256:' + checksum for name, checksum in public_checksums(repository, record['checksums']).items()}
     if {asset['name']: asset['digest'] for asset in checked['assets'] if not internal_only(repository, asset['name'])} != expected:
         raise ValueError('Uploaded release does not contain the exact prepared asset set')
-    if checked['draft']:
+    if checked['draft'] and not withdrawn(checked):
         for asset in checked['assets']:
             if internal_only(repository, asset['name']):
                 subprocess.run(['gh', 'api', '--method', 'DELETE',
@@ -266,10 +281,13 @@ def upload_release_assets(record, release):
 
 
 def publish_one(record, release):
+    if withdrawn(release):
+        print(f"Preserved withdrawn component {record['repository']}@{record['tag']}")
+        return
     ensure_tags(record)
     checked = upload_release_assets(record, release)
     repository, release_id = record['repository'], checked['id']
-    if record['channel'] == 'stable' and checked['draft']:
+    if record['channel'] == 'stable' and checked['draft'] and not withdrawn(checked):
         subprocess.run(['gh', 'api', '--method', 'PATCH', f'repos/{repository}/releases/{release_id}', '--input', '-'],
                        input=json.dumps({'draft': False}), text=True, check=True)
 

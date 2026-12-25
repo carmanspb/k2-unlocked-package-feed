@@ -27,6 +27,17 @@ def sources():
 
 
 class DependencyPlanTests(unittest.TestCase):
+    def test_rebuilt_stable_rootfs_is_rejected_before_dependency_approval(self):
+        data = sources()
+        data["requires"] = []
+        previous = {"platform_version": "1.0.0", "platform_rootfs_sha256": "2" * 64}
+        with self.assertRaisesRegex(ValueError, "Platform 1.0.0.*expected " + "2" * 64 + ".*actual " + "1" * 64):
+            PLAN.plan(data, PROJECTS, {}, self.compare, previous_manifest=previous)
+        data["platform"]["sha256"] = "2" * 64
+        PLAN.plan(data, PROJECTS, {}, self.compare, previous_manifest=previous)
+        data["platform"].update(version="1.0.1", sha256="3" * 64)
+        PLAN.plan(data, PROJECTS, {}, self.compare, previous_manifest=previous)
+
     def test_platform_upgrade_is_reviewed_and_selected_platform_must_contain_pr(self):
         data = sources()
         data['repository_scope'] = 'platform'

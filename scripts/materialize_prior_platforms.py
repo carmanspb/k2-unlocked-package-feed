@@ -1,4 +1,4 @@
-"""Recover earlier validated prerelease rootfs assets for APK compatibility checks."""
+"""Recover earlier validated Platform rootfs assets for APK compatibility checks."""
 
 import argparse
 import json
@@ -7,10 +7,10 @@ from pathlib import Path
 import re
 import tarfile
 
-from build_feed import digest, download, release_commit, releases
+from build_feed import digest, download, platform_checksums, release_commit, releases
+from materialize_platform_baseline import VERSION
 
 REPOSITORY = 'carmanspb/k2-unlocked-platform'
-PRERELEASE = re.compile(r'[0-9]+\.[0-9]+\.[0-9]+-(?:alpha|beta|pre|rc)\.?[1-9][0-9]*')
 SHA = re.compile(r'[0-9a-f]{40}')
 HASH = re.compile(r'[0-9a-f]{64}')
 
@@ -31,19 +31,23 @@ def prior_bases(selection, bundle):
     selected = selection['platform']['version']
     if manifest['platform_version'].split('.')[0] != selected.split('.')[0]:
         return {}
-    compatible = manifest.get('compatible_platforms', {
-        manifest['platform_version']: manifest['platform_rootfs_sha256']})
-    return {version: checksum for version, checksum in compatible.items()
-            if version != selected and PRERELEASE.fullmatch(version)}
+    return {version: checksum for version, checksum in platform_checksums(manifest).items()
+            if version != selected}
+
+
+def unpublished_bases(bases):
+    # Published roots are already checked in the read-only APK build.
+    published = {record['tag_name'] for record in releases(REPOSITORY) if not record['draft']} if bases else set()
+    return {version: checksum for version, checksum in bases.items() if 'v' + version not in published}
 
 
 def materialize(bases, destination):
     records = releases(REPOSITORY) if bases else []
     for version, checksum in sorted(bases.items()):
-        if not PRERELEASE.fullmatch(version) or not HASH.fullmatch(checksum):
+        if not VERSION.fullmatch(version) or not HASH.fullmatch(checksum):
             raise ValueError('Invalid previously validated Platform identity')
         matches = [record for record in records if record['tag_name'] == 'v' + version
-                   and record['prerelease']]
+                   and record['prerelease'] == ('-' in version)]
         if len(matches) != 1:
             raise ValueError(f'Previously validated Platform {version} requires its exact durable release')
         record, = matches
@@ -68,7 +72,7 @@ def materialize(bases, destination):
 
 
 def staged_base(root, version, checksum):
-    if not PRERELEASE.fullmatch(version) or not HASH.fullmatch(checksum):
+    if not VERSION.fullmatch(version) or not HASH.fullmatch(checksum):
         raise ValueError('Invalid previously validated Platform identity')
     folder = root / version
     archive = folder / 'rootfs.tar'
@@ -88,7 +92,7 @@ if __name__ == '__main__':
     parser.add_argument('--previous-bundle', type=Path, required=True)
     parser.add_argument('--output', type=Path)
     args = parser.parse_args()
-    bases = prior_bases(json.loads(args.selection.read_text()), args.previous_bundle)
+    bases = unpublished_bases(prior_bases(json.loads(args.selection.read_text()), args.previous_bundle))
     if args.mode == 'probe':
         with Path(os.environ['GITHUB_OUTPUT']).open('a') as output:
             output.write(f'required={str(bool(bases)).lower()}\n')
