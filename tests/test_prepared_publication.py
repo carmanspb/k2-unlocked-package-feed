@@ -340,6 +340,37 @@ class PreparedPublicationTests(unittest.TestCase):
         self.publish(receipt)
         self.assertEqual(len(self.commands), before)
 
+    def test_recovered_model_keeps_draft_tag_and_new_workflow_identity(self):
+        self.channel = 'stable'
+        project = dict(self.config[CAMERA], payload_paths=['models/bed', '.github/actions/shared'])
+        source, packages = self.component()
+        source['source_commit'] = '3' * 40
+        selection = {'components': {CAMERA: source}, 'channel': 'stable'}
+        feed = {'candidate_sources': {'packages': packages}}
+        path = self.root / '201.zip'
+        with zipfile.ZipFile(path) as archive:
+            files = {name: archive.read(name) for name in archive.namelist()}
+        manifest = json.loads(files['component-manifest.json'])
+        manifest['input_sha256'] = 'a' * 64
+        files['component-manifest.json'] = encoded(manifest)
+        with zipfile.ZipFile(path, 'w') as archive:
+            for name, data in files.items():
+                archive.writestr(name, data)
+        source['sha256'] = candidates.digest(path)
+        comparison = {'status': 'ahead', 'files': [{'filename': 'models/other/tool.py'}]}
+        with patch.object(candidates, 'download_candidate', return_value=path), patch.object(
+                candidates, 'github_json', side_effect=[self.artifacts[201], comparison]):
+            record = publisher.prepare_project(CAMERA, project, selection, feed, self.root)
+        self.assertEqual(record['source'], source)
+        self.assertEqual(record['tags'], {'v1.2.3': '1' * 40})
+        draft = {'draft': True, 'prerelease': False, 'target_commitish': '1' * 40, 'assets': []}
+        with patch.object(publisher, 'existing_tag', return_value=None), patch.object(
+                publisher, 'existing_release', return_value=draft):
+            self.assertEqual(publisher.preflight(record), draft)
+            draft['target_commitish'] = source['source_commit']
+            with self.assertRaisesRegex(ValueError, 'Existing release differs'):
+                publisher.preflight(record)
+
     def test_release_required_false_creates_no_tags_or_releases(self):
         self.fixture(required=False)
         receipt = self.verify()

@@ -12,7 +12,7 @@ from release_tags import package_version, version_from_tag
 
 from build_feed import valid_feed_schema, apk_version, digest, download, release_commit, releases
 from candidate_sources import (CandidateUnavailable, download_candidate, members,
-                               release_source_contains, unpack_component)
+                               release_source_contains, unpack_component, verify_model_source)
 from plan_dependencies import validate as validate_sources
 
 SHA = re.compile(r'[0-9a-f]{40}')
@@ -94,7 +94,7 @@ def attested_component(source, project, previous, projects):
         if entry['architecture'] != expected_architecture or entry['license'] != project.get('license', 'GPL-3.0-only'):
             raise ValueError(f'Attested package configuration differs: {name}')
         if 'services' not in project and entry['source_commit'] != source['source_commit']:
-            raise ValueError('Attested component collection source differs from its CI descriptor')
+            verify_model_source(source, project, entry['source_commit'], tag)
     for entry in packages.values():
         entry['candidate_source'] = copy.deepcopy(source)
     return packages, requirements_for(sources, project), tag
@@ -192,13 +192,14 @@ def restore_release(source, project, previous, destination, projects):
             if sum(asset['name'] == entry['asset'] for asset in release['assets']) != 1:
                 raise ValueError('Missing unique durable payload asset')
             download(repository, release, entry['asset'], staging, expected[name]['sha256'])
-        manifest.update(source_commit=source['source_commit'], release_required=False,
+        collection = source['source_commit'] if 'services' in project else expected[project['package']]['source_commit']
+        manifest.update(source_commit=collection, release_required=False,
                         durable_source={'repository': repository, 'release_tag': tag, 'release_id': release['id'],
                                         'source_commit': commit})
         manifest['services' if 'services' in project else 'packages'] = copy.deepcopy(expected)
         metadata.update(source_metadata_commit=metadata['commit'],
                         source_metadata_requires=copy.deepcopy(metadata['requires']),
-                        commit=source['source_commit'], requires=requires)
+                        commit=collection, requires=requires)
         (staging / manifest_name).write_text(json.dumps(manifest, indent=2) + '\n')
         (staging / 'release-metadata.json').write_text(json.dumps(metadata, indent=2) + '\n')
         (staging / 'release-notes.md').write_text(release.get('body') or '')

@@ -78,6 +78,32 @@ def fixtures(services=False):
 
 
 class ComponentBaselineTests(unittest.TestCase):
+    def test_signed_model_baseline_keeps_original_draft_source(self):
+        source, project, previous, manifest, metadata, release = fixtures()
+        project['payload_paths'] = ['models/bed']
+        name = project['package']
+        source.update(branch='main', fallback_release_tag='v1.0.0')
+        previous['component_releases'][name] = 'v1.0.0'
+        entry = previous['candidate_sources']['packages'][name]
+        entry['candidate_source']['branch'] = 'main'
+        entry['source_commit'] = manifest['source_commit']
+        for row in (entry, manifest['packages'][name]):
+            row.update(version='1.0.0', release_tag='v1.0.0')
+        previous['packages'][name]['inputs']['version'] = '1.0.0'
+        previous['packages'][name]['version'] = '1.0.0-r0'
+        manifest.update(repository=source['repository'], input_sha256='d' * 64)
+        manifest['release_tag'] = metadata['release_tag'] = release['tag_name'] = 'v1.0.0'
+        destination = self.root / 'model'
+        comparison = {'status': 'ahead', 'files': [{'filename': 'models/other/tool.py'}]}
+        with patch.object(BASE, 'exact_release', return_value=(release, manifest['source_commit'])), \
+                patch.object(BASE, 'manifest_file', side_effect=[metadata, manifest]), \
+                patch.object(BASE, 'download'), patch.object(candidate_sources, 'github_json', return_value=comparison):
+            expected, _ = BASE.restore_release(source, project, previous, destination, {name: project})
+            restored = json.loads((destination / 'component-manifest.json').read_text())
+            requirements = json.loads((destination / 'release-metadata.json').read_text())
+            self.assertEqual(restored['source_commit'], 'b' * 40)
+            self.assertEqual(candidate_sources.validate_manifest(source, project, restored, requirements), expected)
+
     def test_configured_prefix_recovers_exact_numeric_payload_identity(self):
         source, project, previous, manifest, metadata, release = fixtures()
         tag = 'k2-v1.0.0-alpha.1'

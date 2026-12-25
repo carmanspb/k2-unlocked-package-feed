@@ -286,10 +286,37 @@ def metadata_matches_source(repository, commit, source):
             and all(file['filename'] == 'release-metadata.json' for file in comparison['files']))
 
 
+def verify_model_source(source, project, original, tag):
+    """Only a stable model with unchanged scoped inputs may retain an older release commit."""
+    paths = project.get('payload_paths')
+    if (source.get('branch') != 'main' or not paths
+            or source['repository'] != project['repository'] or not SHA.fullmatch(original)
+            or '-' in version_from_tag(tag, project, allow_legacy=False)):
+        raise ValueError('Candidate manifests differ from the selected source')
+    comparison = github_json(source['repository'], f"compare/{original}...{source['source_commit']}")
+    files = comparison['files']
+    # GitHub caps the comparison at 300 files. Never trust a possibly truncated list.
+    if comparison['status'] != 'ahead' or len(files) >= 300:
+        raise ValueError('Cannot verify complete model source history')
+    for change in files:
+        names = {change['filename']}
+        if change.get('status') == 'renamed':
+            names.add(change['previous_filename'])
+        for name in names:
+            if not name.endswith('/README.md') and any(name == path or name.startswith(path + '/') for path in paths):
+                raise ValueError('Model payload inputs changed since the draft')
+
+
 def validate_manifest(source, project, manifest, metadata):
+    original = manifest['source_commit']
+    if original != source['source_commit']:
+        if (manifest.get('repository') != source['repository']
+                or not DIGEST.fullmatch(manifest.get('input_sha256', ''))
+                or (manifest.get('release_required') is not True and not source.get('fallback_release_tag'))):
+            raise ValueError('Candidate manifests differ from the selected source')
+        verify_model_source(source, project, original, manifest['release_tag'])
     if (manifest['schema_version'] != 1 or metadata['schema_version'] != 1
-            or manifest['source_commit'] != source['source_commit']
-            or not metadata_matches_source(source['repository'], metadata['commit'], source['source_commit'])
+            or not metadata_matches_source(source['repository'], metadata['commit'], original)
             or metadata['repository'] != source['repository']
             or manifest['release_tag'] != metadata['release_tag']):
         raise ValueError('Candidate manifests differ from the selected source')
@@ -299,14 +326,14 @@ def validate_manifest(source, project, manifest, metadata):
         raise ValueError('Candidate package inventory differs from project configuration')
     for name, entry in packages.items():
         if 'services' not in project and (
-                entry['source_commit'] != source['source_commit']
+                entry['source_commit'] != original
                 or entry['architecture'] != project['architecture']
                 or entry['release_tag'] != manifest['release_tag']
                 or package_version(entry['version']) != version_from_tag(manifest['release_tag'], project)):
             raise ValueError(f'Candidate package identity differs for {name}')
         ancestry = release_source_contains if 'services' in project else source_contains
         if (not SHA.fullmatch(entry['source_commit']) or not DIGEST.fullmatch(entry['sha256'])
-                or not ancestry(source['repository'], entry['source_commit'], source['source_commit'])):
+                or not ancestry(source['repository'], entry['source_commit'], original)):
             raise ValueError(f'Candidate payload source differs for {name}')
         entry.update(repository=source['repository'],
                      architecture=project.get('service_architectures', {}).get(name, project.get('architecture', 'armv7')),

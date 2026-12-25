@@ -145,7 +145,7 @@ def prepare_project(name, project, selection, feed, work):
             for tag in tags:
                 service = next(row for row in project['services'] if tag.endswith('-' + row))
                 channel_tag(tag, selection['channel'], '-' + service)
-            tags[manifest['release_tag']] = source['source_commit']
+            tags[manifest['release_tag']] = manifest['source_commit']
         actual = extract_assets(bundle, files, checksums, folder / 'assets')
     return {'repository': source['repository'], 'source': source, 'tag': manifest['release_tag'],
             'release_required': required, 'tags': tags, 'checksums': actual,
@@ -221,7 +221,7 @@ def preflight(record, release_id=None):
         expected = {name: 'sha256:' + checksum for name, checksum in public_checksums(repository, actual).items()}
         if (release['prerelease'] != prerelease
                 or (prerelease and not release['draft'])
-                or (release['draft'] and release['target_commitish'] != record['source']['source_commit'])):
+                or (release['draft'] and release['target_commitish'] != record['tags'][record['tag']])):
             raise ValueError('Existing release differs from the approved prepared candidate')
         if any(expected.get(name) != checksum for name, checksum in remote.items()):
             raise ValueError('Existing release assets differ from the approved prepared bytes')
@@ -240,7 +240,7 @@ def ensure_tags(record):
 def upload_release_assets(record, release):
     repository, tag = record['repository'], record['tag']
     if release is None:
-        payload = {'tag_name': tag, 'name': tag, 'target_commitish': record['source']['source_commit'],
+        payload = {'tag_name': tag, 'name': tag, 'target_commitish': record['tags'][tag],
                    'body': release_notes(record), 'draft': True, 'prerelease': record['channel'] != 'stable'}
         release = json.loads(subprocess.check_output(
             ['gh', 'api', '--method', 'POST', f'repos/{repository}/releases', '--input', '-'],

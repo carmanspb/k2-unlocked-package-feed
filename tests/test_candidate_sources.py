@@ -41,6 +41,25 @@ def artifact(path, *, payload=PAYLOAD, entry=None, extra=None, services=False, i
     return dict(SOURCE, sha256=MODULE.digest(path))
 
 
+class ScopedSourceTests(unittest.TestCase):
+    def test_reject_unverified_model_changes(self):
+        source = dict(SOURCE, branch='main')
+        project = dict(PROJECT, payload_paths=['models/bed', '.github/actions/shared'])
+        sibling = {'filename': 'models/other/model.bin'}
+        for status, files in [('diverged', [sibling]), ('ahead', [sibling] * 300),
+                              ('ahead', [{'filename': '.github/actions/shared/action.yml'}]),
+                              ('ahead', [{'filename': 'models/bed/model.bin'}]),
+                              ('ahead', [dict(sibling, status='renamed', previous_filename='models/bed/model.bin')])]:
+            with self.subTest(status=status, count=len(files)), patch.object(
+                    MODULE, 'github_json', return_value={'status': status, 'files': files}):
+                with self.assertRaises(ValueError):
+                    MODULE.verify_model_source(source, project, 'b' * 40, 'v1.0.0')
+        for descriptor, config, tag in [(SOURCE, project, 'v1.0.0'), (source, PROJECT, 'v1.0.0'),
+                                        (source, project, 'v1.0.0-beta.1')]:
+            with self.assertRaises(ValueError):
+                MODULE.verify_model_source(descriptor, config, 'b' * 40, tag)
+
+
 class CandidateTests(unittest.TestCase):
     def test_source_comparison_failure_exposes_github_stderr_in_traceback(self):
         endpoint = f"repos/{SOURCE['repository']}/compare/{'a' * 40}...{'b' * 40}"

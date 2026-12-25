@@ -302,22 +302,40 @@ class CandidateTests(unittest.TestCase):
             candidate.reuse_payload(None, force=True, pending=True)
 
     def test_pending_stable_draft_restores_exact_candidate_files(self):
-        archive, _, _ = self.artifact()
+        self.restore_pending(self.source, self.identity)
+
+    def test_scoped_draft_survives_sibling_model_only(self):
+        project = {'repository': 'owner/repo', 'package': 'example', 'architecture': 'noarch',
+                   'payload_paths': ['src', '.github/actions/shared']}
+        with patch.object(candidate, 'configured_projects', return_value={'example': project}):
+            self.write('sibling/model.bin', 'changed')
+            head = self.commit()
+            identity = candidate.fingerprint(head, 'v1.0.0', 'example', 'noarch')
+            self.restore_pending(head, identity)
+            with self.assertRaisesRegex(ValueError, 'canonical tag history'):
+                self.restore_pending(head, identity, target=head)
+            self.write('.github/actions/shared/action.yml', 'changed')
+            head = self.commit()
+            with self.assertRaisesRegex(ValueError, 'inputs differ'):
+                self.restore_pending(head, candidate.fingerprint(head, 'v1.0.0', 'example', 'noarch'))
+
+    def restore_pending(self, head, identity, target=None):
+        archive, _, _ = self.artifact(identity=candidate.fingerprint(self.source, 'v1.0.0', 'example', 'noarch'))
         with zipfile.ZipFile(archive) as bundle:
             contents = {name: bundle.read(name) for name in bundle.namelist()}
         manifest = json.loads(contents['component-manifest.json'])
         manifest['release_required'] = True
         contents['component-manifest.json'] = json.dumps(manifest).encode()
         release = {'draft': True, 'prerelease': False, 'tag_name': 'v1.0.0', 'id': 77,
-                   'target_commitish': self.source, 'body': 'Owner edited notes',
+                   'target_commitish': target or self.source, 'body': 'Owner edited notes',
                    'assets': [{'name': name, 'digest': 'sha256:' + hashlib.sha256(data).hexdigest()}
                               for name, data in contents.items() if name != 'release-notes.md']}
         def download(repo, assets, name, destination):
             destination.write_bytes(contents[name])
             return {'id': 88}
         with patch.object(candidate, 'release_asset', side_effect=download):
-            candidate.restore_release('owner/repo', self.source, 'v1.0.0', 'example', 'noarch',
-                                      self.identity, self.root / 'restored', lambda *args: release, pending=True)
+            candidate.restore_release('owner/repo', head, 'v1.0.0', 'example', 'noarch',
+                                      identity, self.root / 'restored', lambda *args: release, pending=True)
         contents['release-notes.md'] = b'Owner edited notes'
         self.assertEqual({path.name: path.read_bytes() for path in (self.root / 'restored').iterdir()}, contents)
 
