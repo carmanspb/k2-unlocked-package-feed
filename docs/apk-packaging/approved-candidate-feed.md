@@ -118,6 +118,16 @@ schema 2 rather than publishing it at a shared-major path. Testing Pages reads
 trusted Assembler tooling from `main` and the reviewed registry from `develop`;
 promote the Assembler support to `main` before deploying this format.
 Stable feeds retain their existing major-version paths and compatibility checks.
+Before dependency approval, the planner rejects a new root filesystem checksum
+for an already approved Platform version. Issue a new Platform version when
+the root filesystem changes. If an older same-major Platform release is now
+a draft, the build checks its root filesystem against the signed feed and uses
+it only for compatibility tests. The new feed keeps its selected Platform.
+
+A previously published component that the owner returned to draft stays private.
+A publication retry accepts that component only when the existing tags, source
+and release assets still match. A withdrawn firmware or feed release blocks
+publication under its old tag.
 
 ## Start a new Platform major channel
 

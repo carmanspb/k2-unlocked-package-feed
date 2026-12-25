@@ -181,6 +181,13 @@ def resolve_repository(groups, packages, sources, projects, manifest, previous, 
 def plan(sources, projects, defaults, compare, *, previous_manifest=None):
     packages = validate(sources, projects)
     manifest = previous_manifest or {}
+    # Reject a changed root under an existing stable version before asking for approval.
+    if manifest.get("platform_version") and sources.get("repository_scope") != "platform":
+        selected = sources["platform"]
+        version = selected["version"]
+        prior = feed.platform_checksums(manifest)
+        if version in prior:
+            feed.verify_platform_bases({version: prior[version]}, {version: selected["sha256"]})
     previous = requirement_groups(manifest.get("candidate_sources", {}).get("requires", []), projects)
     repositories = defaultdict(list)
     for key, rows in requirement_groups(sources["requires"], projects).items():

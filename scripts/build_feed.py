@@ -540,6 +540,24 @@ def validate_dependency_groups(work, image, folder, dependencies, database):
         """, "group", f"/work/{database.relative_to(work)}", index, *group)
 
 
+def platform_checksums(manifest):
+    return manifest.get("compatible_platforms", {
+        manifest["platform_version"]: manifest["platform_rootfs_sha256"]
+    })
+
+
+def verify_platform_bases(expected, actual):
+    errors = []
+    for version, checksum in sorted(expected.items()):
+        if version not in actual:
+            errors.append(f"Platform {version} is missing (expected {checksum} for rootfs.tar)")
+        elif actual[version] != checksum:
+            errors.append(f"Platform {version} rootfs SHA-256 changed "
+                          f"(expected {checksum}, actual {actual[version]})")
+    if errors:
+        raise ValueError("Previously validated Platform bases differ from the signed feed.\n" + "\n".join(errors))
+
+
 def compatible_platforms(releases, platform_version, selected, previous_versions=()):
     major = platform_version.split(".", 1)[0]
     compatible = {
@@ -904,14 +922,12 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
                 raise ValueError("Expected a previously signed production feed")
             prior_same_major = prior_manifest["platform_version"].split(".", 1)[0] == major
             if prior_same_major:
-                prior_compatible = prior_manifest.get("compatible_platforms", {
-                    prior_manifest["platform_version"]: prior_manifest["platform_rootfs_sha256"]
-                })
+                prior_compatible = platform_checksums(prior_manifest)
         scoped_platform = candidate and prepared['sources'].get('repository_scope') == 'platform'
         compatible = {} if test_only or scoped_platform else compatible_platforms(
             releases(platform_repo), platform_version, platform, prior_compatible)
-        # Older prerelease bases are drafts and cannot be enumerated by the read-only
-        # build token. Recover only the exact checksums from the approved prior feed.
+        # A previous stable or prerelease base may still be a draft, hidden from
+        # the read-only build token. Recheck staged bytes against the approved feed.
         if candidate and not scoped_platform and component_baselines is not None:
             staged_root = component_baselines / 'platform-compatibility'
             if staged_root.is_dir():
@@ -946,9 +962,8 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
         prior_packages = {}
         prior_folder = None
         if prior_manifest is not None:
-            if not scoped_platform and any(version not in platforms or platforms[version]["rootfs_sha256"] != sha
-                   for version, sha in prior_compatible.items()):
-                raise ValueError("Candidate drops or changes a previously validated Platform base")
+            if not scoped_platform:
+                verify_platform_bases(prior_compatible, {v: base["rootfs_sha256"] for v, base in platforms.items()})
             prior_packages = prior_manifest["packages"]
             prior_folder = work / "prior" / ARCH
             if digest(prior_folder / "Packages.adb") != prior_manifest["index_sha256"]:

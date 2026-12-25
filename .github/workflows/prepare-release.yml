@@ -243,9 +243,11 @@ jobs:
         with:
           name: previous-signed-feed
           path: previous
-      - name: Identify previously validated prerelease Platform bases
+      - name: Identify previously validated Platform bases missing from published releases
         if: needs.previous.outputs.present == 'true'
         id: prior-platforms
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           python3 scripts/materialize_prior_platforms.py probe --selection candidate-selection.json \
             --previous-bundle previous/apk-feed.tar.gz
@@ -267,7 +269,7 @@ jobs:
           python3 scripts/materialize_prior_platforms.py materialize --selection candidate-selection.json \
             --previous-bundle previous/apk-feed.tar.gz --output materialized/platform-compatibility
       - uses: actions/upload-artifact@v6
-        if: steps.prior-platforms.outputs.required == 'true'
+        if: steps.prior-platforms.outputs.required == 'true' && hashFiles('materialized/platform-compatibility/*/rootfs.tar') != ''
         id: baselines
         with:
           name: verified-prior-platforms

@@ -244,7 +244,9 @@ class CandidateFeedTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'rootfs checksum'):
                     FEED.candidate_platform(selection, root / 'tampered')
 
-    def run_candidate(self, root, *, tamper=False, reuse=False, compatible=False, baseline_tamper=False, old_major=False, legacy=False, release_only=False, trusted_source=False, scoped=False):
+    def run_candidate(self, root, *, tamper=False, reuse=False, compatible=False, baseline_tamper=False,
+                      old_major=False, legacy=False, release_only=False, trusted_source=False, scoped=False, staged=False):
+        selected_version = "1.0.1" if staged else "1.0.0-alpha.1"
         project = {FEED.SERVICES: {'repository': 'owner/services', 'services': ['k2-system']}}
         layout = {'k2-system': {'files': {'payload': '/usr/bin/k2-system'}}}
         payload = root / 'payload'
@@ -257,7 +259,7 @@ class CandidateFeedTests(unittest.TestCase):
                                  'sha256': FEED.digest(archive), 'asset': archive.name,
                                  'architecture': 'armv7', 'license': 'MIT'}}
         sources = {'schema_version': 1,
-                   'platform': {'version': '1.0.0-alpha.1', 'source_commit': 'b' * 40,
+                   'platform': {'version': selected_version, 'source_commit': 'b' * 40,
                                 'sha256': hashlib.sha256(b'base').hexdigest()},
                    'packages': packages, 'requires': []}
         if scoped:
@@ -283,6 +285,15 @@ class CandidateFeedTests(unittest.TestCase):
                               'platform_rootfs_sha256': hashlib.sha256(b'old base' if old_major else b'base').hexdigest(),
                               'packages': {'k2-system': prior_entry},
                               'index_sha256': FEED.digest(prior_folder / 'Packages.adb')}
+            if staged:
+                folder = root / 'platform-compatibility/1.0.0'
+                folder.mkdir(parents=True)
+                (folder / 'rootfs.tar').write_bytes(b'previous root')
+                checksum = FEED.digest(folder / 'rootfs.tar')
+                (folder / 'distribution-assets.json').write_text(json.dumps({
+                    'schema': 1, 'platform_version': '1.0.0', 'source_revision': 'd' * 40,
+                    'files': {'rootfs.tar': checksum}}))
+                prior_manifest.update(platform_version='1.0.0', platform_rootfs_sha256=checksum)
             (root / 'prior/manifest.json').write_text(json.dumps(prior_manifest))
             previous = root / 'previous.tar.gz'
             with tarfile.open(previous, 'w:gz') as stream:
@@ -299,11 +310,11 @@ class CandidateFeedTests(unittest.TestCase):
         if tamper:
             sources['packages']['k2-system']['version'] = '1.0.0-alpha.2'
 
-        def prepare(selection, projects, work):
+        def prepare(selection, projects, work, component_baselines=None):
             platform = work / 'platform'
             platform.mkdir()
             (platform / 'rootfs.tar').write_bytes(b'base')
-            return {'platform': {'tag_name': 'v1.0.0-alpha.1', 'prerelease': True},
+            return {'platform': {'tag_name': 'v' + selected_version, 'prerelease': not staged},
                     'archive': platform / 'rootfs.tar', 'sources': sources,
                     'component_releases': {FEED.SERVICES: 'v1.0.0-alpha.1'},
                     'payloads': {'k2-system': archive}}
@@ -342,29 +353,30 @@ class CandidateFeedTests(unittest.TestCase):
                 patch('candidate_sources.release_source_contains', return_value=True), \
                 patch.object(FEED, 'published') as published, \
                 patch.object(FEED, 'download', return_value=older_platform if compatible else previous) as download, \
-                patch.object(FEED, 'resolve_dependencies', side_effect=resolve if compatible else None) as resolver, \
+                patch.object(FEED, 'resolve_dependencies', side_effect=resolve if compatible or staged else None) as resolver, \
                 patch.object(FEED, 'index_packages', side_effect=index) as indexer, \
                 patch.object(FEED, 'index_and_validate', side_effect=validate) as validator, \
                 patch.object(FEED, 'build_package', side_effect=build) as builder:
-            request = {'schema_version': 1, 'channel': 'alpha',
-                       'platform': {'version': '1.0.0-alpha.1'}, 'components': {FEED.SERVICES: {}}}
+            request = {'schema_version': 1, 'channel': 'stable' if staged else 'alpha',
+                       'platform': {'version': selected_version}, 'components': {FEED.SERVICES: {}}}
             if reuse:
                 request['previous_feed'] = sources['previous_feed']
             if tamper or baseline_tamper:
                 with self.assertRaisesRegex(ValueError, 'prior feed checksum' if baseline_tamper else 'approval differs'):
-                    FEED.build_feed('1.0.0-alpha.1', None, root / 'feed.tar.gz', previous if reuse else None,
+                    FEED.build_feed(selected_version, None, root / 'feed.tar.gz', previous if reuse else None,
                                     candidate_selection=request, approved_plan=plan, approved_digest=approved)
                 builder.assert_not_called()
             else:
-                FEED.build_feed('1.0.0-alpha.1', None, root / 'feed.tar.gz', previous if reuse else None,
+                FEED.build_feed(selected_version, None, root / 'feed.tar.gz', previous if reuse else None,
                                 candidate_selection=request, approved_plan=plan, approved_digest=approved,
+                                component_baselines=root if staged else None,
                                 previous_source_commit=('e' * 40 if trusted_source else None))
                 if reuse:
                     builder.assert_not_called()
                 else:
                     builder.assert_called_once()
                 indexer.assert_called_once()
-                if compatible:
+                if compatible or staged:
                     self.assertEqual({call.kwargs['database'].name for call in validator.call_args_list},
                                      {'platform-db', '1.0.0'})
             published.assert_not_called()
@@ -379,11 +391,24 @@ class CandidateFeedTests(unittest.TestCase):
                 download.assert_called_once()
             else:
                 download.assert_not_called()
-            if compatible:
+            if compatible or staged:
                 resolver.assert_called_once()
             else:
                 resolver.assert_not_called()
         return approved
+
+    def test_withdrawn_base_only_validates_compatibility(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.run_candidate(root, reuse=True, staged=True)
+            with tarfile.open(root / 'feed.tar.gz') as stream:
+                manifest = json.load(stream.extractfile('manifest.json'))
+                self.assertFalse(any(Path(name).name == 'rootfs.tar' for name in stream.getnames()))
+            selected = hashlib.sha256(b'base').hexdigest()
+            self.assertEqual(manifest['platform_version'], '1.0.1')
+            self.assertEqual(manifest['platform_rootfs_sha256'], selected)
+            self.assertEqual(manifest['compatible_platforms'], {
+                '1.0.0': hashlib.sha256(b'previous root').hexdigest(), '1.0.1': selected})
 
     def test_feed_uses_approved_unpublished_payloads_and_records_provenance(self):
         with tempfile.TemporaryDirectory() as temp:

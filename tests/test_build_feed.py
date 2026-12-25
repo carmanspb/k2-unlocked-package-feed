@@ -133,6 +133,16 @@ class FeedTests(unittest.TestCase):
                 FEED.validate_update_policy({'fixture': {'restart_services': services,
                                                         'reboot_required': reboot}})
 
+    def test_prior_platform_diagnostics_separate_missing_and_changed_roots(self):
+        prior = {"2.0.1": "a" * 64, "2.0.2": "b" * 64}
+        FEED.verify_platform_bases(prior, {**prior, "2.0.3": "c" * 64})
+        with self.assertRaises(ValueError) as error:
+            FEED.verify_platform_bases(prior, {"2.0.2": "c" * 64})
+        self.assertIn("Platform 2.0.1 is missing", str(error.exception))
+        self.assertIn("expected " + "a" * 64, str(error.exception))
+        self.assertIn("Platform 2.0.2 rootfs SHA-256 changed", str(error.exception))
+        self.assertIn("expected " + "b" * 64 + ", actual " + "c" * 64, str(error.exception))
+
     def test_selects_explicit_alpha_without_adding_unqualified_older_alphas(self):
         def release(tag, prerelease):
             return {"tag_name": tag, "draft": False, "prerelease": prerelease,
