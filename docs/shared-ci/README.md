@@ -28,10 +28,15 @@ caller. The linked action definition lists its inputs, outputs and defaults.
 
 ### Recover a stable component
 
-A forced build still restores an exact pending stable draft. The component
-checks the tag, canonical source, input identity, payload and required assets
-before staging the original bytes and release notes. A mismatch stops the
-job. The preparation summary records draft recovery separately from ordinary
+A forced build restores a pending stable draft after verifying its tag,
+source, input fingerprint, payload and required assets. Projects with
+`payload_paths` can reuse a draft from an ancestor when the configured
+inputs are identical. For example, a Failed Print change can leave a Bed
+Debris draft valid. The tag, manifest and release notes stay with the
+original draft. The candidate records the newer workflow separately.
+Feed validation checks both sides of renames and rejects comparisons
+that may be incomplete. Other projects still require the exact source.
+The preparation summary records draft recovery separately from ordinary
 payload reuse. Batch errors list failures and outstanding runs observed in
 the same polling pass.
 

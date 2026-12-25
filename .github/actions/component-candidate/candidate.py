@@ -259,8 +259,11 @@ def restore_release(repository, source, version, package, architecture, identity
                 raise ValueError('Additional published payload checksum mismatch')
             (staging / extra).write_bytes(extra_path.read_bytes())
         if pending:
-            if (not release['draft'] or release['prerelease'] or release['target_commitish'] != source
-                    or original != source
+            if original != source:
+                project = configured_component(repository, package, architecture)
+                if not project.get('payload_paths'):
+                    raise ValueError('Pending stable draft differs from the selected exact source')
+            if (not release['draft'] or release['prerelease'] or release['target_commitish'] != original
                     or manifest.get('release_required') is not True or manifest.get('input_sha256') != identity):
                 raise ValueError('Pending stable draft differs from the selected exact source')
             expected = {name, *retained_web_assets(repository, additional_assets(manifest)), 'component-manifest.json',
@@ -490,7 +493,7 @@ def main():
             pending = os.environ.get('CANDIDATE_PENDING_DRAFT') == 'true'
             reused = reuse_payload(provenance, os.environ['CANDIDATE_FORCE'] == 'true', pending)
             if pending:
-                print('Restored exact stable draft after verification. Preserved payload and edited notes.')
+                print('Restored verified stable draft. Preserved payload and edited notes.')
             output.write(f'reused={str(reused).lower()}\ninput-sha256={identity}\n')
     elif os.environ['CANDIDATE_MODE'] == 'finalize':
         provenance = json.loads(state.read_text())

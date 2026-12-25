@@ -132,7 +132,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SELECTED_TAG: ${{ steps.channel.outputs.tag }}
-          SOURCE_SHA: ${{ steps.source.outputs.source-sha }}
         run: |
           python3 - <<'PY'
           import json, os, subprocess
@@ -143,8 +142,9 @@ jobs:
           if len(matches) > 1:
               raise ValueError('Multiple releases use the selected stable version')
           pending = bool(matches and matches[0]['draft'])
-          if pending and (matches[0]['prerelease'] or matches[0]['target_commitish'] != os.environ['SOURCE_SHA']):
-              raise ValueError('Existing stable draft identifies a different source; finish or retire it before preparing new source')
+          # Restore verifies the target against the manifest, ancestry and package inputs.
+          if pending and matches[0]['prerelease']:
+              raise ValueError('Expected a stable draft, found a prerelease')
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               output.write(f'pending={str(pending).lower()}\n')
           PY
