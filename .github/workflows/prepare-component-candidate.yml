@@ -155,6 +155,8 @@ jobs:
           UNCHANGED_TAG: ${{ steps.baseline.outputs.unchanged-tag }}
           SELECTED_EXISTS: ${{ steps.channel.outputs.exists }}
           SELECTED_PENDING: ${{ steps.pending.outputs.pending }}
+          IS_TAGGED: ${{ steps.version.outputs.is-tagged }}
+          CURRENT_VERSION: ${{ steps.version.outputs.version }}
           PREVIOUS_VERSION: ${{ steps.version.outputs.previous-version }}
           TAG_PREFIX: ${{ steps.configuration.outputs.tag-prefix }}
         run: |
@@ -165,6 +167,11 @@ jobs:
             tag="$SELECTED_TAG"
             required=true
             if [ "$SELECTED_EXISTS" = true ] && [ "${SELECTED_PENDING:-}" != true ]; then required=false; fi
+          elif [ "$IS_TAGGED" = true ]; then
+            # At a stable tag the previous version identifies its predecessor.
+            test -n "$CURRENT_VERSION"
+            tag="$TAG_PREFIX$CURRENT_VERSION"
+            required=false
           else
             test -n "$PREVIOUS_VERSION"
             tag="$TAG_PREFIX$PREVIOUS_VERSION"

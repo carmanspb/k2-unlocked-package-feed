@@ -11,16 +11,31 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class SelectedVersionTests(unittest.TestCase):
-    def select(self, selected='', unchanged='', previous='', exists='false', prefix='v', pending='false'):
+    def select(self, selected='', unchanged='', previous='', exists='false', prefix='v', pending='false',
+               tagged='', current=''):
         workflow = (ROOT / '.github/workflows/prepare-component-candidate.yml').read_text()
         step = workflow.split('      - name: Retain unchanged version identity\n', 1)[1]
         script = textwrap.dedent(step.split('        run: |\n', 1)[1].split('      - name:', 1)[0])
         with tempfile.NamedTemporaryFile() as output:
             result = subprocess.run(['bash', '-e', '-c', script], capture_output=True, text=True,
                 env={**os.environ, 'GITHUB_OUTPUT': output.name, 'SELECTED_TAG': selected,
+                     'IS_TAGGED': tagged, 'CURRENT_VERSION': current,
                      'UNCHANGED_TAG': unchanged, 'PREVIOUS_VERSION': previous, 'SELECTED_EXISTS': exists, 'TAG_PREFIX': prefix, 'SELECTED_PENDING': pending})
             values = dict(line.split('=', 1) for line in Path(output.name).read_text().splitlines())
         return result.returncode, values
+
+    def test_tagged_source_keeps_its_version_instead_of_previous_release(self):
+        for prefix, previous, current in [('v', '3.0.0', '3.0.1'), ('k2-v', '1.42.2', '1.42.3'),
+                                          ('failed-print-v', '1.0.1', '1.0.2')]:
+            with self.subTest(prefix=prefix):
+                code, values = self.select(previous=previous, prefix=prefix, tagged='true', current=current)
+                self.assertEqual(code, 0)
+                self.assertEqual(values, {'tag': prefix + current, 'version': current, 'release-required': 'false'})
+
+    def test_untagged_source_does_not_use_projected_version(self):
+        code, values = self.select(previous='3.0.0', tagged='false', current='3.0.1')
+        self.assertEqual(code, 0)
+        self.assertEqual(values['tag'], 'v3.0.0')
 
     def test_unchanged_alpha_keeps_existing_draft_tag(self):
         code, values = self.select(unchanged='v1.0.0-alpha.4')
