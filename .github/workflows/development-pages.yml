@@ -7,7 +7,40 @@ concurrency:
   group: development-apk-pages
   cancel-in-progress: false
 jobs:
+  website:
+    name: Build the reviewed development website
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      source-sha: ${{ steps.revision.outputs.sha }}
+      artifact-id: ${{ steps.website.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: carmanspb/k2-unlocked
+          ref: develop
+          path: development
+          persist-credentials: false
+      - name: Record exact reviewed website source
+        id: revision
+        run: echo "sha=$(git -C development rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Build and check the development website
+        run: |
+          python3 -m venv "$RUNNER_TEMP/pages-venv"
+          "$RUNNER_TEMP/pages-venv/bin/pip" install -r development/site/requirements.txt
+          "$RUNNER_TEMP/pages-venv/bin/python" development/site/build.py --output "$RUNNER_TEMP/development-website"
+          python3 development/site/check_links.py "$RUNNER_TEMP/development-website"
+      - uses: actions/upload-artifact@v6
+        id: website
+        with:
+          name: development-website-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/development-website
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
   prepare:
+    needs: website
     name: Verify approved alpha and beta distribution
     if: github.ref == 'refs/heads/main'
     permissions:
@@ -34,7 +67,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           repository: carmanspb/k2-unlocked
-          ref: develop
+          ref: ${{ needs.website.outputs.source-sha }}
           path: development
           persist-credentials: false
       - name: Read finalized draft Feed release assets
@@ -90,6 +123,15 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.notes.outputs.token }}
         run: python3 -B scripts/package_notes.py --drafts site/alpha site/beta
+      - name: Retrieve the exact website artifact
+        uses: actions/download-artifact@v7
+        with:
+          artifact-ids: ${{ needs.website.outputs.artifact-id }}
+          path: ${{ runner.temp }}/development-website
+      - name: Combine website and testing distribution
+        run: |
+          python3 -B scripts/combine_testing_website.py "$RUNNER_TEMP/development-website" site
+          python3 distribution/site/check_links.py site
       - name: Select Pages artifact name
         id: artifact
         run: echo "name=github-pages-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
