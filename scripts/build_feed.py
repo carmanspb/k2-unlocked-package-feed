@@ -612,7 +612,7 @@ def candidate_platform(selection, work, component_baselines=None):
         archive = download(repo, release, 'rootfs.tar', folder)
         return release, release_commit(repo, release['tag_name']), archive
     source = platform['source']
-    branch = source['branch']
+    branch = source.get('source_branch', source['branch'])
     if (branch not in {'main', 'develop'} or (selection['channel'] == 'stable' and branch != 'main')):
         raise ValueError('Platform candidate branch differs from the release channel')
     if (selection['channel'] == 'stable' or branch == 'main') and '-' in version:
@@ -627,6 +627,8 @@ def candidate_platform(selection, work, component_baselines=None):
     downloaded = download_candidate(source, {'repository': repo}, work / 'platform.zip')
     with zipfile.ZipFile(downloaded) as bundle:
         files = members(bundle)
+        from candidate_sources import check_archive_source
+        check_archive_source(source, bundle, files)
         manifest = read_json(bundle, files, 'distribution-assets.json')
         if (manifest['schema'] != 1 or manifest['platform_version'] != version
                 or manifest['source_revision'] != source['source_commit']):
@@ -660,7 +662,7 @@ def candidate_components(selection, projects, work, component_baselines=None):
             entries, requires = read_component(repo, release, folder, project)
             tag = release['tag_name']
         else:
-            branch = selected['branch']
+            branch = selected.get('source_branch', selected['branch'])
             if (branch not in {'main', 'develop'} or (selection['channel'] == 'stable' and branch != 'main')):
                 raise ValueError('Component candidate branch differs from the release channel')
             if project_name in staged:
@@ -726,6 +728,9 @@ def prepare_candidate_inputs(selection, projects, work, component_baselines=None
     sources = {'schema_version': 1,
                'platform': {'version': version, 'source_commit': platform_commit, 'sha256': digest(archive)},
                'packages': services, 'requires': requirements}
+    platform_source = selection['platform'].get('source', {})
+    if 'source_branch' in platform_source:
+        sources['platform']['candidate_source'] = dict(platform_source)
     if selection['channel'] in {'alpha', 'beta'}:
         sources['repository_scope'] = 'platform'
     for key in ('history', 'previous_feed', 'dependency_overrides'):

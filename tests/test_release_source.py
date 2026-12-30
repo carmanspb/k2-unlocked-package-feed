@@ -36,7 +36,7 @@ class ReleaseSourceTests(unittest.TestCase):
         return deepcopy(self.responses[endpoint])
 
     def resolve(self, channel='stable', ref='refs/heads/main'):
-        return SOURCE.resolve(REPOSITORY, WORKFLOW, channel, ref, self.request)
+        return SOURCE.resolve_legacy(REPOSITORY, WORKFLOW, channel, ref, self.request)
 
     def test_exact_promotion_preserves_separate_workflow_and_source(self):
         self.assertEqual(self.resolve(), {'source-sha': PROMOTED, 'workflow-sha': WORKFLOW})
@@ -86,7 +86,7 @@ class ReleaseSourceTests(unittest.TestCase):
     def test_invalid_sha_and_channel_are_rejected(self):
         for sha in ('main', '-invalid', 'a' * 39, 'A' * 40):
             with self.assertRaises(ValueError):
-                SOURCE.resolve(REPOSITORY, sha, 'stable', 'refs/heads/main', self.request)
+                SOURCE.resolve_legacy(REPOSITORY, sha, 'stable', 'refs/heads/main', self.request)
         with self.assertRaises(ValueError):
             self.resolve('release')
 
@@ -124,3 +124,89 @@ class ReleaseSourceTests(unittest.TestCase):
         self.responses[f'compare/{WORKFLOW}...{WORKFLOW}'] = {'status': 'identical'}
         self.responses[f'compare/{PROMOTED}...{WORKFLOW}'] = {'status': 'ahead'}
         self.assertEqual(self.resolve()['source-sha'], PROMOTED)
+
+
+class MainReleaseSourceTests(unittest.TestCase):
+    setUp = ReleaseSourceTests.setUp
+    request = ReleaseSourceTests.request
+    def test_all_channels_run_main_and_select_immutable_distinct_source(self):
+        for channel in ('alpha', 'beta'):
+            self.assertEqual(SOURCE.resolve(REPOSITORY, WORKFLOW, channel, 'refs/heads/main', self.request),
+                             {'source-sha': DEVELOP, 'release-sha': DEVELOP, 'workflow-sha': WORKFLOW,
+                              'source-branch': 'develop', 'workflow-ref': 'main'})
+            with self.assertRaisesRegex(ValueError, 'execute on main'):
+                SOURCE.resolve(REPOSITORY, WORKFLOW, channel, 'refs/heads/develop', self.request)
+        self.assertEqual(SOURCE.resolve(REPOSITORY, WORKFLOW, 'stable', 'refs/heads/main', self.request),
+                         {'source-sha': WORKFLOW, 'release-sha': PROMOTED, 'workflow-sha': WORKFLOW,
+                          'source-branch': 'main', 'workflow-ref': 'main'})
+
+    def test_retry_preserves_selected_develop_commit_when_head_moves(self):
+        self.responses[f'compare/{PROMOTED}...{DEVELOP}'] = {'status': 'ahead'}
+        resolved = SOURCE.resolve(REPOSITORY, WORKFLOW, 'alpha', 'refs/heads/main', self.request, selected=PROMOTED)
+        record = SOURCE.receipt(REPOSITORY, 42, 'alpha', resolved)
+        self.assertEqual(SOURCE.verify_receipt(record, self.request), resolved)
+        self.responses[f'compare/{PROMOTED}...{DEVELOP}'] = {'status': 'diverged'}
+        with self.assertRaisesRegex(ValueError, 'reachable'):
+            SOURCE.verify_receipt(record, self.request)
+
+    def test_main_only_change_requires_exact_reviewed_file(self):
+        repo = 'carmanspb/k2-unlocked-config'
+        ci = '5' * 40
+        self.responses['git/ref/heads/main']['object']['sha'] = ci
+        self.responses[f'compare/{ci}...{ci}'] = {'status': 'identical'}
+        self.responses[f'compare/{WORKFLOW}...{ci}'] = {'status': 'ahead', 'files': [
+            {'filename': '.github/workflows/prepare-release.yml'}]}
+        self.responses[f'commits/{ci}'] = {'parents': [{'sha': WORKFLOW}], 'commit': {'tree': {'sha': 'ci-tree'}}}
+        self.responses[f'commits/{DEVELOP}'] = {'commit': {'tree': {'sha': 'ci-tree'}}}
+        self.responses[f'commits/{ci}/pulls?per_page=100'] = [{
+            'merged_at': '2026-12-07', 'merge_commit_sha': ci,
+            'base': {'ref': 'main', 'repo': {'full_name': repo}},
+            'head': {'ref': 'repo/ci-only-release-tooling', 'repo': {'full_name': repo}, 'sha': DEVELOP}}]
+        self.pull['base']['repo']['full_name'] = repo
+        self.pull['head']['repo']['full_name'] = repo
+        request = lambda repository, endpoint: deepcopy(self.responses[endpoint])
+        result = SOURCE.resolve(repo, ci, 'stable', 'refs/heads/main', request)
+        self.assertEqual(result['source-sha'], ci)
+        self.assertEqual(result['release-sha'], PROMOTED)
+        self.assertEqual(SOURCE.verified_main_promotion(repo, ci, request), (WORKFLOW, PROMOTED))
+        self.responses[f'commits/{DEVELOP}']['commit']['tree']['sha'] = 'different'
+        with self.assertRaisesRegex(SOURCE.PromotionUnavailable, 'reviewed PR tree'):
+            SOURCE.resolve(repo, ci, 'stable', 'refs/heads/main', request)
+        self.responses[f'commits/{DEVELOP}']['commit']['tree']['sha'] = 'ci-tree'
+        for fields in ([{'filename': 'printer.cfg'}], [{'filename': '.github/workflows/prepare-release.yml',
+                        'previous_filename': 'printer.cfg'}], [{'filename': '.github/workflows/prepare-release.yml'}] * 300):
+            self.responses[f'compare/{WORKFLOW}...{ci}']['files'] = fields
+            with self.assertRaises(SOURCE.PromotionUnavailable):
+                SOURCE.resolve(repo, ci, 'stable', 'refs/heads/main', request)
+
+
+class SourceCheckpointTests(unittest.TestCase):
+    def test_dispatch_channel_cannot_be_coerced(self):
+        for channel in ('alpha', 'beta', 'stable'):
+            SOURCE.verify_requested_channel({'inputs': {'channel': channel}}, channel)
+        with self.assertRaisesRegex(ValueError, 'explicit workflow'):
+            SOURCE.verify_requested_channel({'inputs': {'channel': 'alpha'}}, 'stable')
+        with self.assertRaisesRegex(ValueError, 'explicit workflow'):
+            SOURCE.verify_requested_channel({}, 'stable')
+
+    def test_checkpoint_checksum_and_exact_run_are_bound(self):
+        import hashlib
+        import io
+        import json
+        import zipfile
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, 'w') as archive:
+            archive.writestr('release-source.json', json.dumps({'test': 'receipt'}))
+        body = data.getvalue()
+        item = {'name': 'release-source', 'expired': False, 'id': 7,
+                'workflow_run': {'id': 42, 'head_sha': WORKFLOW},
+                'digest': 'sha256:' + hashlib.sha256(body).hexdigest()}
+        request = lambda repository, endpoint: {'artifacts': [item]}
+        self.assertEqual(SOURCE.restore_checkpoint(REPOSITORY, WORKFLOW, 42, request,
+                                                  lambda endpoint: body), {'test': 'receipt'})
+        self.assertEqual(SOURCE.restore_checkpoint(REPOSITORY, WORKFLOW, 42, request, lambda endpoint: body, with_id=True), ({'test': 'receipt'}, 7))
+        with self.assertRaisesRegex(ValueError, 'checksum'):
+            SOURCE.restore_checkpoint(REPOSITORY, WORKFLOW, 42, request, lambda endpoint: b'bad')
+        item['workflow_run']['id'] = 43
+        with self.assertRaisesRegex(ValueError, 'exact workflow'):
+            SOURCE.restore_checkpoint(REPOSITORY, WORKFLOW, 42, request, lambda endpoint: body)

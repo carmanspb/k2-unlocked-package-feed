@@ -14,6 +14,7 @@ import tomllib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 from release_tags import tag_prefix, version_from_tag
+from candidate_sources import release_resolver, record_tooling, verify_tooling, SOURCE_RECEIPT, TOOLING_RECEIPT
 from release_assets import redundant_web_asset, retained_web_assets
 
 SHA = re.compile(r'[0-9a-f]{40}')
@@ -113,6 +114,17 @@ def build_source(entry, source, version, package, architecture, identity):
             or fingerprint(original, version, package, architecture) != identity):
         raise ValueError('Original build source does not match verified payload inputs')
     return original
+
+
+def build_checkout(entry, original, version, package, architecture, identity, repository, request=api):
+    selected = entry.get('build_checkout_commit', original)
+    if selected == original:
+        return original
+    if (not SHA.fullmatch(selected) or
+            release_resolver().main_release_source(repository, selected, request) != original or
+            fingerprint(selected, version, package, architecture) != identity):
+        raise ValueError('Original actual build checkout differs from its verified canonical payload source')
+    return selected
 
 
 def normalize_payloads(destination):
@@ -241,6 +253,7 @@ def restore_release(repository, source, version, package, architecture, identity
         if fingerprint(original, version, package, architecture) != identity:
             raise ValueError('Published payload inputs differ')
         original_build = build_source(entry, original, version, package, architecture, identity)
+        original_checkout = build_checkout(entry, original_build, version, package, architecture, identity, repository)
         metadata = read_release_metadata(repository, release, work, original, version)
         name = entry['asset']
         if not isinstance(name, str) or PurePosixPath(name).name != name or not name.endswith('.tar.gz'):
@@ -289,6 +302,7 @@ def restore_release(repository, source, version, package, architecture, identity
             (staging / 'release-notes.md').write_text(notes)
         install_assets(staging, destination)
     return {'build_source_commit': original_build,
+            **({'build_checkout_commit': original_checkout} if original_checkout != original_build else {}),
             'dependency_metadata': metadata, 'release_notes': notes,
             'expected_payload_sha256': entry['sha256'],
             'expected_additional_assets': retained_web_assets(repository, additional_assets(manifest)),
@@ -335,15 +349,30 @@ def restore_artifact(repository, selected_source, run, artifact, package, identi
         source = manifest['source_commit']
         if not SHA.fullmatch(source):
             raise ValueError('Invalid candidate source')
-        comparison = request(repository, f"compare/{source}...{run['head_sha']}")
-        if comparison['status'] not in {'ahead', 'identical'}:
-            raise ValueError('Candidate source is not on its trusted workflow history')
+        with zipfile.ZipFile(archive) as bundle:
+            has_receipt = SOURCE_RECEIPT in bundle.namelist()
+            if has_receipt:
+                record = json.loads(bundle.read(SOURCE_RECEIPT))
+                if (record['repository'] != repository or record['run_id'] != run['id']
+                        or record['workflow_commit'] != run['head_sha'] or run['head_branch'] != 'main'
+                        or record['source_commit'] != source):
+                    raise ValueError('Candidate receipt differs from the exact prior build')
+                release_resolver().verify_receipt(record, request=request)
+                tooling = {'repository': repository, 'run_id': run['id'],
+                           'workflow_commit': run['head_sha'], 'run_attempt': run['run_attempt']}
+                record_tooling(tooling, json.loads(bundle.read(TOOLING_RECEIPT)))
+                verify_tooling(tooling, request=request)
+        if not has_receipt:
+            comparison = request(repository, f"compare/{source}...{run['head_sha']}")
+            if comparison['status'] not in {'ahead', 'identical'}:
+                raise ValueError('Candidate source is not on its trusted workflow history')
         if subprocess.run(['git', 'merge-base', '--is-ancestor', source, selected_source],
                           capture_output=True).returncode:
             return None
         if fingerprint(source, manifest['release_tag'], package, entry['architecture']) != identity:
             raise ValueError('Recorded inputs differ from the actual source tree')
         original_build = build_source(entry, source, manifest['release_tag'], package, entry['architecture'], identity)
+        original_checkout = build_checkout(entry, original_build, manifest['release_tag'], package, entry['architecture'], identity, repository, request)
         with zipfile.ZipFile(archive) as bundle:
             metadata = validate_metadata(json.loads(bundle.read('release-metadata.json')),
                                          repository, source, manifest['release_tag'])
@@ -354,6 +383,7 @@ def restore_artifact(repository, selected_source, run, artifact, package, identi
         (staging / entry['asset']).write_bytes(payload)
         install_assets(staging, destination)
     return {'build_source_commit': original_build,
+            **({'build_checkout_commit': original_checkout} if original_checkout != original_build else {}),
             'dependency_metadata': metadata, 'release_notes': notes,
             'expected_payload_sha256': entry['sha256'],
             'expected_additional_assets': retained_web_assets(repository, additional_assets(manifest)),
@@ -383,9 +413,14 @@ def finalize(destination, repository, source, version, package, architecture, id
         raise ValueError('Rebuilt additional assets differ from the previously verified payloads')
     if expected and digest(asset) != expected:
         raise ValueError('Rebuilt bytes differ from the previously verified payload')
+    actual_build = provenance.pop('build_checkout_commit', provenance.get('build_source_commit', os.environ.get('CANDIDATE_BUILD_CHECKOUT', source)))
     entry = {'asset': asset.name, 'sha256': digest(asset), 'version': version_from_tag(version, prefix),
              'release_tag': version, 'source_commit': source, 'architecture': architecture,
              'build_source_commit': source, **provenance}
+    if actual_build != entry['build_source_commit']:
+        if not SHA.fullmatch(actual_build):
+            raise ValueError('Expected an exact actual build checkout')
+        entry['build_checkout_commit'] = actual_build
     manifest = {'schema_version': 1, 'repository': repository, 'source_commit': source,
                 'release_tag': version, 'input_sha256': identity, 'release_required': changed,
                 'additional_assets': extra,

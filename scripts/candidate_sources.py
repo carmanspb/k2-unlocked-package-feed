@@ -53,13 +53,22 @@ def digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def stable_source(repository, workflow_commit, *, historical_bootstrap=False):
+def release_resolver():
     script = Path(__file__).resolve().parents[1] / '.github/actions/release-source/resolve.py'
     spec = importlib.util.spec_from_file_location('release_source', script)
     resolver = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(resolver)
+    return resolver
+
+
+def verified_main_promotion(repository, workflow_commit):
+    return release_resolver().verified_main_promotion(repository, workflow_commit, request=github_json)
+
+
+def stable_source(repository, workflow_commit, *, historical_bootstrap=False):
+    resolver = release_resolver()
     try:
-        return resolver.resolve(repository, workflow_commit, 'stable', 'refs/heads/main',
+        return resolver.resolve_legacy(repository, workflow_commit, 'stable', 'refs/heads/main',
                                 request=github_json)['source-sha']
     except resolver.PromotionUnavailable:
         if not historical_bootstrap:
@@ -156,8 +165,92 @@ def root_control_run(source, run, wait_timeout, started, control_policy):
         run = root_run_record(source, remaining)
 
 
+SOURCE_RECEIPT = 'release-source.json'
+TOOLING_RECEIPT = 'release-tooling.json'
+TOOLING_PATH = 'carmanspb/k2-unlocked-package-feed/.github/workflows/prepare-component-candidate.yml@main'
+SOURCE_FIELDS = ('source_branch', 'selected_source_commit', 'workflow_ref', 'channel')
+
+
+def explicit_source(source):
+    return any(field in source for field in SOURCE_FIELDS)
+
+
+def selected_branch(source):
+    return source.get('source_branch', source['branch'])
+
+
+def release_receipt(source):
+    return {'schema_version': 1, 'repository': source['repository'], 'run_id': source['run_id'],
+            'channel': source['channel'], 'source_branch': source['source_branch'],
+            'source_commit': source['source_commit'], 'selected_source_commit': source['selected_source_commit'],
+            'workflow_commit': source['workflow_commit'], 'workflow_ref': source['workflow_ref']}
+
+
+def same_prepared_source(left, right):
+    # A durable fallback tag may be attached after the artifact is approved.
+    # It cannot change any of the original immutable preparation receipt fields.
+    if not isinstance(left, dict) or not isinstance(right, dict):
+        return False
+    return ({key: value for key, value in left.items() if key != 'fallback_release_tag'}
+            == {key: value for key, value in right.items() if key != 'fallback_release_tag'})
+
+
+def tooling_receipt(source):
+    return {'schema_version': 1, 'repository': 'carmanspb/k2-unlocked-package-feed',
+            'workflow_path': TOOLING_PATH, 'workflow_ref': 'refs/heads/main',
+            'workflow_commit': source['tooling_commit'], 'run_id': source['run_id'],
+            'run_attempt': source['tooling_run_attempt']}
+
+
+def verify_tooling(source, request=None):
+    expected = tooling_receipt(source)
+    attempt = expected['run_attempt']
+    if (type(attempt) is not int or attempt < 1 or attempt > source.get('run_attempt', attempt)
+            or not SHA.fullmatch(expected['workflow_commit'])):
+        raise ValueError('Invalid reusable release tooling receipt')
+    request = request or github_json
+    run = request(source['repository'], f"actions/runs/{source['run_id']}/attempts/{attempt}")
+    workflows = run.get('referenced_workflows') or []
+    exact = {'path': TOOLING_PATH, 'ref': 'refs/heads/main', 'sha': expected['workflow_commit']}
+    if (run.get('id') != source['run_id'] or run.get('run_attempt') != attempt
+            or run.get('head_sha') != source['workflow_commit']
+            or run['head_repository']['full_name'] != source['repository']
+            or sum(all(row.get(key) == value for key, value in exact.items()) for row in workflows) != 1):
+        raise ValueError('Reusable release tooling receipt differs from the actual referenced workflow')
+
+
+def record_tooling(source, record):
+    source.update(tooling_commit=record['workflow_commit'], tooling_run_attempt=record['run_attempt'])
+    if record != tooling_receipt(source):
+        raise ValueError('Reusable release tooling receipt differs from the selected native run')
+
+
+def verify_explicit_source(source):
+    if not all(field in source for field in SOURCE_FIELDS) or source['branch'] != 'main':
+        raise ValueError('Incomplete or incorrect explicit main release source')
+    release_resolver().verify_receipt(release_receipt(source), request=github_json)
+    if 'tooling_commit' in source or 'tooling_run_attempt' in source:
+        verify_tooling(source)
+
+
+def check_archive_source(source, archive, files):
+    if explicit_source(source):
+        if read_json(archive, files, SOURCE_RECEIPT) != release_receipt(source):
+            raise ValueError('Prepared artifact source receipt differs from the selected source')
+        if 'tooling_commit' in source:
+            if read_json(archive, files, TOOLING_RECEIPT) != tooling_receipt(source):
+                raise ValueError('Prepared artifact tooling receipt differs from the selected source')
+        elif TOOLING_RECEIPT in files:
+            raise ValueError('Prepared tooling receipt is missing from the selection')
+    elif SOURCE_RECEIPT in files:
+        raise ValueError('Prepared source receipt is missing from the selection')
+
+
 def validate_release_source(source, workflow_commit):
     repository = source['repository']
+    if explicit_source(source):
+        verify_explicit_source(source)
+        return
     if repository == 'carmanspb/k2-unlocked-package-feed':
         if (source['branch'] != 'main' or source['workflow'] != '.github/workflows/prepare-release.yml'
                 or source['source_commit'] != workflow_commit):
@@ -173,7 +266,7 @@ def validate_release_source(source, workflow_commit):
             raise ValueError('Stable candidate source differs from the verified promotion source')
 
 
-def validate_source(source, project, *, control_policy=None, wait_timeout=0):
+def validate_source(source, project, *, control_policy=None, wait_timeout=0, unresolved_preparation=False):
     repository, workflow_commit = source_identity(source, project)
     validate_control_policy(source, control_policy, wait_timeout)
     if control_policy is not None:
@@ -189,11 +282,20 @@ def validate_source(source, project, *, control_policy=None, wait_timeout=0):
             or run['head_sha'] != workflow_commit or run['head_branch'] != source['branch']
             or run['path'] != source['workflow']):
         raise ValueError('Candidate is not a successful trusted source build')
-    historical = (control_policy is None and repository not in {'carmanspb/k2-unlocked-package-feed', ROOT_RELAY_REPOSITORY}
+    if unresolved_preparation:
+        if (control_policy is not None or (source['workflow'] != '.github/workflows/prepare-release.yml'
+                    and (repository, source['workflow']) !=
+                    (ROOT_RELAY_REPOSITORY, '.github/workflows/assemble-candidate.yml'))
+                or source['branch'] != 'main' or run['event'] != 'workflow_dispatch'
+                or source['source_commit'] != workflow_commit):
+            raise ValueError('Unresolved preparation must be an exact main native workflow dispatch')
+        validate_candidate_artifact(repository, source, run, workflow_commit, False, None)
+        return
+    historical = (not explicit_source(source) and control_policy is None and repository not in {'carmanspb/k2-unlocked-package-feed', ROOT_RELAY_REPOSITORY}
                   and source['branch'] == 'main' and source['source_commit'] == workflow_commit)
     if control_policy is None and not historical:
         validate_release_source(source, workflow_commit)
-    if not source_contains(repository, source['source_commit'], workflow_commit):
+    if not explicit_source(source) and not source_contains(repository, source['source_commit'], workflow_commit):
         raise ValueError('Effective source is not on the trusted workflow history')
     validate_candidate_artifact(repository, source, run, workflow_commit, historical, control_policy)
 
@@ -225,6 +327,10 @@ def validate_candidate_artifact(repository, source, run, workflow_commit, histor
 
 def download_candidate(source, project, destination, *, control_policy=None, wait_timeout=0):
     validate_source(source, project, control_policy=control_policy, wait_timeout=wait_timeout)
+    return download_verified_bytes(source, destination)
+
+
+def download_verified_bytes(source, destination):
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination.parent) as work:
         downloaded = Path(work) / 'artifact.zip'
@@ -236,6 +342,34 @@ def download_candidate(source, project, destination, *, control_policy=None, wai
             raise ValueError('Downloaded candidate artifact checksum mismatch')
         os.link(downloaded, destination)
     return destination
+
+
+def download_prepared_candidate(source, project, destination, channel):
+    if channel not in {'alpha', 'beta', 'stable'}:
+        raise ValueError('Expected an explicit selected release channel')
+    if source['branch'] == 'develop':
+        if channel == 'stable':
+            raise ValueError('Stable preparation cannot execute on develop')
+        return source, download_candidate(source, project, destination)
+    validate_source(source, project, unresolved_preparation=True)
+    archive = download_verified_bytes(source, destination)
+    with zipfile.ZipFile(archive) as bundle:
+        files = members(bundle)
+        if SOURCE_RECEIPT in files:
+            record = read_json(bundle, files, SOURCE_RECEIPT)
+            selected = dict(source)
+            selected.update({key: record[key] for key in (*SOURCE_FIELDS, 'source_commit')})
+            if record != release_receipt(selected) or selected['channel'] != channel:
+                raise ValueError('Prepared artifact source differs from dispatch or selected channel')
+            if 'services' not in project and source['repository'] != 'carmanspb/k2-unlocked-platform':
+                record_tooling(selected, read_json(bundle, files, TOOLING_RECEIPT))
+            verify_explicit_source(selected)
+            return selected, archive
+        if channel != 'stable':
+            raise ValueError('Main testing preparation must include an exact release source receipt')
+        old = dict(source, source_commit=stable_source(source['repository'], source['workflow_commit'], historical_bootstrap=True))
+        validate_source(old, project)
+        return old, archive
 
 
 def members(archive):
@@ -289,7 +423,7 @@ def metadata_matches_source(repository, commit, source):
 def verify_model_source(source, project, original, tag):
     """Only a stable model with unchanged scoped inputs may retain an older release commit."""
     paths = project.get('payload_paths')
-    if (source.get('branch') != 'main' or not paths
+    if (source.get('source_branch', source.get('branch')) != 'main' or not paths
             or source['repository'] != project['repository'] or not SHA.fullmatch(original)
             or '-' in version_from_tag(tag, project, allow_legacy=False)):
         raise ValueError('Candidate manifests differ from the selected source')
@@ -350,8 +484,12 @@ def unpack_component(artifact, source, project, destination):
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination.parent) as work, zipfile.ZipFile(artifact) as archive:
         files = members(archive)
+        check_archive_source(source, archive, files)
         manifest_name = 'services-manifest.json' if 'services' in project else 'component-manifest.json'
         manifest = read_json(archive, files, manifest_name)
+        if ('services' in project and explicit_source(source)
+                and manifest.get('selected_source_commit') != source['selected_source_commit']):
+            raise ValueError('Services manifest differs from the actual selected checkout')
         metadata = read_json(archive, files, 'release-metadata.json')
         requires = metadata.get('requires')
         if not isinstance(requires, list) or any(not isinstance(item, dict) for item in requires):

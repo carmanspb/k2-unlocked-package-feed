@@ -4,6 +4,7 @@
 # Adapted for shared prepared release publication, 2026-12-07.
 """Verify firmware assembly receipts before publishing their selected inputs."""
 
+import base64
 import hashlib
 import json
 from pathlib import Path, PurePosixPath
@@ -52,7 +53,7 @@ def artifact_source(repository, run_id, workflow, name, artifact_id=None, run_at
         raise ValueError(f'Expected exactly one {name} artifact')
     asset, = assets
     source = run['head_sha']
-    if run['head_branch'] == 'main' and repository != FEED:
+    if run['head_branch'] == 'main' and repository not in {FEED, DISTRIBUTION}:
         source = candidates.stable_source(repository, source)
     result = {'repository': repository, 'workflow': workflow, 'run_id': int(run_id),
             'artifact_id': asset['id'], 'sha256': asset['digest'].removeprefix('sha256:'),
@@ -70,7 +71,7 @@ def documentation_path(value):
 
 def verify_promotion(firmware, channel, promotion_sha=None):
     if channel in {'alpha', 'beta'}:
-        if firmware['branch'] != 'develop':
+        if firmware.get('source_branch', firmware['branch']) != 'develop':
             raise ValueError('Candidate releases require distribution assembly on develop')
         target = candidates.github_json(DISTRIBUTION, 'branches/develop')['commit']['sha']
         if not candidates.source_contains(DISTRIBUTION, firmware['source_commit'], target):
@@ -103,8 +104,10 @@ def verify_identity(firmware, selection, identity, candidate_sha256):
         return
     workflow = firmware.get('workflow_commit', firmware['source_commit'])
     expected = {'schema_version': 1, 'repository': DISTRIBUTION, 'channel': selection['channel'],
-                'source_commit': workflow, 'workflow_commit': workflow,
+                'source_commit': firmware['source_commit'] if firmware.get('branch') == 'main' else workflow, 'workflow_commit': workflow,
                 'candidate_sha256': candidate_sha256, 'request_id': request}
+    if firmware.get('branch') == 'main':
+        expected.update(source_branch='develop', workflow_ref='main')
     if any(identity.get(key) != value for key, value in expected.items()):
         raise ValueError('Release identity differs from the exact assembled candidate or workflow')
     if type(selection.get('full_firmware')) is not bool:
@@ -118,13 +121,29 @@ def verify_identity(firmware, selection, identity, candidate_sha256):
     suffix = '' if selection['channel'] == 'stable' else rf"-{selection['channel']}\.[1-9][0-9]*"
     if not isinstance(version, str) or not re.fullmatch(rf'{number}\.{number}\.{number}{suffix}', version):
         raise ValueError('Firmware release identity version differs from the selected channel')
+    if firmware.get('branch') == 'main':
+        updater = identity.get('updater_source', '')
+        if not isinstance(updater, str) or not candidates.SHA.fullmatch(updater):
+            raise ValueError('Current full assembly identity requires the exact updater source')
+        platform = selection.get('platform', {})
+        if 'source' in platform:
+            if updater != platform['source']['source_commit']:
+                raise ValueError('Assembly updater source differs from selected Platform')
+        else:
+            target = candidates.github_json('carmanspb/k2-unlocked-platform', 'branches/main')['commit']['sha']
+            if not candidates.source_contains('carmanspb/k2-unlocked-platform', updater, target):
+                raise ValueError('Retained Platform updater source no longer belongs to main')
     if tag != 'v' + version or selection.get('version', version) != version:
         raise ValueError('Firmware release tag or legacy version assertion differs from its identity')
 
 
 def read_receipt(run_id, destination, promotion_sha=None, artifact_id=None, run_attempt=None):
     firmware = artifact_source(DISTRIBUTION, run_id, ASSEMBLE, 'firmware-candidate', artifact_id, run_attempt)
-    archive = candidates.download_candidate(firmware, {'repository': DISTRIBUTION}, destination / 'firmware.zip')
+    if firmware['branch'] == 'main':
+        candidates.validate_source(firmware, {'repository': DISTRIBUTION}, unresolved_preparation=True)
+        archive = candidates.download_verified_bytes(firmware, destination / 'firmware.zip')
+    else:
+        archive = candidates.download_candidate(firmware, {'repository': DISTRIBUTION}, destination / 'firmware.zip')
     with zipfile.ZipFile(archive) as bundle:
         files = candidates.members(bundle)
         selection = candidates.read_json(bundle, files, 'candidate-selection.json')
@@ -136,6 +155,23 @@ def read_receipt(run_id, destination, promotion_sha=None, artifact_id=None, run_
         raise ValueError('Expected candidate schema 1 and assembly schema 2 receipts')
     if selection.get('channel') not in {'alpha', 'beta', 'stable'}:
         raise ValueError('Invalid assembled release channel')
+    if firmware['branch'] == 'main':
+        if (not isinstance(identity, dict) or identity.get('source_branch') != 'develop'
+                or not candidates.SHA.fullmatch(identity.get('source_commit', ''))):
+            raise ValueError('Main assembly requires an exact reviewed develop integration source')
+        workflow = firmware['workflow_commit']
+        main = candidates.github_json(DISTRIBUTION, 'branches/main')['commit']['sha']
+        if not candidates.source_contains(DISTRIBUTION, workflow, main):
+            raise ValueError('Assembly workflow no longer belongs to distribution main')
+        firmware.update(source_commit=identity['source_commit'], source_branch='develop')
+        target = candidates.github_json(DISTRIBUTION, 'branches/develop')['commit']['sha']
+        if not candidates.source_contains(DISTRIBUTION, firmware['source_commit'], target):
+            raise ValueError('Assembly source no longer belongs to distribution develop')
+        selected = candidates.github_json(DISTRIBUTION,
+            f"contents/config/release-candidate.json?ref={firmware['source_commit']}")
+        if (selected.get('encoding') != 'base64'
+                or hashlib.sha256(base64.b64decode(selected['content'])).hexdigest() != checksum):
+            raise ValueError('Assembly candidate differs from the exact reviewed develop integration file')
     verify_identity(firmware, selection, identity, checksum)
     verify_promotion(firmware, selection['channel'], promotion_sha)
     return selection, inputs
@@ -231,6 +267,9 @@ def verify_feed(selection, inputs, destination):
             or recorded['sha256'] != platform['sha256'] or recorded['source_commit'] != platform['revision']
             or recorded['version'] != selection['platform']['version']):
         raise ValueError('Signed feed Platform differs from the actual assembly input')
+    selected_platform = selection['platform'].get('source', {})
+    if candidates.explicit_source(selected_platform) and not candidates.same_prepared_source(recorded.get('candidate_source'), selected_platform):
+        raise ValueError('Signed feed Platform source receipt differs from the approved selection')
     return manifest
 
 

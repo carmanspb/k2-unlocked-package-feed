@@ -53,6 +53,8 @@ def service_tags(source, manifest, build, plan, metadata):
     if any(build.get(key) != expected[key] for key in fields):
         raise ValueError('Services build identity differs from the selected workflow')
     services = manifest['services']
+    if candidates.explicit_source(source) and manifest.get('selected_source_commit') != source['selected_source_commit']:
+        raise ValueError('Services manifest differs from the actual selected checkout')
     if (not isinstance(plan, list) or len(plan) != len(services)
             or {row['service'] for row in plan} != set(services)):
         raise ValueError('Services version plan differs from the complete payload inventory')
@@ -63,7 +65,10 @@ def service_tags(source, manifest, build, plan, metadata):
         entry = services[row['service']]
         if type(row['changed']) is not bool or row['version'] != entry['version']:
             raise ValueError('Services version plan differs from the prepared payload')
-        if row['changed'] and build['release_required'] and source['branch'] == 'main':
+        if (row['changed'] and build['release_required'] and candidates.explicit_source(source)
+                and entry.get('selected_source_commit') != source['selected_source_commit']):
+            raise ValueError('Fresh service payload differs from the selected checkout')
+        if row['changed'] and build['release_required'] and source.get('source_branch', source['branch']) == 'main':
             if row['source_commit'] != source['source_commit'] or entry['source_commit'] != source['source_commit']:
                 raise ValueError('Changed service tags must identify the canonical payload source')
             if row['tag'] != f"v{row['version']}-{row['service']}":
@@ -77,6 +82,11 @@ def inventory(bundle, files, source, project, manifest, metadata):
     packages = candidates.validate_manifest(source, project, manifest, metadata)
     checksums = {entry['asset']: entry['sha256'] for entry in packages.values()}
     required = {'release-metadata.json', 'release-notes.md'}
+    candidates.check_archive_source(source, bundle, files)
+    if candidates.explicit_source(source):
+        required.add(candidates.SOURCE_RECEIPT)
+        if 'tooling_commit' in source:
+            required.add(candidates.TOOLING_RECEIPT)
     if services:
         build = candidates.read_json(bundle, files, 'candidate-build.json')
         plan = candidates.read_json(bundle, files, 'service-version-plan.json')
@@ -124,7 +134,7 @@ def prepare_project(name, project, selection, feed, work):
     if 'release_tag' in source:
         return None
     expected_branch = 'main' if selection['channel'] == 'stable' else 'develop'
-    if source['branch'] != expected_branch or source['workflow'] != gate.PREPARE:
+    if source.get('source_branch', source['branch']) != expected_branch or source['workflow'] != gate.PREPARE:
         raise ValueError('Component source differs from the release channel preparation workflow')
     folder = work / name
     folder.mkdir()
@@ -195,7 +205,7 @@ def release_notes(record):
 
 
 def internal_only(repository, name):
-    return name == 'release-notes.md' or redundant_web_asset(repository, name)
+    return name in {'release-notes.md', candidates.SOURCE_RECEIPT, candidates.TOOLING_RECEIPT} or redundant_web_asset(repository, name)
 
 
 def public_checksums(repository, checksums):
@@ -207,7 +217,22 @@ def withdrawn(release):
     return release is not None and release['draft'] and bool(release.get('published_at'))
 
 
+def public_testing_firmware(record):
+    if record['repository'] != gate.DISTRIBUTION or record['channel'] == 'stable':
+        return False
+    if record['channel'] not in {'alpha', 'beta'} or record.get('release_required') is not True:
+        raise ValueError('Expected an approved full testing firmware release')
+    channel_tag(record['tag'], record['channel'])
+    firmware = f"k2-unlocked-{record['tag']}.zip"
+    required = {firmware, firmware + '.sha256', 'updater.cpio.gz', 'assembly-inputs.json',
+                'release-identity.json', 'apk-feed-manifest.json'}
+    if not required <= set(record['checksums']):
+        raise ValueError('Public testing firmware requires the complete approved firmware and updater assets')
+    return True
+
+
 def preflight(record, release_id=None):
+    testing_firmware = public_testing_firmware(record)
     assets = Path(record['assets'])
     actual = {path.name: candidates.digest(path) for path in assets.iterdir()}
     if actual != record['checksums']:
@@ -228,7 +253,7 @@ def preflight(record, release_id=None):
                   if not internal_only(repository, asset['name'])}
         expected = {name: 'sha256:' + checksum for name, checksum in public_checksums(repository, actual).items()}
         if (release['prerelease'] != prerelease
-                or (prerelease and not release['draft'])
+                or (prerelease and not release['draft'] and not testing_firmware)
                 or (release['draft'] and release['target_commitish'] != record['tags'][record['tag']])):
             raise ValueError('Existing release differs from the approved prepared candidate')
         if any(expected.get(name) != checksum for name, checksum in remote.items()):
@@ -287,9 +312,17 @@ def publish_one(record, release):
     ensure_tags(record)
     checked = upload_release_assets(record, release)
     repository, release_id = record['repository'], checked['id']
-    if record['channel'] == 'stable' and checked['draft'] and not withdrawn(checked):
+    testing_firmware = public_testing_firmware(record)
+    if (record['channel'] == 'stable' or testing_firmware) and checked['draft'] and not withdrawn(checked):
+        publication = {'draft': False}
+        if testing_firmware:
+            publication['prerelease'] = True
         subprocess.run(['gh', 'api', '--method', 'PATCH', f'repos/{repository}/releases/{release_id}', '--input', '-'],
-                       input=json.dumps({'draft': False}), text=True, check=True)
+                       input=json.dumps(publication), text=True, check=True)
+        if testing_firmware:
+            published = preflight(record, release_id)
+            if published['draft'] or not published['prerelease']:
+                raise ValueError('Testing firmware was not published as a prerelease')
 
 
 def preserve_component_draft(repository, package, channel, tag, source_commit, artifact_digest, assets):
@@ -314,6 +347,19 @@ def preserve_component_draft(repository, package, channel, tag, source_commit, a
     packages = candidates.validate_manifest(source, project, manifest, metadata)
     payloads = {entry['asset']: entry['sha256'] for entry in packages.values()}
     required = {manifest_name, 'release-metadata.json', 'release-notes.md'}
+    receipt_file = assets / candidates.SOURCE_RECEIPT
+    if receipt_file.is_file():
+        source.update(workflow_commit=os.environ['GITHUB_SHA'], run_id=int(os.environ['GITHUB_RUN_ID']),
+                      branch=os.environ['GITHUB_REF_NAME'], workflow=gate.PREPARE)
+        saved = json.loads(receipt_file.read_text())
+        source.update({key: saved[key] for key in candidates.SOURCE_FIELDS})
+        if saved != candidates.release_receipt(source) or saved['channel'] != channel:
+            raise ValueError('Draft source receipt differs from the exact candidate')
+        if not services:
+            candidates.record_tooling(source, json.loads((assets / candidates.TOOLING_RECEIPT).read_text()))
+            required.add(candidates.TOOLING_RECEIPT)
+        candidates.verify_explicit_source(source)
+        required.add(candidates.SOURCE_RECEIPT)
     if services:
         build = json.loads((assets / 'candidate-build.json').read_text())
         plan = json.loads((assets / 'service-version-plan.json').read_text())

@@ -525,7 +525,7 @@ class CandidateFeedDockerTests(unittest.TestCase):
                 'files': {'rootfs.tar': FEED.digest(archive)}}))
         return outer
 
-    def service_archive(self, root, version):
+    def service_archive(self, root, version, selected=None):
         payload = root / 'payload'
         payload.write_text('candidate payload\n')
         archive = root / 'service.tar.gz'
@@ -538,21 +538,30 @@ class CandidateFeedDockerTests(unittest.TestCase):
             stream.write(archive, archive.name)
             stream.writestr('services-manifest.json', json.dumps({
                 'schema_version': 1, 'source_commit': 'a' * 40, 'release_tag': f'v{version}',
-                'services': {'k2-system': entry}}))
+                'services': {'k2-system': entry},
+                **({'selected_source_commit': selected} if selected else {})}))
             stream.writestr('release-metadata.json', json.dumps({
                 'schema_version': 1, 'commit': 'a' * 40, 'release_tag': f'v{version}',
                 'repository': f'carmanspb/{FEED.SERVICES}', 'requires': []}))
         return outer
 
-    def run_channel(self, root, channel, staged=False):
+    def run_channel(self, root, channel, staged=False, main_workflow=False):
         import candidate_sources
         version = '1.0.0' + (f'-{channel}.1' if channel != 'stable' else '')
+        selected_commit = ('b' if channel == 'stable' else 'a') * 40
         artifacts = {FEED.PLATFORM: self.platform_archive(root, version),
-                     FEED.SERVICES: self.service_archive(root, version)}
+                     FEED.SERVICES: self.service_archive(root, version, selected_commit if main_workflow else None)}
         def source(project):
-            return {'repository': f'carmanspb/{project}', 'source_commit': 'a' * 40,
-                    'branch': 'main' if channel == 'stable' else 'develop',
-                    'sha256': FEED.digest(artifacts[project])}
+            descriptor = {'repository': f'carmanspb/{project}', 'source_commit': 'a' * 40,
+                          'branch': 'main' if channel == 'stable' or main_workflow else 'develop'}
+            if main_workflow:
+                descriptor.update(source_branch='main' if channel == 'stable' else 'develop',
+                                  selected_source_commit=selected_commit, workflow_commit='b' * 40,
+                                  workflow_ref='main', run_id=7, channel=channel)
+                with zipfile.ZipFile(artifacts[project], 'a') as stream:
+                    stream.writestr('release-source.json', json.dumps(candidate_sources.release_receipt(descriptor)))
+            descriptor['sha256'] = FEED.digest(artifacts[project])
+            return descriptor
         selection = {'schema_version': 1, 'channel': channel,
                      'platform': {'version': version, 'source': source(FEED.PLATFORM)},
                      'components': {FEED.SERVICES: source(FEED.SERVICES)}}
@@ -589,7 +598,7 @@ class CandidateFeedDockerTests(unittest.TestCase):
                                 approved_plan=plan, approved_digest=approved,
                                 builder_image=builder_file.read_text().strip(), component_baselines=baseline)
             published.assert_not_called()
-        if channel == 'stable':
+        if channel == 'stable' or main_workflow:
             key = root / 'temporary-signing.pem'
             FEED.run('openssl', 'genrsa', '-out', str(key), '2048')
             FEED.run(sys.executable, '-B', str(SCRIPT.with_name('sign_feed.py')),
@@ -599,6 +608,9 @@ class CandidateFeedDockerTests(unittest.TestCase):
                 signed = json.load(stream.extractfile('manifest.json'))
                 self.assertTrue(signed['signed'])
                 self.assertEqual(signed['approved_dependencies_sha256'], approved)
+                if main_workflow:
+                    self.assertEqual(signed['candidate_sources']['platform']['candidate_source'],
+                                     selection['platform']['source'])
         with tarfile.open(root / 'feed.tar.gz') as stream:
             manifest = json.load(stream.extractfile('manifest.json'))
             self.assertEqual(manifest['candidate_channel'], channel)
@@ -611,6 +623,52 @@ class CandidateFeedDockerTests(unittest.TestCase):
                 with self.subTest(channel=channel), tempfile.TemporaryDirectory() as temp:
                     self.run_channel(Path(temp), channel)
 
+    def test_main_workflow_receipts_build_and_sign_installable_apks_in_all_channels(self):
+        with patch.object(sys, 'path', [str(SCRIPT.parent), *sys.path]):
+            for channel in ('alpha', 'beta', 'stable'):
+                with self.subTest(channel=channel), tempfile.TemporaryDirectory() as temp:
+                    self.run_channel(Path(temp), channel, main_workflow=True)
+
     def test_verified_staged_payload_builds_without_reading_its_expired_ci_source(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(sys, 'path', [str(SCRIPT.parent), *sys.path]):
             self.run_channel(Path(temp), 'alpha', staged=True)
+
+
+class MainWorkflowFeedTests(unittest.TestCase):
+    def test_main_workflow_with_develop_source_accepts_testing_payload_but_not_stable(self):
+        import candidate_sources
+        project = {'component': {'repository': 'owner/component', 'package': 'package'}}
+        descriptor = {'branch': 'main', 'source_branch': 'develop'}
+        def load(source, config, destination):
+            destination.mkdir(parents=True)
+            (destination / 'component-manifest.json').write_text(json.dumps({'release_tag': 'v2.0.0-beta.1'}))
+            return {'package': {'version': '2.0.0-beta.1', 'asset': 'package.tar.gz'}}, []
+        with tempfile.TemporaryDirectory() as temp, patch.object(candidate_sources, 'load_component', side_effect=load):
+            selection = {'channel': 'beta', 'components': {'component': descriptor}}
+            packages, _, _, _ = FEED.candidate_components(selection, project, Path(temp) / 'beta')
+            self.assertEqual(packages['package']['version'], '2.0.0-beta.1')
+            with self.assertRaisesRegex(ValueError, 'branch differs'):
+                FEED.candidate_components(dict(selection, channel='stable'), project, Path(temp) / 'stable')
+
+    def test_main_platform_workflow_with_develop_source_accepts_prerelease_receipt(self):
+        import candidate_sources
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = {'repository': 'carmanspb/k2-unlocked-platform', 'branch': 'main',
+                      'source_branch': 'develop', 'source_commit': 'a' * 40,
+                      'selected_source_commit': 'a' * 40, 'workflow_commit': 'b' * 40,
+                      'workflow_ref': 'main', 'run_id': 7, 'channel': 'beta'}
+            platform = {'version': '1.0.0-beta.1', 'source': source}
+            manifest = {'schema': 1, 'platform_version': '1.0.0-beta.1', 'source_revision': 'a' * 40,
+                        'files': {'rootfs.tar': hashlib.sha256(b'rootfs').hexdigest()}}
+            path = root / 'platform.zip'
+            with zipfile.ZipFile(path, 'w') as stream:
+                stream.writestr('distribution-assets.json', json.dumps(manifest))
+                stream.writestr('rootfs.tar', b'rootfs')
+                stream.writestr('release-source.json', json.dumps(candidate_sources.release_receipt(source)))
+            with patch.object(candidate_sources, 'download_candidate', return_value=path):
+                release, commit, _ = FEED.candidate_platform({'channel': 'beta', 'platform': platform}, root / 'ok')
+                self.assertTrue(release['prerelease'])
+                self.assertEqual(commit, 'a' * 40)
+                with self.assertRaisesRegex(ValueError, 'branch differs'):
+                    FEED.candidate_platform({'channel': 'stable', 'platform': platform}, root / 'blocked')

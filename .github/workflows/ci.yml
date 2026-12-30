@@ -21,7 +21,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - id: changes
-        uses: carmanspb/k2-unlocked-package-feed/.github/actions/build-changes@5c0e696a7b6a7e9cf4770080d47a234e6af5cade
+        uses: ./.github/actions/build-changes
         with:
           ignored-paths: |
             scripts/workflow_dispatch.py

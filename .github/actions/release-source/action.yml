@@ -1,20 +1,35 @@
 name: Verify release source
-description: Resolve a stable promotion to its byte-identical develop source
+description: Verify main workflow execution and the immutable channel-selected source
 inputs:
   channel:
     description: Release channel (stable, alpha, or beta)
     required: true
 outputs:
   source-sha:
-    description: Artifact source and canonical release tag commit
+    description: Actual selected build checkout
     value: ${{ steps.source.outputs.source-sha }}
+  release-sha:
+    description: Canonical release tag and version source
+    value: ${{ steps.source.outputs.release-sha }}
+  source-branch:
+    description: Channel-selected host source branch
+    value: ${{ steps.source.outputs.source-branch }}
+  workflow-ref:
+    description: Actual workflow execution branch
+    value: ${{ steps.source.outputs.workflow-ref }}
+  source-receipt:
+    description: Immutable release-source.json checkpoint file
+    value: ${{ steps.source.outputs.source-receipt }}
+  source-artifact-id:
+    description: Immutable same-run source checkpoint artifact ID
+    value: ${{ steps.source.outputs.source-artifact-id || steps.checkpoint.outputs.artifact-id }}
   workflow-sha:
     description: Commit on which the release workflow executes
     value: ${{ steps.source.outputs.workflow-sha }}
 runs:
   using: composite
   steps:
-    - name: Verify promotion provenance
+    - name: Resolve or restore exact release source
       id: source
       shell: bash
       env:
@@ -22,3 +37,12 @@ runs:
         RELEASE_CHANNEL: ${{ inputs.channel }}
         RESOLVER_PATH: ${{ github.action_path }}/resolve.py
       run: python3 "$RESOLVER_PATH"
+    - name: Preserve the release source once per run
+      id: checkpoint
+      if: steps.source.outputs.restored != 'true'
+      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      with:
+        name: release-source
+        path: ${{ steps.source.outputs.source-receipt }}
+        if-no-files-found: error
+        retention-days: 30

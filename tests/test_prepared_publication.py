@@ -262,6 +262,50 @@ class PreparedPublicationTests(unittest.TestCase):
                 self.assertNotIn(('carmanspb/' + SERVICES, 'v' + self.version() + '-k2-system'), self.tags)
                 shutil.rmtree(self.root / 'verified')
 
+    def root_record(self, channel, complete=True):
+        self.channel = channel
+        tag = 'v' + self.version()
+        folder = self.root / channel
+        folder.mkdir()
+        firmware = f'k2-unlocked-{tag}.zip'
+        names = {firmware, firmware + '.sha256', 'updater.cpio.gz',
+                 'assembly-inputs.json', 'release-identity.json', 'apk-feed-manifest.json', 'release-notes.md'}
+        if not complete:
+            names.remove('updater.cpio.gz')
+        for name in names:
+            (folder / name).write_bytes(name.encode())
+        return {'repository': gate.DISTRIBUTION, 'tag': tag, 'channel': channel,
+                'release_required': True, 'tags': {tag: '5' * 40}, 'assets': str(folder),
+                'checksums': {path.name: candidates.digest(path) for path in folder.iterdir()}}
+
+    def test_only_approved_full_testing_root_is_public_prerelease_and_retry_safe(self):
+        for channel in ('alpha', 'beta'):
+            with self.subTest(channel=channel):
+                record = self.root_record(channel)
+                receipt = {'schema_version': 1, 'releases': [record]}
+                self.publish(receipt)
+                release = self.releases[record['repository'], record['tag']]
+                self.assertFalse(release['draft'])
+                self.assertTrue(release['prerelease'])
+                before = len(self.commands)
+                self.publish(receipt)
+                self.assertEqual(len(self.commands), before)
+
+    def test_incomplete_testing_root_or_public_testing_component_rejected(self):
+        record = self.root_record('beta', complete=False)
+        with self.assertRaisesRegex(ValueError, 'complete approved firmware'):
+            self.publish({'schema_version': 1, 'releases': [record]})
+        self.assertFalse(self.commands)
+        self.channel = 'alpha'
+        self.fixture()
+        receipt = self.verify()
+        self.publish(receipt)
+        component = receipt['releases'][0]
+        release = self.releases[component['repository'], component['tag']]
+        release['draft'] = False
+        with self.assertRaisesRegex(ValueError, 'approved prepared candidate'):
+            self.publish(receipt)
+
     def test_prepare_draft_preserves_candidate_without_tags_and_finalizes_later(self):
         for channel in ("alpha", "stable"):
             with self.subTest(channel=channel):

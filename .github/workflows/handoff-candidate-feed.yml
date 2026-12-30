@@ -134,7 +134,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: carmanspb/k2-unlocked-package-feed
-          ref: 2e2354f893860d8199de991183cb948a221d7394
+          ref: ${{ github.sha }}
           path: .dispatch-tools
           persist-credentials: false
       - uses: actions/download-artifact@v7
