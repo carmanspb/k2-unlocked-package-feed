@@ -41,13 +41,77 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def clip(text, limit):
-    if limit <= 0:
+SUMMARY_LIMIT = 1200
+HEADING = re.compile(r'(?m)^(#{1,6})\s+([^\n]+)$')
+LIST_ITEM = re.compile(r'^\s*(?:[-*+]\s+|[0-9]+[.)]\s+)')
+
+
+def units(text):
+    return len(text.encode('utf-16-le')) // 2
+
+
+def blocks(markdown):
+    """Keep whole Markdown paragraphs and list items, not clipped lines."""
+    pending, result = [], []
+    for line in markdown.splitlines() + ['']:
+        stripped = line.strip()
+        boundary = (not stripped or HEADING.fullmatch(stripped) or stripped.startswith('>')
+                    or stripped == '---' or stripped.startswith('**Full Changelog**'))
+        if boundary or LIST_ITEM.match(line):
+            if pending:
+                item = ' '.join(pending)
+                if not item.endswith('…'):
+                    result.append(item)
+                pending = []
+        if not boundary:
+            pending.append(stripped)
+    return result
+
+
+def whole_text(items, limit, *, count=None):
+    selected = []
+    for item in items:
+        if count is not None and len(selected) >= count:
+            break
+        if item.endswith('…') or units(item) > limit:
+            continue  # A single oversized paragraph is not a usable summary.
+        candidate = '\n\n'.join([*selected, item])
+        if units(candidate) > limit:
+            break
+        selected.append(item)
+    return '\n\n'.join(selected)
+
+
+def heading_body(markdown, headings, index):
+    heading = headings[index]
+    end = next((other.start() for other in headings[index + 1:]
+                if len(other[1]) <= len(heading[1])), len(markdown))
+    return markdown[heading.end():end]
+
+
+def release_summary(markdown, limit=SUMMARY_LIMIT):
+    """Use a release's own leading summary; fall back to whole reviewed items."""
+    if not isinstance(markdown, str):
         return ''
-    raw = text.encode('utf-16-le')
-    if len(raw) <= limit * 2:
+    markdown = re.sub(r'<!--.*?-->', '', markdown, flags=re.S)
+    headings = list(HEADING.finditer(markdown))
+    for index, heading in enumerate(headings):
+        if len(heading[1]) <= 2 and heading[2].strip().lower() in ('summary', 'highlights'):
+            text = whole_text(blocks(heading_body(markdown, headings, index)), limit, count=6)
+            if text:
+                return text
+    sections = [heading for heading in headings if len(heading[1]) == 2]
+    intro = markdown[:sections[0].start()] if sections else markdown
+    text = whole_text(blocks(intro), limit, count=4)
+    if text:
         return text
-    return raw[:max(0, limit - 1) * 2].decode('utf-16-le', errors='ignore').rstrip() + '…'
+    # Previous generated notes can start immediately with component headings.
+    items = []
+    for heading in sections:
+        content = blocks(heading_body(markdown, headings, headings.index(heading)))
+        if content:
+            items.append(content[0])
+    return whole_text(dict.fromkeys(items), limit, count=6)
 
 
 def local_reader(site):
@@ -108,8 +172,9 @@ def firmware(read, channel, key):
             or (suffix and suffix not in version) or (not suffix and '-' in version)
             or not all(HASH.fullmatch(meta[field]) for field in ('firmware_sha256', 'installer_sha256'))):
         raise ValueError('Invalid firmware metadata')
+    # Render once, after selecting the notification, so no complete items are lost.
     return dict(version=version, firmware_sha256=meta['firmware_sha256'],
-                installer_sha256=meta['installer_sha256'], notes=clip(meta.get('notes', ''), LIMIT))
+                installer_sha256=meta['installer_sha256'], notes=meta.get('notes', ''))
 
 
 def read_feed(read, route, *, include_notes=False):
@@ -138,9 +203,9 @@ def read_feed(read, route, *, include_notes=False):
         if notes:
             body = json.loads(notes)
             if body.get('index_sha256') == result['index']:
-                direct = {p['name']: clip(p['notes'], 350) for p in body.get('packages', [])
+                direct = {p['name']: whole_text(p['notes'].splitlines(), 350) for p in body.get('packages', [])
                           if p['name'] in packages and p.get('version') == packages[p['name']]['version']}
-                grouped = {(r['repository'], r['tag']): clip(r['notes'], 350)
+                grouped = {(r['repository'], r['tag']): whole_text(r['notes'].splitlines(), 350)
                            for r in body.get('releases', [])}
                 result['notes'] = {name: direct.get(name) or grouped.get(
                     (entry.get('source_repository'), entry.get('source_release')), '')
@@ -189,6 +254,21 @@ def firmware_identity(meta):
     return tuple(meta[field] for field in ('version', 'firmware_sha256', 'installer_sha256')) if meta else None
 
 
+def package_details(changes, feed, limit):
+    lines = []
+    for name, old, new in changes:
+        version = new['version'] if new else 'removed'
+        transition = f'{old["version"]} → {version}' if old else version
+        if new and old and old['version'] == version:
+            transition = version + ' (rebuilt)'
+        lines.append(f'- {name}: {transition}')
+    listing = whole_text(lines, limit)
+    available = limit - units(listing) - 2
+    unique = dict.fromkeys(feed.get('notes', {}).get(name, '') for name, _, _ in changes)
+    notes = whole_text((item for note in unique for item in note.splitlines()), available) if available > 0 else ''
+    return '\n\n'.join(item for item in (listing, notes) if item)
+
+
 def describe(channel, prior, candidate):
     full = candidate['firmware']
     changed_firmware = full and firmware_identity(full) != firmware_identity(prior['firmware'])
@@ -197,37 +277,15 @@ def describe(channel, prior, candidate):
     if not changed_firmware and not changes:
         return None
     title = f'**K2 Unlocked {channel.title()}'
-    links = []
     if changed_firmware:
         title += f' {full["version"]} is available**'
-        links.append(f'[Full release notes](https://github.com/carmanspb/k2-unlocked/releases/tag/v{full["version"]})')
+        footer = f'[Full release notes](https://github.com/carmanspb/k2-unlocked/releases/tag/v{full["version"]})'
+        summary = release_summary(full.get('notes', ''), min(SUMMARY_LIMIT, LIMIT - units(title + footer) - 4))
     else:
         title += ' package updates are available**'
-    if changes:
-        links.append(f'[Package release notes]({origin(channel)}/{feed["route"]}/armv7/release-notes.json)')
-    footer = '\n\n' + ' · '.join(links)
-    available = LIMIT - len((title + footer).encode('utf-16-le')) // 2
-    sections = []
-    if changes:
-        lines = []
-        for name, old, new in changes:
-            version = new['version'] if new else 'removed'
-            transition = f'{old["version"]} → {version}' if old else version
-            if new and old and old['version'] == version:
-                transition = version + ' (rebuilt)'
-            lines.append(f'- {name}: {transition}')
-        packages = '\n\n**Package changes**\n' + '\n'.join(lines)
-        budget = min(1100, available) if changed_firmware else available
-        sections.append(clip(packages, budget))
-        available -= len(sections[-1].encode('utf-16-le')) // 2
-        if not changed_firmware and available > 0:
-            unique = list(dict.fromkeys(feed.get('notes', {}).get(name, '') for name, _, _ in changes))
-            notes = '\n\n'.join(note for note in unique if note)
-            if notes:
-                sections.append(clip('\n\n' + notes, available))
-    if changed_firmware and available > 0 and full.get('notes'):
-        sections.insert(0, clip('\n\n' + full['notes'], available))
-    return dict(channel=channel, content=title + ''.join(sections) + footer)
+        footer = f'[Package release notes]({origin(channel)}/{feed["route"]}/armv7/release-notes.json)'
+        summary = package_details(changes, feed, LIMIT - units(title + footer) - 4)
+    return dict(channel=channel, content='\n\n'.join(item for item in (title, summary, footer) if item))
 
 
 def plan(snapshot):
@@ -275,7 +333,7 @@ def post(notices, channels, secret):
     seen = set()
     for notice in notices:
         channel, content = notice['channel'], notice['content']
-        if channel not in channels or channel in seen or not content or clip(content, LIMIT) != content:
+        if channel not in channels or channel in seen or not content or units(content) > LIMIT:
             print('::warning::Invalid or duplicate Discord release notice; skipped.')
             continue
         seen.add(channel)

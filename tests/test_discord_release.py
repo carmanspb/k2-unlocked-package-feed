@@ -99,9 +99,58 @@ class DiscordRelease(unittest.TestCase):
         content = plans[0]['content']
         self.assertIn('5.8.0-alpha.1', content)
         self.assertIn('Edited public release body', content)
-        self.assertIn('k2-system: 1.0.0-r0 → 2.0.0-r0', content)
+        self.assertNotIn('k2-system: 1.0.0-r0 → 2.0.0-r0', content)
         self.assertIn('github.com/carmanspb/k2-unlocked/releases/tag/v5.8.0-alpha.1', content)
-        self.assertIn('dev.k2unlocked.org/alpha/v2.0.1-alpha.1', content)
+        self.assertNotIn('release-notes.json', content)
+
+    def test_summary_section_before_component_breakdown(self):
+        body = ('# Better printing\n\n## Summary\n\n'
+                '- Improved first-layer preparation.\n'
+                '- More reliable filament handling.\n\n'
+                '## Platform and hardware compatibility\n\n- Detailed panel information.')
+        self.firmware('beta', '5.9.0-beta.1', notes=body)
+        self.feed('beta', 'v2.0.1-beta.1', '3.1.0-r0')
+        content = self.plan(self.capture(('beta',)))[0]['content']
+        self.assertIn('Improved first-layer preparation.', content)
+        self.assertIn('More reliable filament handling.', content)
+        self.assertNotIn('Detailed panel information', content)
+        self.assertNotIn('Package changes', content)
+        self.assertNotIn('release-notes.json', content)
+        self.assertIn('v5.9.0-beta.1', content)
+
+    def test_all_six_summary_items_survive_capture_and_plan(self):
+        items = [f'- Complete improvement {i}.' for i in range(1, 7)]
+        body = '## Summary\n\n' + '\n'.join(items) + '\n\n## Details\n\n- Detailed notes.'
+        self.firmware('beta', '5.9.0-beta.1', notes=body)
+        self.feed('beta', 'v2.0.1-beta.1', '3.1.0-r0')
+        snapshot = self.capture(('beta',))
+        self.assertEqual(snapshot['channels']['beta']['firmware']['notes'], body)
+        content = self.plan(snapshot)[0]['content']
+        for item in items:
+            self.assertIn(item, content)
+        self.assertNotIn('Detailed notes', content)
+
+    def test_legacy_intro_uses_complete_paragraph_not_breakdown(self):
+        body = ('# Printing, filament handling and hardware compatibility\n\n'
+                '> [!WARNING]\n> **This is a development pre-release, not a public stable release.**\n\n'
+                'This release focuses on making everyday printing more reliable, improving filament handling '
+                'and expanding hardware compatibility based on feedback from the first public releases.\n\n'
+                '## Platform and hardware compatibility\n\n- ' + 'Detailed panel notes ' * 200)
+        summary = notice.release_summary(body)
+        self.assertTrue(summary.endswith('first public releases.'))
+        self.assertNotIn('Detailed panel', summary)
+        self.assertNotIn('[!WARNING]', summary)
+
+    def test_generated_notes_and_long_bullets_have_complete_boundaries(self):
+        body = ('## K2 Unlocked\n\n### Improvements\n\n- Distribution change.\n\n'
+                '## Platform — v2.0.8\n\n### Bug Fixes\n\n- Better hardware support.\n\n'
+                '## Klipper — v3.1.0\n\n### New Features\n\n- Reliable filament swaps.\n')
+        self.assertEqual(notice.release_summary(body),
+                         '- Distribution change.\n\n- Better hardware support.\n\n- Reliable filament swaps.')
+        long = ('## Summary\n\n- ' + '😀' * 1000 + '\n- Complete short item.\n'
+                '- ' + 'a' * 150 + '\n- Truncated legacy item…')
+        self.assertEqual(notice.release_summary(long, 70), '- Complete short item.')
+        self.assertEqual(notice.whole_text(['One sentence.', 'a' * 100], 20), 'One sentence.')
 
     def test_package_only_and_unchanged_archive_removal(self):
         self.firmware('stable', '5.6.0')
@@ -115,6 +164,14 @@ class DiscordRelease(unittest.TestCase):
         self.assertIn('k2unlocked.org/apk/v2/armv7/release-notes.json', content)
         self.feed('stable', 'v2', '2.1.0-r0', live=True)
         self.assertEqual(self.plan(snapshot), [])
+
+    def test_automatic_channel_scope_ignores_other_first_publication(self):
+        for channel in ('alpha', 'beta'):
+            self.firmware(channel, f'5.9.0-{channel}.1')
+            self.feed(channel, f'v2.0.1-{channel}.1', '2.0.0-r0')
+        self.assertEqual([item['channel'] for item in self.plan(self.capture(('beta',)))], ['beta'])
+        self.assertEqual([item['channel'] for item in self.plan(self.capture(('alpha', 'beta')))],
+                         ['alpha', 'beta'])
 
     def test_unchanged_testing_channel_and_pruned_archive_never_notify(self):
         self.firmware('alpha', '5.8.0-alpha.1')
@@ -175,4 +232,10 @@ class DiscordRelease(unittest.TestCase):
         self.assertIn('--channel alpha --channel beta', post)
         self.assertIn('continue-on-error: true', post)
         self.assertIn('scripts/discord_release.py plan', before)
+        self.assertIn('default: all', before)
+        self.assertIn('NOTIFICATION_CHANNEL: ${{ inputs.notification-channel }}', before)
+        self.assertIn('alpha|beta) channels=(--channel "$NOTIFICATION_CHANNEL")', before)
+        self.assertIn('all|"") channels=(--channel alpha --channel beta)', before)
+        # Scope only notices, not the approved distribution deployment.
+        self.assertIn('firmware_pages.py --site site --channel alpha --channel beta', before)
         self.assertLess(before.index('scripts/discord_release.py plan'), before.index('uses: actions/deploy-pages@'))

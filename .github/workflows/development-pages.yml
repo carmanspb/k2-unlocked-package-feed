@@ -1,6 +1,13 @@
 name: 04 Deploy testing APK feeds
 on:
   workflow_dispatch:
+    inputs:
+      notification-channel:
+        description: Channel of the approved release; manual deployment checks both
+        type: choice
+        required: false
+        default: all
+        options: [all, alpha, beta]
 permissions:
   contents: read
 concurrency:
@@ -137,9 +144,15 @@ jobs:
         continue-on-error: true
         env:
           PYTHONPATH: distribution/packaging
+          NOTIFICATION_CHANNEL: ${{ inputs.notification-channel }}
         run: |
+          case "$NOTIFICATION_CHANNEL" in
+            alpha|beta) channels=(--channel "$NOTIFICATION_CHANNEL") ;;
+            all|"") channels=(--channel alpha --channel beta) ;;
+            *) echo 'Invalid testing notification channel' >&2; exit 1 ;;
+          esac
           python3 -B scripts/discord_release.py capture --site site --registry development/config/apk-feeds.json \
-            --public distribution/config/k2-unlocked.rsa.pub --channel alpha --channel beta \
+            --public distribution/config/k2-unlocked.rsa.pub "${channels[@]}" \
             --output "$RUNNER_TEMP/release-notice-snapshot.json"
       - uses: actions/upload-artifact@v6
         id: notice
