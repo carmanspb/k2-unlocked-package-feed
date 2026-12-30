@@ -1,6 +1,7 @@
 {
   "carmanspb/k2-unlocked": [
     ".github/workflows/develop-promotion.yml",
+    ".github/workflows/finalize-release.yml",
     ".github/workflows/main-candidate-ready.yml",
     ".github/workflows/scribbler-klipper.yml",
     "docs/development/scribbler-klipper.md",
