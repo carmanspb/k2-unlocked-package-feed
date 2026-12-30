@@ -232,6 +232,13 @@ class PlatformSelectivePromotionTests(unittest.TestCase):
         return POLICY.verify({'pull_request': self.pull}, self.repo, ALLOW, self.request, MERGE)
 
     def test_exact_reviewed_source(self):
+        self.assertEqual(set(ALLOW[self.repo]), {
+            '.github/actions/platform-tests/action.yml',
+            '.github/workflows/main-promotion.yml',
+            'compatibility-check/installer/install.py',
+            'compatibility-check/installer/confirmed-hardware.json',
+            'compatibility-check/tests/test_kernel_test_setup.py',
+        })
         self.assertTrue(self.verify()[0])
         for path in ('kernel/VERSION', 'shared/baseline.py', 'platform/update/update.py'):
             self.responses['pulls/7/files?per_page=100&page=1'][0]['filename'] = path

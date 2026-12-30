@@ -28,5 +28,5 @@ Platform selective compatibility-check promotions additionally require a
 commit. This commit must be an ancestor of current develop with a successful
 Develop Build & Verification workflow. Every changed file must match that
 source's blob and mode. Only the public launcher, confirmation matrix, setup
-tests and the reviewed promotion workflow qualify; no kernel, rootfs, updater,
+tests and the reviewed promotion and host-verification controls qualify; no kernel, rootfs, updater,
 installer runtime or other paths qualify.
