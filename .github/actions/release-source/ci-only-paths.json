@@ -60,7 +60,6 @@
     ".github/workflows/release-branches.yml"
   ],
   "carmanspb/k2-unlocked-platform": [
-    ".github/scripts/check-promotion-tree.py",
     ".github/scripts/checker_release.py",
     ".github/scripts/prepare-platform-candidate-source.py",
     ".github/scripts/publish-platform.py",
@@ -71,15 +70,19 @@
     ".github/scripts/scribbler/provisional-results.py",
     ".github/scripts/scribbler/summary.py",
     ".github/scripts/summarize-platform-candidate.py",
+    ".github/scripts/verify-ci-only-promotion.py",
     ".github/workflows/build-artifacts.yml",
+    ".github/workflows/develop-build.yml",
     ".github/workflows/kernel-audit.yml",
     ".github/workflows/main-promotion.yml",
     ".github/workflows/prepare-release.yml",
+    ".github/workflows/publish.yml",
     ".github/workflows/release-checker.yml",
     ".github/workflows/verify.yml",
     "kernel/tests/test_confirmed_receipt.py",
     "kernel/tests/test_scribbler.py",
     "platform/tests/test_checker_release.py",
+    "platform/tests/test_ci_only_promotion.py",
     "platform/tests/test_publish_platform.py",
     "platform/tests/test_release_candidate_source.py"
   ],
