@@ -3,12 +3,20 @@ import json
 import os
 from pathlib import Path
 import re
-import subprocess
+import urllib.request
 import sys
 
 
 def api(repo, endpoint):
-    return json.loads(subprocess.check_output(['gh', 'api', f'repos/{repo}/{endpoint}'], text=True))
+    url = f"{os.environ['GITHUB_API_URL']}/repos/{repo}/{endpoint}"
+    request = urllib.request.Request(url, headers={
+        'Authorization': 'Bearer ' + os.environ['GH_TOKEN'],
+        'Accept': 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+        'User-Agent': 'k2-unlocked-release-branch-policy',
+    })
+    with urllib.request.urlopen(request, timeout=30) as response:
+        return json.load(response)
 
 
 def verify(event, repo, allowed, request=api, merge_sha=None):
