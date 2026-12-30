@@ -165,7 +165,7 @@ class MainReleaseSourceTests(unittest.TestCase):
         self.responses['git/ref/heads/main']['object']['sha'] = ci
         self.responses[f'compare/{ci}...{ci}'] = {'status': 'identical'}
         self.responses[f'compare/{WORKFLOW}...{ci}'] = {'status': 'ahead', 'files': [
-            {'filename': '.github/workflows/assemble-candidate.yml'}]}
+            {'filename': '.github/workflows/scribbler-klipper.yml'}]}
         self.responses[f'commits/{ci}'] = {'parents': [{'sha': WORKFLOW}], 'commit': {'tree': {'sha': 'ci-tree'}}}
         self.responses[f'commits/{DEVELOP}'] = {'commit': {'tree': {'sha': 'ci-tree'}}}
         self.responses[f'commits/{ci}/pulls?per_page=100'] = [{
@@ -183,8 +183,8 @@ class MainReleaseSourceTests(unittest.TestCase):
         with self.assertRaisesRegex(SOURCE.PromotionUnavailable, 'reviewed PR tree'):
             SOURCE.resolve(repo, ci, 'stable', 'refs/heads/main', request)
         self.responses[f'commits/{DEVELOP}']['commit']['tree']['sha'] = 'ci-tree'
-        for fields in ([{'filename': 'printer.cfg'}], [{'filename': '.github/workflows/assemble-candidate.yml',
-                        'previous_filename': 'printer.cfg'}], [{'filename': '.github/workflows/assemble-candidate.yml'}] * 300):
+        for fields in ([{'filename': 'printer.cfg'}], [{'filename': '.github/workflows/scribbler-klipper.yml',
+                        'previous_filename': 'printer.cfg'}], [{'filename': '.github/workflows/scribbler-klipper.yml'}] * 300):
             self.responses[f'compare/{WORKFLOW}...{ci}']['files'] = fields
             with self.assertRaises(SOURCE.PromotionUnavailable):
                 SOURCE.resolve(repo, ci, 'stable', 'refs/heads/main', request)

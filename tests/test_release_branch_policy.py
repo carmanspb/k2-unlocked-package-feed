@@ -15,7 +15,7 @@ SPEC.loader.exec_module(POLICY)
 ALLOW = json.loads((ROOT / '.github/actions/release-source/ci-only-paths.json').read_text())
 REPO = 'carmanspb/k2-unlocked'
 BASE, HEAD, MERGE = ('a' * 40, 'b' * 40, 'c' * 40)
-WRAPPER = '.github/workflows/assemble-candidate.yml'
+WRAPPER = '.github/workflows/scribbler-klipper.yml'
 GATE = '.github/workflows/develop-promotion.yml'
 
 
