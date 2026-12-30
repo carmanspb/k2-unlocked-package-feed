@@ -40,8 +40,8 @@ class ReleaseBranchPolicyTests(unittest.TestCase):
     def verify(self):
         return POLICY.verify({'pull_request': self.pull}, REPO, ALLOW, self.request, MERGE)
 
-    def test_ci_only_exception_is_umbrella_only(self):
-        self.assertEqual(set(ALLOW), {'carmanspb/k2-unlocked'})
+    def test_ci_only_exception_is_umbrella_and_platform_only(self):
+        self.assertEqual(set(ALLOW), {'carmanspb/k2-unlocked', POLICY.PLATFORM})
         native = 'carmanspb/k2-unlocked-config'
         event = deepcopy(self.pull)
         event['base']['repo']['full_name'] = native
@@ -193,3 +193,83 @@ class ActualGitHistoryTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class PlatformSelectivePromotionTests(unittest.TestCase):
+    def setUp(self):
+        self.source = 'd' * 40
+        self.develop = 'e' * 40
+        self.repo = POLICY.PLATFORM
+        self.path = 'compatibility-check/installer/install.py'
+        repository = {'full_name': self.repo}
+        self.pull = {'number': 7, 'state': 'open', 'changed_files': 1,
+                     'base': {'ref': 'main', 'sha': BASE, 'repo': repository},
+                     'head': {'ref': 'repo/ci-only-compatibility-checker', 'sha': HEAD, 'repo': repository}}
+        commit = {'commit': {'message': 'Promote launcher\n\nPromotion-Source: ' + self.source,
+                            'tree': {'sha': 'headtree'}}}
+        blob = {'path': self.path, 'type': 'blob', 'sha': 'same-blob', 'mode': '100755'}
+        self.responses = {
+            'pulls/7': deepcopy(self.pull), 'pulls/7/files?per_page=100&page=1': [{'filename': self.path}],
+            f'compare/{BASE}...{HEAD}': {'status': 'ahead'},
+            f'commits/{MERGE}': {'parents': [{'sha': BASE}, {'sha': HEAD}], 'commit': {'tree': {'sha': 'headtree'}}},
+            f'commits/{HEAD}': commit,
+            'git/ref/heads/develop': {'object': {'sha': self.develop}},
+            f'compare/{self.source}...{self.develop}': {'status': 'ahead'},
+            f'commits/{self.source}': {'commit': {'tree': {'sha': 'developtree'}}},
+            f'commits/{self.source}/status': {'statuses': [{'context': 'platform/develop-build-verified',
+                'state': 'success', 'target_url': f'https://github.com/{self.repo}/actions/runs/123'}]},
+            'actions/runs/123': {'head_sha': self.source, 'head_branch': 'develop',
+                'path': '.github/workflows/develop-build.yml', 'event': 'push', 'conclusion': 'success'},
+            'git/trees/developtree?recursive=1': {'tree': [deepcopy(blob)], 'truncated': False},
+            'git/trees/headtree?recursive=1': {'tree': [deepcopy(blob)], 'truncated': False},
+        }
+
+    def request(self, repo, endpoint):
+        self.assertEqual(repo, self.repo)
+        return deepcopy(self.responses[endpoint])
+
+    def verify(self):
+        return POLICY.verify({'pull_request': self.pull}, self.repo, ALLOW, self.request, MERGE)
+
+    def test_exact_reviewed_source(self):
+        self.assertTrue(self.verify()[0])
+        for path in ('kernel/VERSION', 'shared/baseline.py', 'platform/update/update.py'):
+            self.responses['pulls/7/files?per_page=100&page=1'][0]['filename'] = path
+            with self.assertRaisesRegex(ValueError, 'outside'):
+                self.verify()
+
+    def test_reject_modified_source_or_unverified_build(self):
+        altered = self.responses['git/trees/headtree?recursive=1']['tree'][0]
+        altered['sha'] = 'different'
+        with self.assertRaisesRegex(ValueError, 'exactly match'):
+            self.verify()
+        altered['sha'] = 'same-blob'
+        altered['mode'] = '100644'
+        with self.assertRaisesRegex(ValueError, 'exactly match'):
+            self.verify()
+        altered['mode'] = '100755'
+        self.responses[f'commits/{self.source}/status']['statuses'][0]['state'] = 'pending'
+        with self.assertRaisesRegex(ValueError, 'no successful'):
+            self.verify()
+
+    def test_reject_dynamic_or_unreviewed_source(self):
+        message = self.responses[f'commits/{HEAD}']['commit']
+        original = message['message']
+        for tag in ('develop', self.source + '\nPromotion-Source: ' + self.source):
+            message['message'] = 'Promotion-Source: ' + tag
+            with self.assertRaisesRegex(ValueError, 'exact Promotion-Source'):
+                self.verify()
+        message['message'] = original
+        self.responses[f'compare/{self.source}...{self.develop}']['status'] = 'diverged'
+        with self.assertRaisesRegex(ValueError, 'not part of reviewed develop'):
+            self.verify()
+
+    def test_reject_wrong_run_and_incomplete_tree(self):
+        run = self.responses['actions/runs/123']
+        run['path'] = '.github/workflows/unrelated.yml'
+        with self.assertRaisesRegex(ValueError, 'workflow'):
+            self.verify()
+        run['path'] = '.github/workflows/develop-build.yml'
+        self.responses['git/trees/headtree?recursive=1']['truncated'] = True
+        with self.assertRaisesRegex(ValueError, 'complete Platform'):
+            self.verify()

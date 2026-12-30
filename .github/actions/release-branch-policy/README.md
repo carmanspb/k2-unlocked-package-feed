@@ -22,3 +22,11 @@ approval. A runtime file, model input, credential, or unlisted path
 never qualifies.
 
 No release or branch-protection setting is changed by this action.
+
+Platform selective compatibility-check promotions additionally require a
+`Promotion-Source: <40-character develop commit SHA>` trailer in the PR head
+commit. This commit must be an ancestor of current develop with a successful
+Develop Build & Verification workflow. Every changed file must match that
+source's blob and mode. Only the public launcher, confirmation matrix, setup
+tests and the reviewed promotion workflow qualify; no kernel, rootfs, updater,
+installer runtime or other paths qualify.

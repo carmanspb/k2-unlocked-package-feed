@@ -25,5 +25,11 @@
     "tests/scribbler/build.sh",
     "tests/scribbler/source.py",
     "tests/scribbler/test_source.py"
+  ],
+  "carmanspb/k2-unlocked-platform": [
+    ".github/workflows/main-promotion.yml",
+    "compatibility-check/installer/install.py",
+    "compatibility-check/installer/confirmed-hardware.json",
+    "compatibility-check/tests/test_kernel_test_setup.py"
   ]
 }

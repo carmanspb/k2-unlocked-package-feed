@@ -19,6 +19,51 @@ def api(repo, endpoint):
         return json.load(response)
 
 
+PLATFORM = 'carmanspb/k2-unlocked-platform'
+
+
+def verify_platform_source(repo, head_commit, files, request):
+    """Require each selectively promoted blob to match one built develop snapshot."""
+    source_tags = re.findall(r'^Promotion-Source: ([0-9a-f]{40})$', head_commit['commit'].get('message', ''), re.M)
+    if len(source_tags) != 1:
+        raise ValueError('Platform promotion requires one exact Promotion-Source commit trailer')
+    source = source_tags[0]
+    develop = request(repo, 'git/ref/heads/develop')['object']['sha']
+    if not re.fullmatch(r'[0-9a-f]{40}', develop):
+        raise ValueError('Invalid current develop revision')
+    if request(repo, f'compare/{source}...{develop}')['status'] not in ('ahead', 'identical'):
+        raise ValueError('Platform promotion source is not part of reviewed develop')
+    source_commit = request(repo, f'commits/{source}')
+    statuses = request(repo, f'commits/{source}/status')['statuses']
+    status = next((row for row in statuses if row['context'] == 'platform/develop-build-verified'), {})
+    if status.get('state') != 'success':
+        raise ValueError('Platform promotion source has no successful develop build')
+    run_url = re.fullmatch(r'https://github.com/' + re.escape(repo) + r'/actions/runs/([0-9]+)', status.get('target_url') or '')
+    if not run_url:
+        raise ValueError('Platform promotion source build provenance is unavailable')
+    run = request(repo, f'actions/runs/{run_url[1]}')
+    if (run.get('head_sha') != source or run.get('head_branch') != 'develop'
+            or run.get('path') != '.github/workflows/develop-build.yml'
+            or run.get('event') not in ('push', 'workflow_dispatch') or run.get('conclusion') != 'success'):
+        raise ValueError('Platform promotion source build does not match the verified develop workflow')
+    source_tree = tree_entries(repo, source_commit, request)
+    head_tree = tree_entries(repo, head_commit, request)
+    for file in files:
+        path = file['filename']
+        if file.get('previous_filename') or path not in source_tree or path not in head_tree:
+            raise ValueError('Platform promotion only accepts existing reviewed develop files')
+        if source_tree[path] != head_tree[path] or source_tree[path][:2] not in (('blob', '100644'), ('blob', '100755')):
+            raise ValueError('Platform promotion content must exactly match reviewed develop')
+    return source
+
+
+def tree_entries(repo, commit, request):
+    tree = request(repo, f"git/trees/{commit['commit']['tree']['sha']}?recursive=1")
+    if tree.get('truncated'):
+        raise ValueError('Cannot verify complete Platform source tree')
+    return {entry['path']: (entry['type'], entry['mode'], entry['sha']) for entry in tree['tree']}
+
+
 def verify(event, repo, allowed, request=api, merge_sha=None):
     pull = event['pull_request']
     base, head = pull['base'], pull['head']
@@ -66,6 +111,8 @@ def verify(event, repo, allowed, request=api, merge_sha=None):
     if ([parent['sha'] for parent in merge['parents']] != [base_sha, head_sha]
             or merge['commit']['tree']['sha'] != head_commit['commit']['tree']['sha']):
         raise ValueError('CI-only merge must preserve the exact reviewed head tree and parents')
+    if repo == PLATFORM:
+        verify_platform_source(repo, head_commit, files, request)
     latest = request(repo, endpoint)
     if any(latest[side]['sha'] != current[side]['sha'] for side in ('base', 'head')):
         raise ValueError('PR changed during inspection; rerun the exact current check')
