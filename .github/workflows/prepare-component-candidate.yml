@@ -315,8 +315,23 @@ jobs:
           package: ${{ inputs.package }}
           architecture: ${{ inputs.architecture }}
           changed: ${{ needs.resolve.outputs.release-required }}
-      - name: Record the actual selected checkout and canonical release identity
-        run: cp candidate-inputs/release-source.json release-assets/release-source.json
+      - name: Record selected checkout and actual reusable workflow revision
+        env:
+          TOOLING_SHA: ${{ job.workflow_sha }}
+        run: |
+          cp candidate-inputs/release-source.json release-assets/release-source.json
+          python3 - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          actual = subprocess.check_output(['git', '-C', '.component-release-tools', 'rev-parse', 'HEAD'], text=True).strip()
+          if actual != os.environ['TOOLING_SHA']:
+              raise ValueError('Release tooling checkout differs from the resolved reusable workflow')
+          record = {'schema_version': 1, 'repository': 'carmanspb/k2-unlocked-package-feed',
+                    'workflow_path': 'carmanspb/k2-unlocked-package-feed/.github/workflows/prepare-component-candidate.yml@main',
+                    'workflow_ref': 'refs/heads/main', 'workflow_commit': actual,
+                    'run_id': int(os.environ['GITHUB_RUN_ID']), 'run_attempt': int(os.environ['GITHUB_RUN_ATTEMPT'])}
+          Path('release-assets/release-tooling.json').write_text(json.dumps(record, indent=2, sort_keys=True) + '\n')
+          PY
       - name: Upload complete verified component candidate
         id: upload
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6

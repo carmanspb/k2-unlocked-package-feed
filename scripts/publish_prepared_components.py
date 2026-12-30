@@ -85,6 +85,8 @@ def inventory(bundle, files, source, project, manifest, metadata):
     candidates.check_archive_source(source, bundle, files)
     if candidates.explicit_source(source):
         required.add(candidates.SOURCE_RECEIPT)
+        if 'tooling_commit' in source:
+            required.add(candidates.TOOLING_RECEIPT)
     if services:
         build = candidates.read_json(bundle, files, 'candidate-build.json')
         plan = candidates.read_json(bundle, files, 'service-version-plan.json')
@@ -203,7 +205,7 @@ def release_notes(record):
 
 
 def internal_only(repository, name):
-    return name in {'release-notes.md', candidates.SOURCE_RECEIPT} or redundant_web_asset(repository, name)
+    return name in {'release-notes.md', candidates.SOURCE_RECEIPT, candidates.TOOLING_RECEIPT} or redundant_web_asset(repository, name)
 
 
 def public_checksums(repository, checksums):
@@ -353,6 +355,9 @@ def preserve_component_draft(repository, package, channel, tag, source_commit, a
         source.update({key: saved[key] for key in candidates.SOURCE_FIELDS})
         if saved != candidates.release_receipt(source) or saved['channel'] != channel:
             raise ValueError('Draft source receipt differs from the exact candidate')
+        if not services:
+            candidates.record_tooling(source, json.loads((assets / candidates.TOOLING_RECEIPT).read_text()))
+            required.add(candidates.TOOLING_RECEIPT)
         candidates.verify_explicit_source(source)
         required.add(candidates.SOURCE_RECEIPT)
     if services:
