@@ -52,6 +52,7 @@ jobs:
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact_id }}
       artifact-name: ${{ steps.artifact.outputs.name }}
+      notice-id: ${{ steps.notice.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -132,6 +133,22 @@ jobs:
         run: |
           python3 -B scripts/combine_testing_website.py "$RUNNER_TEMP/development-website" site
           python3 distribution/site/check_links.py site
+      - name: Snapshot the exact staged testing distribution
+        continue-on-error: true
+        env:
+          PYTHONPATH: distribution/packaging
+        run: |
+          python3 -B scripts/discord_release.py capture --site site --registry development/config/apk-feeds.json \
+            --public distribution/config/k2-unlocked.rsa.pub --channel alpha --channel beta \
+            --output "$RUNNER_TEMP/release-notice-snapshot.json"
+      - uses: actions/upload-artifact@v6
+        id: notice
+        continue-on-error: true
+        with:
+          name: release-notice-snapshot-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-notice-snapshot.json
+          if-no-files-found: error
+          retention-days: 1
       - name: Select Pages artifact name
         id: artifact
         run: echo "name=github-pages-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
@@ -169,8 +186,38 @@ jobs:
           done
           echo '::error::Uploaded testing Pages artifact did not become visible.'
           exit 1
+      - name: Check out notification tooling
+        id: notice-code
+        if: needs.prepare.outputs.notice-id != ''
+        continue-on-error: true
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Retrieve exact staged release snapshot
+        id: notice-snapshot
+        if: steps.notice-code.outcome == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@v7
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.notice-id }}
+          path: ${{ runner.temp }}/release-notice
+      - name: Compare staged distribution with the live testing site
+        id: notice-plan
+        if: steps.notice-snapshot.outcome == 'success'
+        continue-on-error: true
+        run: |
+          python3 -B scripts/discord_release.py plan --snapshot "$RUNNER_TEMP/release-notice/release-notice-snapshot.json" \
+            --output "$RUNNER_TEMP/release-notice-plan.json"
       - name: Deploy verified testing site
         id: deploy
         uses: actions/deploy-pages@v5.0.1
         with:
           artifact_name: ${{ needs.prepare.outputs.artifact-name }}
+      - name: Notify Discord about deployed testing releases
+        if: steps.deploy.outcome == 'success' && steps.notice-plan.outcome == 'success'
+        continue-on-error: true
+        env:
+          DISCORD_RELEASE_WEBHOOK: ${{ secrets.DISCORD_RELEASE_WEBHOOK }}
+        run: |
+          python3 -B scripts/discord_release.py post --plan "$RUNNER_TEMP/release-notice-plan.json" \
+            --channel alpha --channel beta

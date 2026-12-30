@@ -1,0 +1,178 @@
+"""Exercise signed staged/live snapshots and simulated Discord receipts."""
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import MagicMock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+import discord_release as notice
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+class DiscordRelease(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.site = self.root / 'site'
+        self.site.mkdir()
+        self.private = self.root / 'private.pem'
+        self.public = self.root / 'public.pem'
+        subprocess.run(['openssl', 'genrsa', '-out', self.private, '2048'], check=True, capture_output=True)
+        subprocess.run(['openssl', 'pkey', '-in', self.private, '-pubout', '-out', self.public], check=True)
+        self.live = {'alpha': {}, 'beta': {}, 'stable': {}}
+
+    def put(self, relative, content, live=None):
+        if live is not None:
+            self.live[live][relative] = content
+        else:
+            file = self.site / relative
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(content)
+
+    def firmware(self, channel, version, *, live=False, notes='Edited public release body'):
+        raw = json.dumps({'version': version, 'firmware_sha256': sha(version.encode()),
+                          'installer_sha256': sha((version + 'ram').encode()), 'notes': notes}).encode()
+        sig = subprocess.check_output(['openssl', 'dgst', '-sha256', '-sign', self.private], input=raw)
+        path = notice.firmware_path(channel)
+        self.put(path, raw, channel if live else None)
+        self.put(path + '.sig', sig, channel if live else None)
+
+    def feed(self, channel, path, version, *, live=False, note='Reviewed component changes'):
+        index = ('index-' + version).encode()
+        route = notice.feed_path(channel, path)
+        manifest = {'signed': True, 'candidate_channel': channel, 'index_sha256': sha(index),
+                    'packages': {'k2-system': {'version': version, 'sha256': sha(version.encode()),
+                                              'source_repository': 'carmanspb/services', 'source_release': 'v1'}}}
+        self.put(route + '/manifest.json', json.dumps(manifest).encode(), channel if live else None)
+        self.put(route + '/armv7/Packages.adb', index, channel if live else None)
+        if not live:
+            notes = {'index_sha256': sha(index), 'packages': [{'name': 'k2-system', 'version': version, 'notes': note}]}
+            self.put(route + '/armv7/release-notes.json', json.dumps(notes).encode())
+
+    def capture(self, channels):
+        registry = {'alpha': {'2': 'v2.0.1-alpha.1'}, 'beta': {'2': 'v2.0.1-beta.1'}, 'stable': {'2': 'v2'}}
+        def entries(_, channel):
+            return {major: {'path': path, 'release_tag': f'platform-{path.removeprefix("v")}-feed-2'}
+                    for major, path in registry[channel].items()}
+        def paths(_, channel):
+            current = entries(None, channel)
+            result = {v['path']: v for v in current.values()}
+            if channel != 'stable':
+                path = f'v2.0.0-{channel}.1'
+                result[path] = {'path': path, 'release_tag': f'platform-{path[1:]}-feed-1'}
+            return result
+        def parse(tag):
+            version, seq = tag.removeprefix('platform-').split('-feed-')
+            if version == '2':
+                version = '2.0.0'
+            return version.split('.')[0], version, int(seq)
+        module = SimpleNamespace(load_registry=lambda *_: registry, channel_entries=entries,
+                                 publication_entries=paths, repository_path=lambda _, entry: entry['path'],
+                                 parse_tag=parse)
+        with patch.dict(sys.modules, {'apk_feed': module}):
+            return notice.capture(self.site, self.root / 'registry.json', self.public, channels)
+
+    def plan(self, snapshot):
+        with patch.object(notice, 'live_reader', side_effect=lambda channel:
+                          lambda path, _: self.live[channel].get(path)):
+            return notice.plan(snapshot)
+
+    def test_combined_firmware_and_packages_only_changed_channel(self):
+        for channel in ('alpha', 'beta'):
+            self.firmware(channel, f'5.8.0-{channel}.1')
+            self.feed(channel, f'v2.0.1-{channel}.1', '2.0.0-r0')
+        self.firmware('alpha', '5.7.0-alpha.1', live=True)
+        self.feed('alpha', 'v2.0.0-alpha.1', '1.0.0-r0', live=True)
+        self.firmware('beta', '5.8.0-beta.1', live=True, notes='Only edited notes changed')
+        self.feed('beta', 'v2.0.1-beta.1', '2.0.0-r0', live=True)
+        plans = self.plan(self.capture(('alpha', 'beta')))
+        self.assertEqual([p['channel'] for p in plans], ['alpha'])
+        content = plans[0]['content']
+        self.assertIn('5.8.0-alpha.1', content)
+        self.assertIn('Edited public release body', content)
+        self.assertIn('k2-system: 1.0.0-r0 → 2.0.0-r0', content)
+        self.assertIn('github.com/carmanspb/k2-unlocked/releases/tag/v5.8.0-alpha.1', content)
+        self.assertIn('dev.k2unlocked.org/alpha/v2.0.1-alpha.1', content)
+
+    def test_package_only_and_unchanged_archive_removal(self):
+        self.firmware('stable', '5.6.0')
+        self.firmware('stable', '5.6.0', live=True)
+        self.feed('stable', 'v2', '2.1.0-r0')
+        self.feed('stable', 'v2', '2.0.0-r0', live=True)
+        snapshot = self.capture(('stable',))
+        content = self.plan(snapshot)[0]['content']
+        self.assertIn('Stable package updates', content)
+        self.assertIn('Reviewed component changes', content)
+        self.assertIn('k2unlocked.org/apk/v2/armv7/release-notes.json', content)
+        self.feed('stable', 'v2', '2.1.0-r0', live=True)
+        self.assertEqual(self.plan(snapshot), [])
+
+    def test_unchanged_testing_channel_and_pruned_archive_never_notify(self):
+        self.firmware('alpha', '5.8.0-alpha.1')
+        self.firmware('alpha', '5.8.0-alpha.1', live=True)
+        self.feed('alpha', 'v2.0.1-alpha.1', '2.0.0-r0')
+        self.feed('alpha', 'v2.0.1-alpha.1', '2.0.0-r0', live=True)
+        self.feed('alpha', 'v2.0.0-alpha.1', '1.0.0-r0', live=True)
+        snapshot = self.capture(('alpha',))
+        snapshot['channels']['alpha']['prior_routes'] = ['alpha/v2.0.1-alpha.1']
+        self.assertEqual(self.plan(snapshot), [])
+
+    def test_bad_prior_signature_or_index_does_not_emit_notice(self):
+        self.firmware('beta', '5.8.0-beta.1')
+        self.feed('beta', 'v2.0.1-beta.1', '2.0.0-r0')
+        self.firmware('beta', '5.7.0-beta.1', live=True)
+        self.feed('beta', 'v2.0.0-beta.1', '1.0.0-r0', live=True)
+        snapshot = self.capture(('beta',))
+        self.live['beta']['firmware/beta/latest.json.sig'] = b'invalid'
+        self.assertEqual(self.plan(snapshot), [])
+        self.firmware('beta', '5.7.0-beta.1', live=True)
+        self.live['beta']['beta/v2.0.0-beta.1/armv7/Packages.adb'] = b'invalid'
+        self.assertEqual(self.plan(snapshot), [])
+
+    def test_discord_limit_mentions_and_no_duplicate_retry(self):
+        full = dict(version='5.8.0-alpha.1', firmware_sha256='a'*64, installer_sha256='b'*64,
+                    notes='😀 @everyone ' * 1000)
+        candidate = {'firmware': full, 'feed': None}
+        item = notice.describe('alpha', {'firmware': None, 'feed': None}, candidate)
+        self.assertLessEqual(len(item['content'].encode('utf-16-le')) // 2, 2000)
+        self.assertIn('Full release notes', item['content'])
+        secret = 'https://discord.com/api/webhooks/123/example_token'
+        opener = MagicMock()
+        response = opener.open.return_value.__enter__.return_value
+        response.status = 200
+        response.read.return_value = b'{"id":"123"}'
+        with patch.object(notice, 'build_opener', return_value=opener):
+            notice.post([item, item, {**item, 'channel': 'stable'}], ('alpha', 'beta'), secret)
+        opener.open.assert_called_once()
+        request = opener.open.call_args.args[0]
+        self.assertTrue(request.full_url.endswith('?wait=true'))
+        self.assertEqual(json.loads(request.data)['allowed_mentions'], {'parse': []})
+        opener.reset_mock()
+        opener.open.side_effect = TimeoutError('ambiguous response')
+        with patch.object(notice, 'build_opener', return_value=opener):
+            notice.post([item, item], ('alpha',), secret)
+        opener.open.assert_called_once()
+        opener.reset_mock()
+        with patch.object(notice, 'build_opener', return_value=opener):
+            notice.post([item], ('alpha',), '')
+            notice.post([item], ('alpha',), 'https://invalid.example/path')
+        opener.open.assert_not_called()
+
+    def test_workflow_only_uses_secret_after_success(self):
+        workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/development-pages.yml').read_text()
+        before, post = workflow.split('      - name: Notify Discord about deployed testing releases', 1)
+        self.assertNotIn('DISCORD_RELEASE_WEBHOOK', before)
+        self.assertIn("steps.deploy.outcome == 'success'", post)
+        self.assertIn('--channel alpha --channel beta', post)
+        self.assertIn('continue-on-error: true', post)
+        self.assertIn('scripts/discord_release.py plan', before)
+        self.assertLess(before.index('scripts/discord_release.py plan'), before.index('uses: actions/deploy-pages@'))
