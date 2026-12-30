@@ -1,0 +1,15 @@
+name: Check the exact reviewed release promotion
+description: Preserve standard release branch checks and allow only enumerated reviewed CI-only main changes
+outputs:
+  ci-only:
+    description: True only for an exact same-repository approved CI-only main PR
+    value: ${{ steps.policy.outputs.ci-only }}
+runs:
+  using: composite
+  steps:
+    - name: Verify release branch and exact CI-only promotion paths
+      id: policy
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: python3 "$GITHUB_ACTION_PATH/verify.py" "$GITHUB_ACTION_PATH/../release-source/ci-only-paths.json"
