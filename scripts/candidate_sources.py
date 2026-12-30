@@ -226,8 +226,10 @@ def record_tooling(source, record):
 
 
 def verify_explicit_source(source):
-    if not all(field in source for field in SOURCE_FIELDS) or source['branch'] != 'main':
-        raise ValueError('Incomplete or incorrect explicit main release source')
+    if (not all(field in source for field in SOURCE_FIELDS)
+            or source['branch'] != source['workflow_ref']
+            or source['branch'] != ('main' if source['channel'] == 'stable' else 'develop')):
+        raise ValueError('Incomplete or incorrect explicit native release source')
     release_resolver().verify_receipt(release_receipt(source), request=github_json)
     if 'tooling_commit' in source or 'tooling_run_attempt' in source:
         verify_tooling(source)
@@ -286,9 +288,9 @@ def validate_source(source, project, *, control_policy=None, wait_timeout=0, unr
         if (control_policy is not None or (source['workflow'] != '.github/workflows/prepare-release.yml'
                     and (repository, source['workflow']) !=
                     (ROOT_RELAY_REPOSITORY, '.github/workflows/assemble-candidate.yml'))
-                or source['branch'] != 'main' or run['event'] != 'workflow_dispatch'
-                or source['source_commit'] != workflow_commit):
-            raise ValueError('Unresolved preparation must be an exact main native workflow dispatch')
+                or (source['workflow'] == '.github/workflows/assemble-candidate.yml' and source['branch'] != 'main')
+                or run['event'] != 'workflow_dispatch' or source['source_commit'] != workflow_commit):
+            raise ValueError('Unresolved preparation must be an exact native or main assembly workflow dispatch')
         validate_candidate_artifact(repository, source, run, workflow_commit, False, None)
         return
     historical = (not explicit_source(source) and control_policy is None and repository not in {'carmanspb/k2-unlocked-package-feed', ROOT_RELAY_REPOSITORY}
@@ -347,10 +349,8 @@ def download_verified_bytes(source, destination):
 def download_prepared_candidate(source, project, destination, channel):
     if channel not in {'alpha', 'beta', 'stable'}:
         raise ValueError('Expected an explicit selected release channel')
-    if source['branch'] == 'develop':
-        if channel == 'stable':
-            raise ValueError('Stable preparation cannot execute on develop')
-        return source, download_candidate(source, project, destination)
+    if source['branch'] != ('main' if channel == 'stable' else 'develop'):
+        raise ValueError('Preparation workflow branch differs from the selected channel')
     validate_source(source, project, unresolved_preparation=True)
     archive = download_verified_bytes(source, destination)
     with zipfile.ZipFile(archive) as bundle:
@@ -365,8 +365,9 @@ def download_prepared_candidate(source, project, destination, channel):
                 record_tooling(selected, read_json(bundle, files, TOOLING_RECEIPT))
             verify_explicit_source(selected)
             return selected, archive
-        if channel != 'stable':
-            raise ValueError('Main testing preparation must include an exact release source receipt')
+        if source['branch'] == 'develop':
+            validate_source(source, project)
+            return source, archive
         old = dict(source, source_commit=stable_source(source['repository'], source['workflow_commit'], historical_bootstrap=True))
         validate_source(old, project)
         return old, archive

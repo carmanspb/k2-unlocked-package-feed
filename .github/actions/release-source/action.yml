@@ -1,5 +1,5 @@
 name: Verify release source
-description: Verify main workflow execution and the immutable channel-selected source
+description: Verify native release workflow execution and the immutable channel-selected source
 inputs:
   channel:
     description: Release channel (stable, alpha, or beta)

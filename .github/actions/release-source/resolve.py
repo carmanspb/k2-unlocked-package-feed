@@ -129,21 +129,18 @@ def resolve(repository, workflow, channel, ref, request=api, selected=None):
         raise ValueError('Workflow source must be a full commit SHA')
     if channel not in {'stable', 'alpha', 'beta'}:
         raise ValueError('Select stable, alpha, or beta')
-    if ref != 'refs/heads/main':
-        raise ValueError('All release preparations must execute on main')
-    require_ancestor(repository, workflow, branch_head(repository, 'main', request), request)
     branch = 'main' if channel == 'stable' else 'develop'
-    head = workflow if channel == 'stable' else branch_head(repository, branch, request)
-    if selected is not None:
-        if not re.fullmatch(r'[0-9a-f]{40}', selected):
-            raise ValueError('Expected exact saved release source')
-        if channel == 'stable' and selected != workflow:
-            raise ValueError('Stable selected source differs from the exact main workflow commit')
-        require_ancestor(repository, selected, head, request)
-    source = selected or head
-    release = main_release_source(repository, source, request) if channel == 'stable' else source
+    if ref != f'refs/heads/{branch}':
+        raise ValueError(f'{channel} releases must execute on {branch}')
+    require_ancestor(repository, workflow, branch_head(repository, branch, request), request)
+    release = main_release_source(repository, workflow, request) if channel == 'stable' else workflow
+    # Keep the existing native stable payload checkout at its verified canonical
+    # develop parent. An already-issued main checkout receipt remains verifiable.
+    source = release if selected is None else selected
+    if source not in {release, workflow}:
+        raise ValueError('Saved release source differs from the exact dispatched workflow')
     return {'source-sha': source, 'release-sha': release, 'source-branch': branch,
-            'workflow-sha': workflow, 'workflow-ref': 'main'}
+            'workflow-sha': workflow, 'workflow-ref': branch}
 
 
 def receipt(repository, run_id, channel, result):
@@ -155,10 +152,10 @@ def receipt(repository, run_id, channel, result):
 
 def verify_receipt(record, request=api):
     if (record.get('schema_version') != 1 or type(record.get('run_id')) is not int
-            or record['run_id'] < 1 or record.get('workflow_ref') != 'main'):
+            or record['run_id'] < 1 or record.get('workflow_ref') not in {'main', 'develop'}):
         raise ValueError('Invalid release source receipt')
     result = resolve(record['repository'], record['workflow_commit'], record['channel'],
-                     'refs/heads/main', request, selected=record['selected_source_commit'])
+                     f"refs/heads/{record['workflow_ref']}", request, selected=record['selected_source_commit'])
     if receipt(record['repository'], record['run_id'], record['channel'], result) != record:
         raise ValueError('Release source receipt differs from the verified selected and canonical sources')
     return result
