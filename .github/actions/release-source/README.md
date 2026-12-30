@@ -1,45 +1,36 @@
-# Verify a release source
+# Verify the channel-selected release source
 
-Use this action in component release workflows to resolve the source commit
-for version calculation, artifact reuse, release notes, and the stable tag.
-Give the workflow `contents: read` and `pull-requests: read`. Pin the action
-to a reviewed Package Feed commit and pass `channel` as `stable`, `alpha`, or
-`beta`.
+Release preparation workflows execute on `main` and receive the explicit
+`channel` workflow-dispatch input. Use the shared release-source action
+from the resolved Package Feed main revision. Alpha and beta select the
+current develop commit; stable selects the exact main workflow commit.
 
-Alpha and beta workflows must execute on `develop`. Their `source-sha` and
-`workflow-sha` outputs both identify the workflow commit.
+The action records the source identity once per run:
 
-Stable workflows must execute on `main`. During migration, the action accepts
-an exact common head only when authoritative `main` and `develop` references
-both equal the workflow SHA and no develop promotion exists to normalize. A valid
-promotion always keeps its canonical develop parent. No dummy commit or empty promotion PR is needed.
-Equal trees, one matching reference, or a different workflow SHA cannot use
-this path.
+- `source-sha`: actual checked-out host source selected by the channel.
+- `release-sha`: canonical release version and tag source. This equals the
+  selected source for alpha and beta. Stable retains the verified develop
+  parent of its reviewed promotion, keeping existing stable tags reachable
+  from develop without a second tag or history rewrite.
+- `source-branch`, `workflow-sha`, `workflow-ref`: selected branch and
+  independent main workflow identity.
+- `source-receipt`: exact `release-source.json` file to include in the
+  candidate artifact. The action restores its verified run checkpoint on
+  retries rather than selecting a new branch head.
 
-Otherwise, the action verifies a merged
-same-repository `develop` to `main` pull request with exactly two merge
-parents. The complete merge tree must match the promoted second parent.
-The workflow commit must remain reachable from current `main`, and the
-promoted source must remain reachable from current `develop`. Squash,
-rebase, fork, rewritten history, and conflict-resolution changes fail this
-check.
+Stable verifies the same-repository two-parent develop-to-main promotion
+and exact matching full trees. A selected main commit following that
+promotion is accepted only through reviewed same-repository main PRs
+whose complete changed-path set is explicitly approved in
+`ci-only-paths.json`. Renames include both paths. Existing common-head
+bootstrap rules are unchanged. A runtime change cannot use this exception.
 
-Use `source-sha` for the canonical stable tag and record `workflow-sha`
-separately in provenance. Check out `source-sha` before building, or pass it
-as the `source-sha` input to the shared `release-version` action. A stable
-tag on the promoted source remains reachable from develop, so subsequent
-candidate versions find the stable baseline without a history-sync merge
-or a second stable tag. Verify that an existing tag identifies this exact
-source before reusing it.
+Use the canonical release SHA for version calculation, dependency
+metadata, and release tags. Build from the actual selected checkout.
+Current stable CI-only changes cannot modify payload inputs independently
+of the canonical release identity. Existing historical receipts retain
+their original validation rules; no published source, tag or signed
+artifact is rewritten.
 
-The action verifies source identity. Your publication workflow still needs
-to verify the selected artifact digest, successful validation run, approved
-version, and applicable environment approvals before publishing.
-
-The consumer SDK offers `stable_source(..., historical_bootstrap=True)` for
-previously prepared snapshots. It keeps normal promotion validation first.
-When no promotion exists, the exact workflow commit must remain an ancestor
-of both authoritative branches. Candidate loading enables this path only for
-`source_commit == workflow_commit`, after trusted run and artifact validation.
-This does not enable new version allocation from arbitrary historical main
-commits or hide invalid promotion parents or trees.
+Publication still requires the approved version, exact artifact digest,
+successful trusted run and applicable environment approval.

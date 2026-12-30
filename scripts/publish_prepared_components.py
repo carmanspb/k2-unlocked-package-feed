@@ -53,6 +53,8 @@ def service_tags(source, manifest, build, plan, metadata):
     if any(build.get(key) != expected[key] for key in fields):
         raise ValueError('Services build identity differs from the selected workflow')
     services = manifest['services']
+    if candidates.explicit_source(source) and manifest.get('selected_source_commit') != source['selected_source_commit']:
+        raise ValueError('Services manifest differs from the actual selected checkout')
     if (not isinstance(plan, list) or len(plan) != len(services)
             or {row['service'] for row in plan} != set(services)):
         raise ValueError('Services version plan differs from the complete payload inventory')
@@ -63,7 +65,10 @@ def service_tags(source, manifest, build, plan, metadata):
         entry = services[row['service']]
         if type(row['changed']) is not bool or row['version'] != entry['version']:
             raise ValueError('Services version plan differs from the prepared payload')
-        if row['changed'] and build['release_required'] and source['branch'] == 'main':
+        if (row['changed'] and build['release_required'] and candidates.explicit_source(source)
+                and entry.get('selected_source_commit') != source['selected_source_commit']):
+            raise ValueError('Fresh service payload differs from the selected checkout')
+        if row['changed'] and build['release_required'] and source.get('source_branch', source['branch']) == 'main':
             if row['source_commit'] != source['source_commit'] or entry['source_commit'] != source['source_commit']:
                 raise ValueError('Changed service tags must identify the canonical payload source')
             if row['tag'] != f"v{row['version']}-{row['service']}":
@@ -77,6 +82,9 @@ def inventory(bundle, files, source, project, manifest, metadata):
     packages = candidates.validate_manifest(source, project, manifest, metadata)
     checksums = {entry['asset']: entry['sha256'] for entry in packages.values()}
     required = {'release-metadata.json', 'release-notes.md'}
+    candidates.check_archive_source(source, bundle, files)
+    if candidates.explicit_source(source):
+        required.add(candidates.SOURCE_RECEIPT)
     if services:
         build = candidates.read_json(bundle, files, 'candidate-build.json')
         plan = candidates.read_json(bundle, files, 'service-version-plan.json')
@@ -124,7 +132,7 @@ def prepare_project(name, project, selection, feed, work):
     if 'release_tag' in source:
         return None
     expected_branch = 'main' if selection['channel'] == 'stable' else 'develop'
-    if source['branch'] != expected_branch or source['workflow'] != gate.PREPARE:
+    if source.get('source_branch', source['branch']) != expected_branch or source['workflow'] != gate.PREPARE:
         raise ValueError('Component source differs from the release channel preparation workflow')
     folder = work / name
     folder.mkdir()
@@ -195,7 +203,7 @@ def release_notes(record):
 
 
 def internal_only(repository, name):
-    return name == 'release-notes.md' or redundant_web_asset(repository, name)
+    return name in {'release-notes.md', candidates.SOURCE_RECEIPT} or redundant_web_asset(repository, name)
 
 
 def public_checksums(repository, checksums):
@@ -314,6 +322,16 @@ def preserve_component_draft(repository, package, channel, tag, source_commit, a
     packages = candidates.validate_manifest(source, project, manifest, metadata)
     payloads = {entry['asset']: entry['sha256'] for entry in packages.values()}
     required = {manifest_name, 'release-metadata.json', 'release-notes.md'}
+    receipt_file = assets / candidates.SOURCE_RECEIPT
+    if receipt_file.is_file():
+        source.update(workflow_commit=os.environ['GITHUB_SHA'], run_id=int(os.environ['GITHUB_RUN_ID']),
+                      branch=os.environ['GITHUB_REF_NAME'], workflow=gate.PREPARE)
+        saved = json.loads(receipt_file.read_text())
+        source.update({key: saved[key] for key in candidates.SOURCE_FIELDS})
+        if saved != candidates.release_receipt(source) or saved['channel'] != channel:
+            raise ValueError('Draft source receipt differs from the exact candidate')
+        candidates.verify_explicit_source(source)
+        required.add(candidates.SOURCE_RECEIPT)
     if services:
         build = json.loads((assets / 'candidate-build.json').read_text())
         plan = json.loads((assets / 'service-version-plan.json').read_text())

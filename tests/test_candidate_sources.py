@@ -269,3 +269,33 @@ class CandidateTests(unittest.TestCase):
                 self.assertEqual(packages['component']['source_commit'], 'c' * 40)
                 self.assertEqual(packages['component']['sha256'], ENTRY['sha256'])
                 self.assertEqual((root / 'out/component.tar.gz').read_bytes(), PAYLOAD)
+
+
+class ExplicitMainPreparationTests(unittest.TestCase):
+    def test_main_testing_source_is_distinct_and_receipt_bound(self):
+        source = dict(SOURCE, branch='main', workflow='.github/workflows/prepare-release.yml',
+                      workflow_commit='c' * 40, source_commit='c' * 40)
+        record = {'schema_version': 1, 'repository': SOURCE['repository'], 'run_id': source['run_id'],
+                  'channel': 'alpha', 'source_branch': 'develop', 'source_commit': 'a' * 40,
+                  'selected_source_commit': 'a' * 40, 'workflow_commit': 'c' * 40, 'workflow_ref': 'main'}
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / 'candidate.zip'
+            artifact(path, extra=('release-source.json', json.dumps(record)))
+            with patch.object(MODULE, 'validate_source') as trusted, patch.object(
+                    MODULE, 'download_verified_bytes', return_value=path), patch.object(
+                    MODULE, 'verify_explicit_source') as verified:
+                selected, archive = MODULE.download_prepared_candidate(source, PROJECT, path, 'alpha')
+                self.assertEqual(archive, path)
+                self.assertEqual(selected['branch'], 'main')
+                self.assertEqual(selected['source_branch'], 'develop')
+                self.assertEqual(selected['source_commit'], 'a' * 40)
+                self.assertEqual(selected['workflow_commit'], 'c' * 40)
+                trusted.assert_called_once_with(source, PROJECT, unresolved_preparation=True)
+                verified.assert_called_once_with(selected)
+                with self.assertRaisesRegex(ValueError, 'selected channel'):
+                    MODULE.download_prepared_candidate(source, PROJECT, path, 'beta')
+            with zipfile.ZipFile(path) as bundle:
+                MODULE.check_archive_source(selected, bundle, MODULE.members(bundle))
+                forged = dict(selected, selected_source_commit='e' * 40)
+                with self.assertRaisesRegex(ValueError, 'receipt differs'):
+                    MODULE.check_archive_source(forged, bundle, MODULE.members(bundle))

@@ -14,4 +14,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: carmanspb/k2-unlocked-package-feed/.github/actions/pr-metadata@b223853547beb2262e904b483172f510bdd132c1
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/pr-metadata

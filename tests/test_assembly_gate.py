@@ -216,3 +216,47 @@ class AssemblyAttemptTests(unittest.TestCase):
               self.assertRaisesRegex(ValueError, 'matching successful run attempt')):
             gate.artifact_source(gate.DISTRIBUTION, 7, gate.ASSEMBLE, 'firmware-candidate', 8)
         lookup.assert_not_called()
+
+
+class MainAssemblyReceiptTests(unittest.TestCase):
+    def test_new_main_receipt_binds_reviewed_develop_candidate_bytes(self):
+        import base64
+        import hashlib
+        selection = {'schema_version': 1, 'channel': 'alpha', 'full_firmware': True,
+                     'platform': {'source': {'source_commit': 'd' * 40}}}
+        candidate_bytes = json.dumps(selection).encode()
+        identity = {'schema_version': 1, 'repository': gate.DISTRIBUTION, 'channel': 'alpha',
+                    'source_commit': 'a' * 40, 'source_branch': 'develop',
+                    'workflow_commit': 'b' * 40, 'workflow_ref': 'main',
+                    'request_id': None, 'version': '1.2.3-alpha.1', 'tag': 'v1.2.3-alpha.1',
+                    'candidate_sha256': hashlib.sha256(candidate_bytes).hexdigest(),
+                    'updater_source': 'd' * 40}
+        transport = {'repository': gate.DISTRIBUTION, 'branch': 'main',
+                     'source_commit': 'b' * 40, 'workflow_commit': 'b' * 40}
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / 'candidate.zip'
+            with zipfile.ZipFile(path, 'w') as archive:
+                archive.writestr('candidate-selection.json', candidate_bytes)
+                archive.writestr('assembly-inputs.json', json.dumps({'schema': 2}))
+                archive.writestr('release-identity.json', json.dumps(identity))
+            def request(repository, endpoint):
+                if endpoint.startswith('contents/'):
+                    return {'encoding': 'base64', 'content': base64.b64encode(candidate_bytes).decode()}
+                return {'commit': {'sha': 'c' * 40}}
+            with (patch.object(gate, 'artifact_source', side_effect=lambda *args: dict(transport)),
+                  patch.object(gate.candidates, 'validate_source'),
+                  patch.object(gate.candidates, 'download_verified_bytes', return_value=path),
+                  patch.object(gate.candidates, 'github_json', side_effect=request),
+                  patch.object(gate.candidates, 'source_contains', return_value=True)):
+                self.assertEqual(gate.read_receipt(1, Path(root))[0], selection)
+            def wrong(repository, endpoint):
+                if endpoint.startswith('contents/'):
+                    return {'encoding': 'base64', 'content': base64.b64encode(b'other').decode()}
+                return {'commit': {'sha': 'c' * 40}}
+            with (patch.object(gate, 'artifact_source', side_effect=lambda *args: dict(transport)),
+                  patch.object(gate.candidates, 'validate_source'),
+                  patch.object(gate.candidates, 'download_verified_bytes', return_value=path),
+                  patch.object(gate.candidates, 'github_json', side_effect=wrong),
+                  patch.object(gate.candidates, 'source_contains', return_value=True),
+                  self.assertRaisesRegex(ValueError, 'exact reviewed develop integration')):
+                gate.read_receipt(1, Path(root))

@@ -1,0 +1,42 @@
+{
+  "carmanspb/k2-unlocked-camera": [
+    ".github/workflows/prepare-release.yml"
+  ],
+  "carmanspb/k2-unlocked-config": [
+    ".github/workflows/prepare-release.yml"
+  ],
+  "carmanspb/k2-unlocked-creality-bridge": [
+    ".github/workflows/prepare-release.yml"
+  ],
+  "carmanspb/k2-unlocked-fluidd": [
+    ".github/workflows/prepare-release.yml"
+  ],
+  "carmanspb/k2-unlocked-klipper": [
+    ".github/workflows/prepare-release.yml"
+  ],
+  "carmanspb/k2-unlocked-mainsail": [
+    ".github/workflows/prepare-release.yml"
+  ],
+  "carmanspb/k2-unlocked-moonraker": [
+    ".github/workflows/prepare-release.yml"
+  ],
+  "carmanspb/k2-unlocked-platform": [
+    ".github/workflows/prepare-release.yml",
+    ".github/workflows/build-artifacts.yml",
+    ".github/scripts/summarize-platform-candidate.py"
+  ],
+  "carmanspb/k2-unlocked-platform-services": [
+    ".github/scripts/service-release-identity.py",
+    ".github/workflows/ci.yml",
+    ".github/workflows/pr-metadata.yml",
+    ".github/workflows/prepare-release.yml",
+    ".github/workflows/service-versions.yml",
+    "tests/test_service_release_identity.py"
+  ],
+  "carmanspb/k2-unlocked-print-watch": [
+    ".github/workflows/prepare-release.yml"
+  ],
+  "carmanspb/k2-unlocked-touchscreen": [
+    ".github/workflows/prepare-release.yml"
+  ]
+}

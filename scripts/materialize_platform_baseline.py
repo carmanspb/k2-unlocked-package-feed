@@ -73,6 +73,8 @@ def from_candidate(platform, folder):
     archive = download_candidate(platform['source'], {'repository': REPOSITORY}, folder.parent / 'candidate.zip')
     with zipfile.ZipFile(archive) as stream:
         files = members(stream)
+        from candidate_sources import check_archive_source
+        check_archive_source(platform['source'], stream, files)
         manifest = read_json(stream, files, 'distribution-assets.json')
         for name, info in files.items():
             if not safe_name(name):
