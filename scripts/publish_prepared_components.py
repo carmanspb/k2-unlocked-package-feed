@@ -313,7 +313,9 @@ def publish_one(record, release):
     checked = upload_release_assets(record, release)
     repository, release_id = record['repository'], checked['id']
     testing_firmware = public_testing_firmware(record)
-    if (record['channel'] == 'stable' or testing_firmware) and checked['draft'] and not withdrawn(checked):
+    # Owners publish stable distribution firmware manually after reviewing its notes.
+    stable_component_or_feed = record['channel'] == 'stable' and repository != gate.DISTRIBUTION
+    if (stable_component_or_feed or testing_firmware) and checked['draft'] and not withdrawn(checked):
         publication = {'draft': False}
         if testing_firmware:
             publication['prerelease'] = True
