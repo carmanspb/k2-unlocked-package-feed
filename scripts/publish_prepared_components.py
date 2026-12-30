@@ -215,7 +215,22 @@ def withdrawn(release):
     return release is not None and release['draft'] and bool(release.get('published_at'))
 
 
+def public_testing_firmware(record):
+    if record['repository'] != gate.DISTRIBUTION or record['channel'] == 'stable':
+        return False
+    if record['channel'] not in {'alpha', 'beta'} or record.get('release_required') is not True:
+        raise ValueError('Expected an approved full testing firmware release')
+    channel_tag(record['tag'], record['channel'])
+    firmware = f"k2-unlocked-{record['tag']}.zip"
+    required = {firmware, firmware + '.sha256', 'updater.cpio.gz', 'assembly-inputs.json',
+                'release-identity.json', 'apk-feed-manifest.json'}
+    if not required <= set(record['checksums']):
+        raise ValueError('Public testing firmware requires the complete approved firmware and updater assets')
+    return True
+
+
 def preflight(record, release_id=None):
+    testing_firmware = public_testing_firmware(record)
     assets = Path(record['assets'])
     actual = {path.name: candidates.digest(path) for path in assets.iterdir()}
     if actual != record['checksums']:
@@ -236,7 +251,7 @@ def preflight(record, release_id=None):
                   if not internal_only(repository, asset['name'])}
         expected = {name: 'sha256:' + checksum for name, checksum in public_checksums(repository, actual).items()}
         if (release['prerelease'] != prerelease
-                or (prerelease and not release['draft'])
+                or (prerelease and not release['draft'] and not testing_firmware)
                 or (release['draft'] and release['target_commitish'] != record['tags'][record['tag']])):
             raise ValueError('Existing release differs from the approved prepared candidate')
         if any(expected.get(name) != checksum for name, checksum in remote.items()):
@@ -295,9 +310,17 @@ def publish_one(record, release):
     ensure_tags(record)
     checked = upload_release_assets(record, release)
     repository, release_id = record['repository'], checked['id']
-    if record['channel'] == 'stable' and checked['draft'] and not withdrawn(checked):
+    testing_firmware = public_testing_firmware(record)
+    if (record['channel'] == 'stable' or testing_firmware) and checked['draft'] and not withdrawn(checked):
+        publication = {'draft': False}
+        if testing_firmware:
+            publication['prerelease'] = True
         subprocess.run(['gh', 'api', '--method', 'PATCH', f'repos/{repository}/releases/{release_id}', '--input', '-'],
-                       input=json.dumps({'draft': False}), text=True, check=True)
+                       input=json.dumps(publication), text=True, check=True)
+        if testing_firmware:
+            published = preflight(record, release_id)
+            if published['draft'] or not published['prerelease']:
+                raise ValueError('Testing firmware was not published as a prerelease')
 
 
 def preserve_component_draft(repository, package, channel, tag, source_commit, artifact_digest, assets):

@@ -20,6 +20,9 @@ outputs:
   source-receipt:
     description: Immutable release-source.json checkpoint file
     value: ${{ steps.source.outputs.source-receipt }}
+  source-artifact-id:
+    description: Immutable same-run source checkpoint artifact ID
+    value: ${{ steps.source.outputs.source-artifact-id || steps.checkpoint.outputs.artifact-id }}
   workflow-sha:
     description: Commit on which the release workflow executes
     value: ${{ steps.source.outputs.workflow-sha }}
@@ -35,6 +38,7 @@ runs:
         RESOLVER_PATH: ${{ github.action_path }}/resolve.py
       run: python3 "$RESOLVER_PATH"
     - name: Preserve the release source once per run
+      id: checkpoint
       if: steps.source.outputs.restored != 'true'
       uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
       with:

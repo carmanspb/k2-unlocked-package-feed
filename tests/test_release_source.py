@@ -199,6 +199,7 @@ class SourceCheckpointTests(unittest.TestCase):
         request = lambda repository, endpoint: {'artifacts': [item]}
         self.assertEqual(SOURCE.restore_checkpoint(REPOSITORY, WORKFLOW, 42, request,
                                                   lambda endpoint: body), {'test': 'receipt'})
+        self.assertEqual(SOURCE.restore_checkpoint(REPOSITORY, WORKFLOW, 42, request, lambda endpoint: body, with_id=True), ({'test': 'receipt'}, 7))
         with self.assertRaisesRegex(ValueError, 'checksum'):
             SOURCE.restore_checkpoint(REPOSITORY, WORKFLOW, 42, request, lambda endpoint: b'bad')
         item['workflow_run']['id'] = 43

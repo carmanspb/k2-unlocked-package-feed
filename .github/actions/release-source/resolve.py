@@ -161,11 +161,11 @@ def verify_receipt(record, request=api):
     return result
 
 
-def restore_checkpoint(repository, workflow, run_id, request=api, download=None):
+def restore_checkpoint(repository, workflow, run_id, request=api, download=None, *, with_id=False):
     artifacts = request(repository, f'actions/runs/{run_id}/artifacts?name=release-source')
     matches = [item for item in artifacts['artifacts'] if item['name'] == 'release-source']
     if not matches:
-        return None
+        return (None, None) if with_id else None
     if len(matches) != 1:
         raise ValueError('Multiple source checkpoints exist for this release run')
     artifact, = matches
@@ -181,7 +181,8 @@ def restore_checkpoint(repository, workflow, run_id, request=api, download=None)
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         if archive.namelist() != ['release-source.json'] or archive.getinfo('release-source.json').file_size > 4096:
             raise ValueError('Unexpected source checkpoint inventory')
-        return json.loads(archive.read('release-source.json'))
+        record = json.loads(archive.read('release-source.json'))
+        return (record, artifact['id']) if with_id else record
 
 
 def verify_requested_channel(event, channel):
@@ -196,7 +197,7 @@ def main():
         raise ValueError('Release preparation requires an explicit workflow dispatch')
     verify_requested_channel(json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text()), channel)
     run_id = int(os.environ['GITHUB_RUN_ID'])
-    previous = restore_checkpoint(repository, workflow, run_id)
+    previous, checkpoint_id = restore_checkpoint(repository, workflow, run_id, with_id=True)
     result = resolve(repository, workflow, channel, ref,
                      selected=previous['selected_source_commit'] if previous is not None else None)
     current = receipt(repository, run_id, channel, result)
@@ -208,6 +209,8 @@ def main():
         for key, value in result.items():
             output.write(f'{key}={value}\n')
         output.write(f'source-receipt={path}\nrestored={str(previous is not None).lower()}\n')
+        if checkpoint_id is not None:
+            output.write(f'source-artifact-id={checkpoint_id}\n')
 
 
 if __name__ == '__main__':
