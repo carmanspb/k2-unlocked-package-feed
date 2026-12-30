@@ -13,10 +13,10 @@ SPEC = importlib.util.spec_from_file_location('release_branch_policy', ACTION)
 POLICY = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(POLICY)
 ALLOW = json.loads((ROOT / '.github/actions/release-source/ci-only-paths.json').read_text())
-REPO = 'carmanspb/k2-unlocked-config'
+REPO = 'carmanspb/k2-unlocked'
 BASE, HEAD, MERGE = ('a' * 40, 'b' * 40, 'c' * 40)
-WRAPPER = '.github/workflows/prepare-release.yml'
-GATE = '.github/workflows/release-branches.yml'
+WRAPPER = '.github/workflows/scribbler-klipper.yml'
+GATE = '.github/workflows/develop-promotion.yml'
 
 
 class ReleaseBranchPolicyTests(unittest.TestCase):
@@ -39,6 +39,15 @@ class ReleaseBranchPolicyTests(unittest.TestCase):
 
     def verify(self):
         return POLICY.verify({'pull_request': self.pull}, REPO, ALLOW, self.request, MERGE)
+
+    def test_ci_only_exception_is_umbrella_only(self):
+        self.assertEqual(set(ALLOW), {'carmanspb/k2-unlocked'})
+        native = 'carmanspb/k2-unlocked-config'
+        event = deepcopy(self.pull)
+        event['base']['repo']['full_name'] = native
+        event['head']['repo']['full_name'] = native
+        with self.assertRaises(ValueError):
+            POLICY.verify({'pull_request': event}, native, ALLOW, lambda *_: self.fail('no API needed'), MERGE)
 
     def test_develop_accepts_normal_feature_and_fork_prs(self):
         self.pull['base']['ref'] = 'develop'

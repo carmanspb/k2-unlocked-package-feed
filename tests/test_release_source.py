@@ -129,33 +129,43 @@ class ReleaseSourceTests(unittest.TestCase):
 class MainReleaseSourceTests(unittest.TestCase):
     setUp = ReleaseSourceTests.setUp
     request = ReleaseSourceTests.request
-    def test_all_channels_run_main_and_select_immutable_distinct_source(self):
+    def test_native_channels_run_existing_selected_branch(self):
+        self.responses[f'compare/{WORKFLOW}...{DEVELOP}'] = {'status': 'ahead'}
         for channel in ('alpha', 'beta'):
-            self.assertEqual(SOURCE.resolve(REPOSITORY, WORKFLOW, channel, 'refs/heads/main', self.request),
-                             {'source-sha': DEVELOP, 'release-sha': DEVELOP, 'workflow-sha': WORKFLOW,
-                              'source-branch': 'develop', 'workflow-ref': 'main'})
-            with self.assertRaisesRegex(ValueError, 'execute on main'):
-                SOURCE.resolve(REPOSITORY, WORKFLOW, channel, 'refs/heads/develop', self.request)
+            self.assertEqual(SOURCE.resolve(REPOSITORY, WORKFLOW, channel, 'refs/heads/develop', self.request),
+                             {'source-sha': WORKFLOW, 'release-sha': WORKFLOW, 'workflow-sha': WORKFLOW,
+                              'source-branch': 'develop', 'workflow-ref': 'develop'})
+            with self.assertRaisesRegex(ValueError, 'execute on develop'):
+                SOURCE.resolve(REPOSITORY, WORKFLOW, channel, 'refs/heads/main', self.request)
         self.assertEqual(SOURCE.resolve(REPOSITORY, WORKFLOW, 'stable', 'refs/heads/main', self.request),
-                         {'source-sha': WORKFLOW, 'release-sha': PROMOTED, 'workflow-sha': WORKFLOW,
+                         {'source-sha': PROMOTED, 'release-sha': PROMOTED, 'workflow-sha': WORKFLOW,
                           'source-branch': 'main', 'workflow-ref': 'main'})
+        with self.assertRaisesRegex(ValueError, 'execute on main'):
+            SOURCE.resolve(REPOSITORY, WORKFLOW, 'stable', 'refs/heads/develop', self.request)
 
-    def test_retry_preserves_selected_develop_commit_when_head_moves(self):
-        self.responses[f'compare/{PROMOTED}...{DEVELOP}'] = {'status': 'ahead'}
-        resolved = SOURCE.resolve(REPOSITORY, WORKFLOW, 'alpha', 'refs/heads/main', self.request, selected=PROMOTED)
+    def test_retry_preserves_dispatch_commit_when_develop_head_moves(self):
+        self.responses[f'compare/{WORKFLOW}...{DEVELOP}'] = {'status': 'ahead'}
+        resolved = SOURCE.resolve(REPOSITORY, WORKFLOW, 'alpha', 'refs/heads/develop', self.request)
         record = SOURCE.receipt(REPOSITORY, 42, 'alpha', resolved)
         self.assertEqual(SOURCE.verify_receipt(record, self.request), resolved)
-        self.responses[f'compare/{PROMOTED}...{DEVELOP}'] = {'status': 'diverged'}
+        with self.assertRaisesRegex(ValueError, 'exact dispatched workflow'):
+            SOURCE.verify_receipt(dict(record, selected_source_commit=DEVELOP), self.request)
+        self.responses[f'compare/{WORKFLOW}...{DEVELOP}'] = {'status': 'diverged'}
         with self.assertRaisesRegex(ValueError, 'reachable'):
             SOURCE.verify_receipt(record, self.request)
 
+    def test_existing_stable_main_checkout_receipt_remains_verifiable(self):
+        result = SOURCE.resolve(REPOSITORY, WORKFLOW, 'stable', 'refs/heads/main', self.request, selected=WORKFLOW)
+        self.assertEqual(result['source-sha'], WORKFLOW)
+        self.assertEqual(SOURCE.verify_receipt(SOURCE.receipt(REPOSITORY, 42, 'stable', result), self.request), result)
+
     def test_main_only_change_requires_exact_reviewed_file(self):
-        repo = 'carmanspb/k2-unlocked-config'
+        repo = 'carmanspb/k2-unlocked'
         ci = '5' * 40
         self.responses['git/ref/heads/main']['object']['sha'] = ci
         self.responses[f'compare/{ci}...{ci}'] = {'status': 'identical'}
         self.responses[f'compare/{WORKFLOW}...{ci}'] = {'status': 'ahead', 'files': [
-            {'filename': '.github/workflows/prepare-release.yml'}]}
+            {'filename': '.github/workflows/scribbler-klipper.yml'}]}
         self.responses[f'commits/{ci}'] = {'parents': [{'sha': WORKFLOW}], 'commit': {'tree': {'sha': 'ci-tree'}}}
         self.responses[f'commits/{DEVELOP}'] = {'commit': {'tree': {'sha': 'ci-tree'}}}
         self.responses[f'commits/{ci}/pulls?per_page=100'] = [{
@@ -166,15 +176,15 @@ class MainReleaseSourceTests(unittest.TestCase):
         self.pull['head']['repo']['full_name'] = repo
         request = lambda repository, endpoint: deepcopy(self.responses[endpoint])
         result = SOURCE.resolve(repo, ci, 'stable', 'refs/heads/main', request)
-        self.assertEqual(result['source-sha'], ci)
+        self.assertEqual(result['source-sha'], PROMOTED)
         self.assertEqual(result['release-sha'], PROMOTED)
         self.assertEqual(SOURCE.verified_main_promotion(repo, ci, request), (WORKFLOW, PROMOTED))
         self.responses[f'commits/{DEVELOP}']['commit']['tree']['sha'] = 'different'
         with self.assertRaisesRegex(SOURCE.PromotionUnavailable, 'reviewed PR tree'):
             SOURCE.resolve(repo, ci, 'stable', 'refs/heads/main', request)
         self.responses[f'commits/{DEVELOP}']['commit']['tree']['sha'] = 'ci-tree'
-        for fields in ([{'filename': 'printer.cfg'}], [{'filename': '.github/workflows/prepare-release.yml',
-                        'previous_filename': 'printer.cfg'}], [{'filename': '.github/workflows/prepare-release.yml'}] * 300):
+        for fields in ([{'filename': 'printer.cfg'}], [{'filename': '.github/workflows/scribbler-klipper.yml',
+                        'previous_filename': 'printer.cfg'}], [{'filename': '.github/workflows/scribbler-klipper.yml'}] * 300):
             self.responses[f'compare/{WORKFLOW}...{ci}']['files'] = fields
             with self.assertRaises(SOURCE.PromotionUnavailable):
                 SOURCE.resolve(repo, ci, 'stable', 'refs/heads/main', request)

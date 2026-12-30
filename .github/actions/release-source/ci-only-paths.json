@@ -1,106 +1,18 @@
 {
   "carmanspb/k2-unlocked": [
-    ".github/actions/assemble-firmware/action.yml",
-    ".github/workflows/assemble-candidate.yml",
     ".github/workflows/develop-promotion.yml",
-    ".github/workflows/finalize-release.yml",
     ".github/workflows/main-candidate-ready.yml",
-    ".github/workflows/nightly-klipper.yml",
-    ".github/workflows/packaging.yml",
-    ".github/workflows/pages.yml",
-    ".github/workflows/pr-metadata.yml",
-    ".github/workflows/prepare-selected-release.yml",
     ".github/workflows/scribbler-klipper.yml",
     "docs/development/scribbler-klipper.md",
     "docs/release-orchestration/candidate-releases.md",
     "docs/release-orchestration/release-finalization.md",
     "docs/release-orchestration/release.md",
-    "docs/release-orchestration/workflow-options.md",
-    "packaging/finalize_release.py",
-    "packaging/firmware_version.py",
-    "packaging/prepare_candidate_inputs.py",
-    "packaging/release_candidate_identity.py",
-    "packaging/release_candidate_ready.py",
     "packaging/release_request.py",
-    "packaging/tests/test_finalize_release.py",
     "packaging/tests/test_firmware_pages.py",
     "packaging/tests/test_prepared_selection.py",
-    "packaging/tests/test_release_candidate_identity.py",
-    "packaging/tests/test_release_candidate_ready.py",
+    "packaging/tests/test_release_request.py",
     "tests/scribbler/build.sh",
     "tests/scribbler/source.py",
     "tests/scribbler/test_source.py"
-  ],
-  "carmanspb/k2-unlocked-camera": [
-    ".github/workflows/prepare-release.yml",
-    ".github/workflows/release-branches.yml"
-  ],
-  "carmanspb/k2-unlocked-config": [
-    ".github/workflows/prepare-release.yml",
-    ".github/workflows/release-branches.yml"
-  ],
-  "carmanspb/k2-unlocked-creality-bridge": [
-    ".github/workflows/prepare-release.yml",
-    ".github/workflows/release-branches.yml"
-  ],
-  "carmanspb/k2-unlocked-fluidd": [
-    ".github/workflows/prepare-release.yml",
-    ".github/workflows/release-branches.yml"
-  ],
-  "carmanspb/k2-unlocked-klipper": [
-    ".github/workflows/prepare-release.yml",
-    ".github/workflows/release-branches.yml"
-  ],
-  "carmanspb/k2-unlocked-mainsail": [
-    ".github/workflows/prepare-release.yml",
-    ".github/workflows/release-branches.yml"
-  ],
-  "carmanspb/k2-unlocked-moonraker": [
-    ".github/workflows/prepare-release.yml",
-    ".github/workflows/release-branches.yml"
-  ],
-  "carmanspb/k2-unlocked-platform": [
-    ".github/scripts/checker_release.py",
-    ".github/scripts/prepare-platform-candidate-source.py",
-    ".github/scripts/publish-platform.py",
-    ".github/scripts/scribbler/capture.c",
-    ".github/scripts/scribbler/confirmed.py",
-    ".github/scripts/scribbler/inputs.py",
-    ".github/scripts/scribbler/matrix.py",
-    ".github/scripts/scribbler/provisional-results.py",
-    ".github/scripts/scribbler/summary.py",
-    ".github/scripts/summarize-platform-candidate.py",
-    ".github/scripts/verify-ci-only-promotion.py",
-    ".github/workflows/build-artifacts.yml",
-    ".github/workflows/develop-build.yml",
-    ".github/workflows/kernel-audit.yml",
-    ".github/workflows/main-promotion.yml",
-    ".github/workflows/prepare-release.yml",
-    ".github/workflows/publish.yml",
-    ".github/workflows/release-checker.yml",
-    ".github/workflows/verify.yml",
-    "kernel/tests/test_confirmed_receipt.py",
-    "kernel/tests/test_scribbler.py",
-    "platform/tests/test_checker_release.py",
-    "platform/tests/test_ci_only_promotion.py",
-    "platform/tests/test_publish_platform.py",
-    "platform/tests/test_release_candidate_source.py"
-  ],
-  "carmanspb/k2-unlocked-platform-services": [
-    ".github/scripts/service-release-identity.py",
-    ".github/workflows/ci.yml",
-    ".github/workflows/pr-metadata.yml",
-    ".github/workflows/prepare-release.yml",
-    ".github/workflows/release-branch-checks.yml",
-    ".github/workflows/service-versions.yml",
-    "tests/test_service_release_identity.py"
-  ],
-  "carmanspb/k2-unlocked-print-watch": [
-    ".github/workflows/prepare-release.yml",
-    ".github/workflows/release-branches.yml"
-  ],
-  "carmanspb/k2-unlocked-touchscreen": [
-    ".github/workflows/prepare-release.yml",
-    ".github/workflows/release-branches.yml"
   ]
 }
