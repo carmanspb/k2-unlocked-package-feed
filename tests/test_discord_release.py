@@ -118,6 +118,18 @@ class DiscordRelease(unittest.TestCase):
         self.assertNotIn('release-notes.json', content)
         self.assertIn('v5.9.0-beta.1', content)
 
+    def test_all_six_summary_items_survive_capture_and_plan(self):
+        items = [f'- Complete improvement {i}.' for i in range(1, 7)]
+        body = '## Summary\n\n' + '\n'.join(items) + '\n\n## Details\n\n- Detailed notes.'
+        self.firmware('beta', '5.9.0-beta.1', notes=body)
+        self.feed('beta', 'v2.0.1-beta.1', '3.1.0-r0')
+        snapshot = self.capture(('beta',))
+        self.assertEqual(snapshot['channels']['beta']['firmware']['notes'], body)
+        content = self.plan(snapshot)[0]['content']
+        for item in items:
+            self.assertIn(item, content)
+        self.assertNotIn('Detailed notes', content)
+
     def test_legacy_intro_uses_complete_paragraph_not_breakdown(self):
         body = ('# Printing, filament handling and hardware compatibility\n\n'
                 '> [!WARNING]\n> **This is a development pre-release, not a public stable release.**\n\n'

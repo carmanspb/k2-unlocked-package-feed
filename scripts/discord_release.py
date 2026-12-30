@@ -73,7 +73,7 @@ def whole_text(items, limit, *, count=None):
     for item in items:
         if count is not None and len(selected) >= count:
             break
-        if units(item) > limit:
+        if item.endswith('…') or units(item) > limit:
             continue  # A single oversized paragraph is not a usable summary.
         candidate = '\n\n'.join([*selected, item])
         if units(candidate) > limit:
@@ -172,8 +172,9 @@ def firmware(read, channel, key):
             or (suffix and suffix not in version) or (not suffix and '-' in version)
             or not all(HASH.fullmatch(meta[field]) for field in ('firmware_sha256', 'installer_sha256'))):
         raise ValueError('Invalid firmware metadata')
+    # Render once, after selecting the notification, so no complete items are lost.
     return dict(version=version, firmware_sha256=meta['firmware_sha256'],
-                installer_sha256=meta['installer_sha256'], notes=release_summary(meta.get('notes', '')))
+                installer_sha256=meta['installer_sha256'], notes=meta.get('notes', ''))
 
 
 def read_feed(read, route, *, include_notes=False):
