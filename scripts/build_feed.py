@@ -98,6 +98,30 @@ def release_commit(repo, tag):
     return github_json("api", f"repos/{repo}/commits/{tag}")["sha"]
 
 
+def published_payload(repo, service, directory, aggregate_tag=None):
+    """Fetch a retained service through its verified published aggregate."""
+    original = service["release_tag"]
+    source = service["source_commit"]
+    if release_commit(repo, original) != source:
+        raise ValueError("Service source provenance differs from its original Git tag")
+    if aggregate_tag and aggregate_tag != original:
+        if repo != f"{OWNER}/{SERVICES}":
+            raise ValueError("Only independently versioned Services use aggregate transport")
+        aggregate = published(repo, aggregate_tag)
+        aggregate_source = release_commit(repo, aggregate_tag)
+        if not contains(repo, source, aggregate_source):
+            raise ValueError("Original service source is not in the selected aggregate history")
+        assets = [asset for asset in aggregate["assets"] if asset["name"] == service["asset"]]
+        if len(assets) > 1:
+            raise ValueError("Ambiguous service asset in the selected aggregate")
+        if assets:
+            # A selected aggregate's service manifest supplies the original
+            # release identity and exact payload checksum. Transport via this
+            # published release does not change either.
+            return download(repo, aggregate, service["asset"], directory, service["sha256"])
+    return download(repo, published(repo, original), service["asset"], directory, service["sha256"])
+
+
 def prior_feed_release_source(previous):
     """Resolve the exact release-only feed baseline, including visible drafts."""
     repository = f"{OWNER}/{PACKAGE_FEED}"
@@ -987,10 +1011,8 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
             if candidate and name in prepared['payloads']:
                 archive = prepared['payloads'][name]
             else:
-                source_release = published(repo, service["release_tag"])
-                if release_commit(repo, service["release_tag"]) != service["source_commit"]:
-                    raise ValueError(f"Service source provenance differs for {name}")
-                archive = download(repo, source_release, service["asset"], work / "sources" / name, service["sha256"])
+                aggregate_tag = component_releases.get(SERVICES) if repo == f"{OWNER}/{SERVICES}" else None
+                archive = published_payload(repo, service, work / "sources" / name, aggregate_tag)
             payload = work / "payload" / name
             install_payload(archive, payload, layouts[name])
             write_component_version(payload, layouts[name], name, service["version"], package_version)
