@@ -49,6 +49,31 @@ class ReleaseBranchPolicyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             POLICY.verify({'pull_request': event}, native, ALLOW, lambda *_: self.fail('no API needed'), MERGE)
 
+    def test_testing_distribution_control_paths_are_explicit(self):
+        paths = [
+            '.github/workflows/pages.yml',
+            'docs/release-orchestration/setup/release-setup.md',
+            'docs/release-orchestration/workflow-options.md',
+            'packaging/apk_feed.py',
+            'packaging/finalize_release.py',
+            'packaging/firmware_pages.py',
+            'packaging/propose_release_candidate.py',
+            'packaging/tests/test_apk_feed.py',
+            'packaging/tests/test_finalize_release.py',
+            'packaging/tests/test_propose_release_candidate.py',
+        ]
+        self.pull['changed_files'] = len(paths)
+        self.responses['pulls/7']['changed_files'] = len(paths)
+        self.responses['pulls/7/files?per_page=100&page=1'] = [{'filename': path} for path in paths]
+        self.assertTrue(self.verify()[0])
+        for rejected in ('config/release-candidate.json', 'config/apk-feeds.json',
+                         'packaging/stage_trial_rootfs.py', 'packaging/runtime/k2-logs',
+                         'installer/setup.py', 'site/build.py'):
+            self.assertNotIn(rejected, ALLOW[REPO])
+            self.responses['pulls/7/files?per_page=100&page=1'][-1] = {'filename': rejected}
+            with self.assertRaisesRegex(ValueError, 'outside'):
+                self.verify()
+
     def test_develop_accepts_normal_feature_and_fork_prs(self):
         self.pull['base']['ref'] = 'develop'
         self.pull['head']['ref'] = 'feature/change'
