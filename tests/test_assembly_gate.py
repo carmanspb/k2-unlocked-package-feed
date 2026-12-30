@@ -127,6 +127,12 @@ class ReleaseIdentityTests(unittest.TestCase):
     def test_exact_current_identity_allows_omitted_candidate_version(self):
         self.verify()
 
+    def test_verification_only_receipt_cannot_enter_publication(self):
+        for value in (True, False, None, 'true'):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'Verification-only assembly'):
+                self.verify(dict(self.identity, verification_only=value))
+        self.verify()
+
     def test_raw_candidate_hash_source_workflow_request_and_channel_are_bound(self):
         for field in ('schema_version', 'repository', 'channel', 'source_commit', 'workflow_commit',
                       'candidate_sha256', 'request_id'):
@@ -249,6 +255,23 @@ class MainAssemblyReceiptTests(unittest.TestCase):
                   patch.object(gate.candidates, 'github_json', side_effect=request),
                   patch.object(gate.candidates, 'source_contains', return_value=True)):
                 self.assertEqual(gate.read_receipt(1, Path(root))[0], selection)
+            # The same authenticated archive cannot become publishable through
+            # ordinary automatic selection or frozen manual retry coordinates.
+            with zipfile.ZipFile(path, 'w') as archive:
+                archive.writestr('candidate-selection.json', candidate_bytes)
+                archive.writestr('assembly-inputs.json', json.dumps({'schema': 2}))
+                archive.writestr('release-identity.json', json.dumps(dict(identity, verification_only=True)))
+            with (patch.object(gate, 'artifact_source', side_effect=lambda *args: dict(transport)) as source,
+                  patch.object(gate.candidates, 'validate_source'),
+                  patch.object(gate.candidates, 'download_verified_bytes', return_value=path),
+                  patch.object(gate.candidates, 'github_json', side_effect=request),
+                  patch.object(gate.candidates, 'source_contains', return_value=True)):
+                for artifact_id, attempt in ((None, None), (8, 1), (9, 2)):
+                    with self.subTest(artifact_id=artifact_id, attempt=attempt), self.assertRaisesRegex(
+                            ValueError, 'Verification-only assembly'):
+                        gate.read_receipt(1, Path(root), artifact_id=artifact_id, run_attempt=attempt)
+                    source.assert_called_with(gate.DISTRIBUTION, 1, gate.ASSEMBLE,
+                                              'firmware-candidate', artifact_id, attempt)
             def wrong(repository, endpoint):
                 if endpoint.startswith('contents/'):
                     return {'encoding': 'base64', 'content': base64.b64encode(b'other').decode()}

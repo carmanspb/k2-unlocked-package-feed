@@ -102,6 +102,8 @@ def verify_identity(firmware, selection, identity, candidate_sha256):
         if 'orchestration' in selection:
             raise ValueError('Coordinated assembly requires an exact release identity receipt')
         return
+    if 'verification_only' in identity:
+        raise ValueError('Verification-only assembly cannot enter the release publication gate')
     workflow = firmware.get('workflow_commit', firmware['source_commit'])
     expected = {'schema_version': 1, 'repository': DISTRIBUTION, 'channel': selection['channel'],
                 'source_commit': firmware['source_commit'] if firmware.get('branch') == 'main' else workflow, 'workflow_commit': workflow,

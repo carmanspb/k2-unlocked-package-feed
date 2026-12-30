@@ -27,8 +27,10 @@
     "packaging/tests/test_prepared_selection.py",
     "packaging/tests/test_release_candidate_identity.py",
     "packaging/tests/test_release_candidate_ready.py",
+    "packaging/tests/test_release_request.py",
     "tests/scribbler/build.sh",
     "tests/scribbler/source.py",
+    "tests/scribbler/test_nightly.py",
     "tests/scribbler/test_source.py"
   ],
   "carmanspb/k2-unlocked-camera": [
