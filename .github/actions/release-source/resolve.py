@@ -99,17 +99,24 @@ def ci_only_parent(repository, commit, request):
     return parent
 
 
-def main_release_source(repository, workflow, request):
+def verified_main_promotion(repository, workflow, request=api):
     # Canonical stable release identity stays reachable from develop. Only
     # specifically approved, reviewed CI-only main changes may follow the
     # exact equal-tree develop-to-main promotion.
+    if not re.fullmatch(r'[0-9a-f]{40}', workflow):
+        raise ValueError('Expected an exact main promotion lookup commit')
+    require_ancestor(repository, workflow, branch_head(repository, 'main', request), request)
     cursor = workflow
     for _ in range(32):
         try:
-            return promotion_source(repository, cursor, request)
+            return cursor, promotion_source(repository, cursor, request)
         except PromotionUnavailable:
             cursor = ci_only_parent(repository, cursor, request)
     raise PromotionUnavailable('Cannot locate a verified promotion beneath CI-only changes')
+
+
+def main_release_source(repository, workflow, request=api):
+    return verified_main_promotion(repository, workflow, request)[1]
 
 
 def resolve(repository, workflow, channel, ref, request=api, selected=None):

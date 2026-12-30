@@ -267,6 +267,9 @@ def verify_feed(selection, inputs, destination):
             or recorded['sha256'] != platform['sha256'] or recorded['source_commit'] != platform['revision']
             or recorded['version'] != selection['platform']['version']):
         raise ValueError('Signed feed Platform differs from the actual assembly input')
+    selected_platform = selection['platform'].get('source', {})
+    if candidates.explicit_source(selected_platform) and not candidates.same_prepared_source(recorded.get('candidate_source'), selected_platform):
+        raise ValueError('Signed feed Platform source receipt differs from the approved selection')
     return manifest
 
 

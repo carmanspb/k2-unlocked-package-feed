@@ -704,6 +704,9 @@ def prepare_candidate_inputs(selection, projects, work, component_baselines=None
     sources = {'schema_version': 1,
                'platform': {'version': version, 'source_commit': platform_commit, 'sha256': digest(archive)},
                'packages': services, 'requires': requirements}
+    platform_source = selection['platform'].get('source', {})
+    if 'source_branch' in platform_source:
+        sources['platform']['candidate_source'] = dict(platform_source)
     if selection['channel'] in {'alpha', 'beta'}:
         sources['repository_scope'] = 'platform'
     for key in ('history', 'previous_feed', 'dependency_overrides'):

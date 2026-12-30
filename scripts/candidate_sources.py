@@ -61,6 +61,10 @@ def release_resolver():
     return resolver
 
 
+def verified_main_promotion(repository, workflow_commit):
+    return release_resolver().verified_main_promotion(repository, workflow_commit, request=github_json)
+
+
 def stable_source(repository, workflow_commit, *, historical_bootstrap=False):
     resolver = release_resolver()
     try:
@@ -178,6 +182,15 @@ def release_receipt(source):
             'channel': source['channel'], 'source_branch': source['source_branch'],
             'source_commit': source['source_commit'], 'selected_source_commit': source['selected_source_commit'],
             'workflow_commit': source['workflow_commit'], 'workflow_ref': source['workflow_ref']}
+
+
+def same_prepared_source(left, right):
+    # A durable fallback tag may be attached after the artifact is approved.
+    # It cannot change any of the original immutable preparation receipt fields.
+    if not isinstance(left, dict) or not isinstance(right, dict):
+        return False
+    return ({key: value for key, value in left.items() if key != 'fallback_release_tag'}
+            == {key: value for key, value in right.items() if key != 'fallback_release_tag'})
 
 
 def verify_explicit_source(source):

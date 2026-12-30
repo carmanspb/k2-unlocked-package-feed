@@ -89,7 +89,11 @@ jobs:
       - name: Select effective source checkout
         env:
           SOURCE_SHA: ${{ steps.source.outputs.source-sha }}
-        run: git checkout --detach "$SOURCE_SHA"
+        run: |
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git cat-file -e "$SOURCE_SHA^{commit}" || git fetch --no-tags origin "$SOURCE_SHA"
+          git checkout --detach "$SOURCE_SHA"
+          [[ "$(git rev-parse HEAD)" == "$SOURCE_SHA" ]]
       - name: Read the centrally configured component tag prefix
         id: configuration
         uses: ./.component-release-tools/.github/actions/component-candidate

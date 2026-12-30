@@ -167,6 +167,7 @@ class MainReleaseSourceTests(unittest.TestCase):
         result = SOURCE.resolve(repo, ci, 'stable', 'refs/heads/main', request)
         self.assertEqual(result['source-sha'], ci)
         self.assertEqual(result['release-sha'], PROMOTED)
+        self.assertEqual(SOURCE.verified_main_promotion(repo, ci, request), (WORKFLOW, PROMOTED))
         for fields in ([{'filename': 'printer.cfg'}], [{'filename': '.github/workflows/prepare-release.yml',
                         'previous_filename': 'printer.cfg'}], [{'filename': '.github/workflows/prepare-release.yml'}] * 300):
             self.responses[f'compare/{WORKFLOW}...{ci}']['files'] = fields

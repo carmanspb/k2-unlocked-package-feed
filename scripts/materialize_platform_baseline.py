@@ -39,6 +39,9 @@ def approved_platform(platform, manifest):
             or not HASH.fullmatch(expected.get('sha256', ''))
             or expected['sha256'] != manifest.get('platform_rootfs_sha256')):
         raise ValueError('Selected Platform differs from the signed Feed authority')
+    from candidate_sources import same_prepared_source
+    if 'source_branch' in source and not same_prepared_source(expected.get('candidate_source'), source):
+        raise ValueError('Selected Platform source receipt differs from signed Feed authority')
     return copy.deepcopy(expected)
 
 
