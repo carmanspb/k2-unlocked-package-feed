@@ -14,7 +14,7 @@ import tomllib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 from release_tags import tag_prefix, version_from_tag
-from candidate_sources import release_resolver, SOURCE_RECEIPT
+from candidate_sources import release_resolver, record_tooling, verify_tooling, SOURCE_RECEIPT, TOOLING_RECEIPT
 from release_assets import redundant_web_asset, retained_web_assets
 
 SHA = re.compile(r'[0-9a-f]{40}')
@@ -358,6 +358,10 @@ def restore_artifact(repository, selected_source, run, artifact, package, identi
                         or record['source_commit'] != source):
                     raise ValueError('Candidate receipt differs from the exact prior build')
                 release_resolver().verify_receipt(record, request=request)
+                tooling = {'repository': repository, 'run_id': run['id'],
+                           'workflow_commit': run['head_sha'], 'run_attempt': run['run_attempt']}
+                record_tooling(tooling, json.loads(bundle.read(TOOLING_RECEIPT)))
+                verify_tooling(tooling, request=request)
         if not has_receipt:
             comparison = request(repository, f"compare/{source}...{run['head_sha']}")
             if comparison['status'] not in {'ahead', 'identical'}:

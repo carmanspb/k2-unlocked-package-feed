@@ -156,11 +156,12 @@ class MainReleaseSourceTests(unittest.TestCase):
         self.responses[f'compare/{ci}...{ci}'] = {'status': 'identical'}
         self.responses[f'compare/{WORKFLOW}...{ci}'] = {'status': 'ahead', 'files': [
             {'filename': '.github/workflows/prepare-release.yml'}]}
-        self.responses[f'commits/{ci}'] = {'parents': [{'sha': WORKFLOW}]}
+        self.responses[f'commits/{ci}'] = {'parents': [{'sha': WORKFLOW}], 'commit': {'tree': {'sha': 'ci-tree'}}}
+        self.responses[f'commits/{DEVELOP}'] = {'commit': {'tree': {'sha': 'ci-tree'}}}
         self.responses[f'commits/{ci}/pulls?per_page=100'] = [{
             'merged_at': '2026-12-07', 'merge_commit_sha': ci,
             'base': {'ref': 'main', 'repo': {'full_name': repo}},
-            'head': {'ref': 'repo/ci-only-release-tooling', 'repo': {'full_name': repo}}}]
+            'head': {'ref': 'repo/ci-only-release-tooling', 'repo': {'full_name': repo}, 'sha': DEVELOP}}]
         self.pull['base']['repo']['full_name'] = repo
         self.pull['head']['repo']['full_name'] = repo
         request = lambda repository, endpoint: deepcopy(self.responses[endpoint])
@@ -168,6 +169,10 @@ class MainReleaseSourceTests(unittest.TestCase):
         self.assertEqual(result['source-sha'], ci)
         self.assertEqual(result['release-sha'], PROMOTED)
         self.assertEqual(SOURCE.verified_main_promotion(repo, ci, request), (WORKFLOW, PROMOTED))
+        self.responses[f'commits/{DEVELOP}']['commit']['tree']['sha'] = 'different'
+        with self.assertRaisesRegex(SOURCE.PromotionUnavailable, 'reviewed PR tree'):
+            SOURCE.resolve(repo, ci, 'stable', 'refs/heads/main', request)
+        self.responses[f'commits/{DEVELOP}']['commit']['tree']['sha'] = 'ci-tree'
         for fields in ([{'filename': 'printer.cfg'}], [{'filename': '.github/workflows/prepare-release.yml',
                         'previous_filename': 'printer.cfg'}], [{'filename': '.github/workflows/prepare-release.yml'}] * 300):
             self.responses[f'compare/{WORKFLOW}...{ci}']['files'] = fields

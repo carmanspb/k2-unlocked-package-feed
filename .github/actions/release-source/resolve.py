@@ -89,6 +89,9 @@ def ci_only_parent(repository, commit, request):
               and (pr['head'].get('repo') or {}).get('full_name') == repository)]
     if len(merged) != 1:
         raise PromotionUnavailable('CI-only main change must be an exact same-repository merged PR')
+    reviewed = request(repository, f"commits/{merged[0]['head']['sha']}")
+    if record['commit']['tree']['sha'] != reviewed['commit']['tree']['sha']:
+        raise PromotionUnavailable('CI-only main commit must preserve the exact reviewed PR tree')
     comparison = request(repository, f'compare/{parent}...{commit}')
     files = comparison['files']
     if comparison['status'] != 'ahead' or not files or len(files) >= 300:

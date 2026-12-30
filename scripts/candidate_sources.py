@@ -166,6 +166,8 @@ def root_control_run(source, run, wait_timeout, started, control_policy):
 
 
 SOURCE_RECEIPT = 'release-source.json'
+TOOLING_RECEIPT = 'release-tooling.json'
+TOOLING_PATH = 'carmanspb/k2-unlocked-package-feed/.github/workflows/prepare-component-candidate.yml@main'
 SOURCE_FIELDS = ('source_branch', 'selected_source_commit', 'workflow_ref', 'channel')
 
 
@@ -193,16 +195,53 @@ def same_prepared_source(left, right):
             == {key: value for key, value in right.items() if key != 'fallback_release_tag'})
 
 
+def tooling_receipt(source):
+    return {'schema_version': 1, 'repository': 'carmanspb/k2-unlocked-package-feed',
+            'workflow_path': TOOLING_PATH, 'workflow_ref': 'refs/heads/main',
+            'workflow_commit': source['tooling_commit'], 'run_id': source['run_id'],
+            'run_attempt': source['tooling_run_attempt']}
+
+
+def verify_tooling(source, request=None):
+    expected = tooling_receipt(source)
+    attempt = expected['run_attempt']
+    if (type(attempt) is not int or attempt < 1 or attempt > source.get('run_attempt', attempt)
+            or not SHA.fullmatch(expected['workflow_commit'])):
+        raise ValueError('Invalid reusable release tooling receipt')
+    request = request or github_json
+    run = request(source['repository'], f"actions/runs/{source['run_id']}/attempts/{attempt}")
+    workflows = run.get('referenced_workflows') or []
+    exact = {'path': TOOLING_PATH, 'ref': 'refs/heads/main', 'sha': expected['workflow_commit']}
+    if (run.get('id') != source['run_id'] or run.get('run_attempt') != attempt
+            or run.get('head_sha') != source['workflow_commit']
+            or run['head_repository']['full_name'] != source['repository']
+            or sum(all(row.get(key) == value for key, value in exact.items()) for row in workflows) != 1):
+        raise ValueError('Reusable release tooling receipt differs from the actual referenced workflow')
+
+
+def record_tooling(source, record):
+    source.update(tooling_commit=record['workflow_commit'], tooling_run_attempt=record['run_attempt'])
+    if record != tooling_receipt(source):
+        raise ValueError('Reusable release tooling receipt differs from the selected native run')
+
+
 def verify_explicit_source(source):
     if not all(field in source for field in SOURCE_FIELDS) or source['branch'] != 'main':
         raise ValueError('Incomplete or incorrect explicit main release source')
     release_resolver().verify_receipt(release_receipt(source), request=github_json)
+    if 'tooling_commit' in source or 'tooling_run_attempt' in source:
+        verify_tooling(source)
 
 
 def check_archive_source(source, archive, files):
     if explicit_source(source):
         if read_json(archive, files, SOURCE_RECEIPT) != release_receipt(source):
             raise ValueError('Prepared artifact source receipt differs from the selected source')
+        if 'tooling_commit' in source:
+            if read_json(archive, files, TOOLING_RECEIPT) != tooling_receipt(source):
+                raise ValueError('Prepared artifact tooling receipt differs from the selected source')
+        elif TOOLING_RECEIPT in files:
+            raise ValueError('Prepared tooling receipt is missing from the selection')
     elif SOURCE_RECEIPT in files:
         raise ValueError('Prepared source receipt is missing from the selection')
 
@@ -322,6 +361,8 @@ def download_prepared_candidate(source, project, destination, channel):
             selected.update({key: record[key] for key in (*SOURCE_FIELDS, 'source_commit')})
             if record != release_receipt(selected) or selected['channel'] != channel:
                 raise ValueError('Prepared artifact source differs from dispatch or selected channel')
+            if 'services' not in project and source['repository'] != 'carmanspb/k2-unlocked-platform':
+                record_tooling(selected, read_json(bundle, files, TOOLING_RECEIPT))
             verify_explicit_source(selected)
             return selected, archive
         if channel != 'stable':
