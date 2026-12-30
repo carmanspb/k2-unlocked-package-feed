@@ -153,6 +153,14 @@ class DiscordRelease(unittest.TestCase):
         self.feed('stable', 'v2', '2.1.0-r0', live=True)
         self.assertEqual(self.plan(snapshot), [])
 
+    def test_automatic_channel_scope_ignores_other_first_publication(self):
+        for channel in ('alpha', 'beta'):
+            self.firmware(channel, f'5.9.0-{channel}.1')
+            self.feed(channel, f'v2.0.1-{channel}.1', '2.0.0-r0')
+        self.assertEqual([item['channel'] for item in self.plan(self.capture(('beta',)))], ['beta'])
+        self.assertEqual([item['channel'] for item in self.plan(self.capture(('alpha', 'beta')))],
+                         ['alpha', 'beta'])
+
     def test_unchanged_testing_channel_and_pruned_archive_never_notify(self):
         self.firmware('alpha', '5.8.0-alpha.1')
         self.firmware('alpha', '5.8.0-alpha.1', live=True)
@@ -212,4 +220,10 @@ class DiscordRelease(unittest.TestCase):
         self.assertIn('--channel alpha --channel beta', post)
         self.assertIn('continue-on-error: true', post)
         self.assertIn('scripts/discord_release.py plan', before)
+        self.assertIn('default: all', before)
+        self.assertIn('NOTIFICATION_CHANNEL: ${{ inputs.notification-channel }}', before)
+        self.assertIn('alpha|beta) channels=(--channel "$NOTIFICATION_CHANNEL")', before)
+        self.assertIn('all|"") channels=(--channel alpha --channel beta)', before)
+        # Scope only notices, not the approved distribution deployment.
+        self.assertIn('firmware_pages.py --site site --channel alpha --channel beta', before)
         self.assertLess(before.index('scripts/discord_release.py plan'), before.index('uses: actions/deploy-pages@'))
