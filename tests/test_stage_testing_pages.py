@@ -67,6 +67,23 @@ class TestingPages(unittest.TestCase):
         self.run_stage().assert_not_called()
         self.assertEqual(self.feed.stage.call_count, 2)
 
+    def test_existing_pages_workflow_signs_only_testing_channels(self):
+        workflow = (Path(__file__).resolve().parents[1]
+                    / '.github/workflows/development-pages.yml').read_text()
+        trusted = workflow.split('      - name: Check out trusted distribution tooling', 1)[1]
+        trusted = trusted.split('      - name: Read the reviewed development registry', 1)[0]
+        self.assertIn('ref: main', trusted)
+        self.assertIn('path: distribution', trusted)
+        step = workflow.split('      - name: Stage signed testing firmware metadata', 1)[1]
+        step = step.split('      - name: Read reviewed component drafts', 1)[0]
+        self.assertIn('distribution/packaging/firmware_pages.py --site site --channel alpha --channel beta', step)
+        self.assertIn('APK_SIGNING_PRIVATE_KEY: ${{ secrets.APK_SIGNING_PRIVATE_KEY }}', step)
+        self.assertIn('GH_TOKEN: ${{ github.token }}', step)
+        self.assertNotIn('steps.access.outputs.token', step)
+        self.assertIn('test ! -e site/firmware/latest.json', step)
+        self.assertIn('test ! -e site/firmware/latest.json.sig', step)
+        self.assertIn('test ! -e site/apk', step)
+
     def test_wrong_artifact_or_bundle_stops_staging(self):
         for target in (self.entry['source'], self.entry):
             with self.subTest(target=target), patch.dict(target, sha256='0' * 64):

@@ -8,7 +8,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   prepare:
-    name: Verify approved alpha and beta feeds
+    name: Verify approved alpha and beta distribution
     if: github.ref == 'refs/heads/main'
     permissions:
       contents: read
@@ -57,6 +57,15 @@ jobs:
           test -d site/alpha || test -d site/beta
           test "$(cat site/CNAME)" = dev.k2unlocked.org
           test -f site/.nojekyll
+      - name: Stage signed testing firmware metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APK_SIGNING_PRIVATE_KEY: ${{ secrets.APK_SIGNING_PRIVATE_KEY }}
+        run: |
+          python3 -B distribution/packaging/firmware_pages.py --site site --channel alpha --channel beta
+          test ! -e site/firmware/latest.json
+          test ! -e site/firmware/latest.json.sig
+          test ! -e site/apk
       - name: Read reviewed component drafts
         id: notes
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
