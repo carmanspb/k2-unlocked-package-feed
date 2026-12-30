@@ -774,3 +774,56 @@ EOF
                                                None, None, unresolved_platform=pending)
         self.assertEqual(result, {"k2-system": []})
         self.assertEqual(pending, [requirement])
+
+
+class RetainedServiceTransportTests(unittest.TestCase):
+    def setUp(self):
+        self.repo = f"{FEED.OWNER}/{FEED.SERVICES}"
+        self.service = {"release_tag": "v4.0.1", "source_commit": "a" * 40,
+                        "asset": "k2-bootsplash-v4.0.1-linux-armv7.tar.gz", "sha256": "b" * 64}
+        self.aggregate = {"tag_name": "v4.2.1", "assets": [{"name": self.service["asset"]}]}
+
+    def test_retained_original_source_uses_selected_aggregate_bytes(self):
+        with (patch.object(FEED, "release_commit", side_effect=["a" * 40, "c" * 40]),
+              patch.object(FEED, "contains", return_value=True) as contains,
+              patch.object(FEED, "published", return_value=self.aggregate) as published,
+              patch.object(FEED, "download", return_value=Path("payload")) as download):
+            result = FEED.published_payload(self.repo, self.service, Path("target"), "v4.2.1")
+        self.assertEqual(result, Path("payload"))
+        published.assert_called_once_with(self.repo, "v4.2.1")
+        contains.assert_called_once_with(self.repo, "a" * 40, "c" * 40)
+        download.assert_called_once_with(self.repo, self.aggregate, self.service["asset"],
+                                         Path("target"), self.service["sha256"])
+
+    def test_original_tag_and_containing_history_are_required(self):
+        with (patch.object(FEED, "release_commit", return_value="d" * 40),
+              patch.object(FEED, "published") as published, self.assertRaisesRegex(ValueError, "original Git tag")):
+            FEED.published_payload(self.repo, self.service, Path("target"), "v4.2.1")
+        published.assert_not_called()
+        with (patch.object(FEED, "release_commit", side_effect=["a" * 40, "c" * 40]),
+              patch.object(FEED, "contains", return_value=False),
+              patch.object(FEED, "published", return_value=self.aggregate),
+              patch.object(FEED, "download") as download,
+              self.assertRaisesRegex(ValueError, "selected aggregate history")):
+            FEED.published_payload(self.repo, self.service, Path("target"), "v4.2.1")
+        download.assert_not_called()
+
+    def test_wrong_aggregate_payload_checksum_fails_without_origin_fallback(self):
+        with (patch.object(FEED, "release_commit", side_effect=["a" * 40, "c" * 40]),
+              patch.object(FEED, "contains", return_value=True),
+              patch.object(FEED, "published", return_value=self.aggregate) as published,
+              patch.object(FEED, "download", side_effect=ValueError("Manifest checksum mismatch"))):
+            with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                FEED.published_payload(self.repo, self.service, Path("target"), "v4.2.1")
+        published.assert_called_once_with(self.repo, "v4.2.1")
+
+    def test_missing_aggregate_asset_retains_original_release_transport(self):
+        self.aggregate["assets"] = []
+        origin = {"tag_name": "v4.0.1"}
+        with (patch.object(FEED, "release_commit", side_effect=["a" * 40, "c" * 40]),
+              patch.object(FEED, "contains", return_value=True),
+              patch.object(FEED, "published", side_effect=[self.aggregate, origin]),
+              patch.object(FEED, "download", return_value=Path("payload")) as download):
+            FEED.published_payload(self.repo, self.service, Path("target"), "v4.2.1")
+        download.assert_called_once_with(self.repo, origin, self.service["asset"], Path("target"),
+                                         self.service["sha256"])
