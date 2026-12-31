@@ -114,6 +114,46 @@ def release_summary(markdown, limit=SUMMARY_LIMIT):
     return whole_text(dict.fromkeys(items), limit, count=6)
 
 
+
+def testing_summary(markdown, limit):
+    """Preserve the edited opening and summary, not component commit notes."""
+    if not isinstance(markdown, str):
+        return ''
+    markdown = re.sub(r'<!--.*?-->', '', markdown, flags=re.S).strip()
+    # Discord doesn't render GitHub's warning alert marker.
+    markdown = re.sub(r'(?m)^>\s*\[!WARNING\]\s*\n', '', markdown)
+    headings = list(HEADING.finditer(markdown))
+    section = next((i for i, h in enumerate(headings) if len(h[1]) == 2), None)
+    intro = markdown if section is None else markdown[:headings[section].start()]
+    # Generated notes without an edited opening must not be broadcast as raw
+    # commit summaries. An edited heading or prose establishes that opening.
+    if not intro.strip():
+        return ''
+    selected = intro
+    if section is not None and headings[section][2].strip().lower() in ('summary', 'highlights'):
+        selected += headings[section].group() + heading_body(markdown, headings, section)
+    items, pending = [], []
+    for line in selected.splitlines() + ['']:
+        if not line.strip() or HEADING.fullmatch(line) or LIST_ITEM.match(line):
+            if pending:
+                items.append('\n'.join(pending))
+                pending = []
+        if line.strip():
+            pending.append(line)
+            if HEADING.fullmatch(line):
+                items.append(line)
+                pending = []
+    retained = []
+    for item in items:
+        candidate = '\n\n'.join([*retained, item])
+        if units(candidate) > limit:
+            break
+        retained.append(item)
+    if retained and HEADING.fullmatch(retained[-1]):
+        retained.pop()
+    return '\n\n'.join(retained)
+
+
 def local_reader(site):
     def read(path, limit):
         file = site / path
@@ -280,7 +320,14 @@ def describe(channel, prior, candidate):
     if changed_firmware:
         title += f' {full["version"]} is available**'
         footer = f'[Full release notes](https://github.com/carmanspb/k2-unlocked/releases/tag/v{full["version"]})'
-        summary = release_summary(full.get('notes', ''), min(SUMMARY_LIMIT, LIMIT - units(title + footer) - 4))
+        available = LIMIT - units(title + footer) - 4
+        if channel == 'stable':
+            summary = release_summary(full.get('notes', ''), min(SUMMARY_LIMIT, available))
+        else:
+            summary = testing_summary(full.get('notes', ''), available)
+            if not summary:
+                print(f'::warning::No edited {channel} release opening; notification skipped.')
+                return None
     else:
         title += ' package updates are available**'
         footer = f'[Package release notes]({origin(channel)}/{feed["route"]}/armv7/release-notes.json)'
