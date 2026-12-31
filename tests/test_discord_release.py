@@ -104,13 +104,18 @@ class DiscordRelease(unittest.TestCase):
         self.assertNotIn('release-notes.json', content)
 
     def test_summary_section_before_component_breakdown(self):
-        body = ('# Better printing\n\n## Summary\n\n'
+        body = ('# Better printing\n\n> [!WARNING]\n> **Development pre-release.**\n\nAn edited introduction.\n\n## Summary\n\n'
                 '- Improved first-layer preparation.\n'
                 '- More reliable filament handling.\n\n'
                 '## Platform and hardware compatibility\n\n- Detailed panel information.')
         self.firmware('beta', '5.9.0-beta.1', notes=body)
         self.feed('beta', 'v2.0.1-beta.1', '3.1.0-r0')
         content = self.plan(self.capture(('beta',)))[0]['content']
+        self.assertIn('# Better printing', content)
+        self.assertIn('> **Development pre-release.**', content)
+        self.assertIn('An edited introduction.', content)
+        self.assertIn('## Summary', content)
+        self.assertNotIn('[!WARNING]', content)
         self.assertIn('Improved first-layer preparation.', content)
         self.assertIn('More reliable filament handling.', content)
         self.assertNotIn('Detailed panel information', content)
@@ -120,7 +125,7 @@ class DiscordRelease(unittest.TestCase):
 
     def test_all_six_summary_items_survive_capture_and_plan(self):
         items = [f'- Complete improvement {i}.' for i in range(1, 7)]
-        body = '## Summary\n\n' + '\n'.join(items) + '\n\n## Details\n\n- Detailed notes.'
+        body = '# Edited release\n\nA user-written introduction.\n\n## Summary\n\n' + '\n'.join(items) + '\n\n## Details\n\n- Detailed notes.'
         self.firmware('beta', '5.9.0-beta.1', notes=body)
         self.feed('beta', 'v2.0.1-beta.1', '3.1.0-r0')
         snapshot = self.capture(('beta',))
@@ -151,6 +156,26 @@ class DiscordRelease(unittest.TestCase):
                 '- ' + 'a' * 150 + '\n- Truncated legacy item…')
         self.assertEqual(notice.release_summary(long, 70), '- Complete short item.')
         self.assertEqual(notice.whole_text(['One sentence.', 'a' * 100], 20), 'One sentence.')
+
+    def test_testing_notes_do_not_fallback_to_generated_components(self):
+        generated = '## Summary\n\n- fix: Raw commit bullet\n\n## Platform\n- More commits'
+        self.assertEqual(notice.testing_summary(generated, 1200), '')
+        self.firmware('beta', '5.9.0-beta.1', notes=generated)
+        self.feed('beta', 'v2.0.1-beta.1', '3.1.0-r0')
+        self.assertEqual(self.plan(self.capture(('beta',))), [])
+
+    def test_testing_notice_reserves_link_and_whole_utf16_bullets(self):
+        body = ('# Release title\n\n> **Development pre-release.**\n\nIntro.\n\n'
+                '## Summary\n\n- First complete bullet.\n- ' + '😀' * 1200
+                + '\n- Unreachable later bullet.\n\n## Platform\n- Hidden detail')
+        self.firmware('beta', '5.9.0-beta.1', notes=body)
+        self.feed('beta', 'v2.0.1-beta.1', '3.1.0-r0')
+        content = self.plan(self.capture(('beta',)))[0]['content']
+        self.assertLessEqual(notice.units(content), notice.LIMIT)
+        self.assertIn('First complete bullet.', content)
+        self.assertNotIn('😀', content)
+        self.assertNotIn('Hidden detail', content)
+        self.assertIn('https://github.com/carmanspb/k2-unlocked/releases/tag/v5.9.0-beta.1', content)
 
     def test_package_only_and_unchanged_archive_removal(self):
         self.firmware('stable', '5.6.0')
@@ -197,7 +222,7 @@ class DiscordRelease(unittest.TestCase):
 
     def test_discord_limit_mentions_and_no_duplicate_retry(self):
         full = dict(version='5.8.0-alpha.1', firmware_sha256='a'*64, installer_sha256='b'*64,
-                    notes='😀 @everyone ' * 1000)
+                    notes='# Edited release\n\nA complete intro.\n\n## Summary\n- ' + '😀 @everyone ' * 1000)
         candidate = {'firmware': full, 'feed': None}
         item = notice.describe('alpha', {'firmware': None, 'feed': None}, candidate)
         self.assertLessEqual(len(item['content'].encode('utf-16-le')) // 2, 2000)
@@ -233,6 +258,9 @@ class DiscordRelease(unittest.TestCase):
         self.assertIn('continue-on-error: true', post)
         self.assertIn('scripts/discord_release.py plan', before)
         self.assertIn('default: all', before)
+        self.assertLess(before.index('Require manually published firmware'), before.index('Stage both approved testing channels'))
+        self.assertIn('--check-publication development/config/release-candidate.json', before)
+        self.assertIn('--expected-tag', before)
         self.assertIn('NOTIFICATION_CHANNEL: ${{ inputs.notification-channel }}', before)
         self.assertIn('alpha|beta) channels=(--channel "$NOTIFICATION_CHANNEL")', before)
         self.assertIn('all|"") channels=(--channel alpha --channel beta)', before)

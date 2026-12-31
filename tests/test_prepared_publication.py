@@ -278,23 +278,34 @@ class PreparedPublicationTests(unittest.TestCase):
                 'release_required': True, 'tags': {tag: '5' * 40}, 'assets': str(folder),
                 'checksums': {path.name: candidates.digest(path) for path in folder.iterdir()}}
 
-    def test_only_approved_full_testing_root_is_public_prerelease_and_retry_safe(self):
-        for channel in ('alpha', 'beta'):
+    def test_all_approved_full_root_releases_remain_drafts_and_retry_safe(self):
+        for channel in ('stable', 'alpha', 'beta'):
             with self.subTest(channel=channel):
                 record = self.root_record(channel)
                 receipt = {'schema_version': 1, 'releases': [record]}
                 self.publish(receipt)
                 release = self.releases[record['repository'], record['tag']]
-                self.assertFalse(release['draft'])
-                self.assertTrue(release['prerelease'])
+                self.assertTrue(release['draft'])
+                self.assertEqual(release['prerelease'], channel != 'stable')
+                self.assertEqual({asset['name'] for asset in release['assets']},
+                                 set(record['checksums']) - {'release-notes.md'})
                 before = len(self.commands)
+                release['body'] = 'Owner edited release notes'
                 self.publish(receipt)
                 self.assertEqual(len(self.commands), before)
+                self.assertTrue(release['draft'])
+                # A subsequent owner publication must not be reverted or edited.
+                release['draft'] = False
+                self.publish(receipt)
+                self.assertEqual(len(self.commands), before)
+                self.assertFalse(release['draft'])
+                self.assertEqual(release['body'], 'Owner edited release notes')
 
     def test_incomplete_testing_root_or_public_testing_component_rejected(self):
-        record = self.root_record('beta', complete=False)
-        with self.assertRaisesRegex(ValueError, 'complete approved firmware'):
-            self.publish({'schema_version': 1, 'releases': [record]})
+        for channel in ('stable', 'alpha', 'beta'):
+            record = self.root_record(channel, complete=False)
+            with self.assertRaisesRegex(ValueError, 'complete approved firmware'):
+                self.publish({'schema_version': 1, 'releases': [record]})
         self.assertFalse(self.commands)
         self.channel = 'alpha'
         self.fixture()
@@ -416,7 +427,8 @@ class PreparedPublicationTests(unittest.TestCase):
         self.fixture()
         receipt = self.verify()
         for repository in (gate.FEED, gate.DISTRIBUTION):
-            record = deepcopy(receipt['releases'][0])
+            record = (self.root_record('stable') if repository == gate.DISTRIBUTION
+                      else deepcopy(receipt['releases'][0]))
             record['repository'] = repository
             selected = {'schema_version': 1, 'releases': [record]}
             self.publish(selected)

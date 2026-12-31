@@ -3,11 +3,15 @@ on:
   workflow_dispatch:
     inputs:
       notification-channel:
-        description: Channel of the approved release; manual deployment checks both
+        description: Announcement channel after editing the published release notes; both feeds deploy
         type: choice
         required: false
         default: all
         options: [all, alpha, beta]
+      release-tag:
+        description: Exact published testing firmware tag (optional for package-only or site refresh)
+        required: false
+        type: string
 permissions:
   contents: read
 concurrency:
@@ -85,9 +89,20 @@ jobs:
           client-id: ${{ vars.K2_RELEASE_APP_CLIENT_ID || vars.K2_RELEASE_APP_ID }}
           private-key: ${{ secrets.K2_RELEASE_APP_PRIVATE_KEY }}
           owner: carmanspb
-          repositories: k2-unlocked-package-feed
+          repositories: |
+            k2-unlocked-package-feed
+            k2-unlocked
           # GitHub requires push-authorized contents visibility for drafts.
           permission-contents: write
+      - name: Require manually published firmware before staging testing Pages
+        env:
+          GH_TOKEN: ${{ steps.access.outputs.token }}
+          RELEASE_TAG: ${{ inputs.release-tag }}
+          NOTIFICATION_CHANNEL: ${{ inputs.notification-channel }}
+        run: |
+          python3 -B distribution/packaging/firmware_pages.py \
+            --check-publication development/config/release-candidate.json --channel alpha --channel beta \
+            --expected-tag "$RELEASE_TAG" --expected-channel "${NOTIFICATION_CHANNEL:-all}"
       - name: Stage both approved testing channels
         env:
           GH_TOKEN: ${{ steps.access.outputs.token }}

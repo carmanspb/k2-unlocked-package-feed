@@ -16,8 +16,8 @@ class PublicationTests(unittest.TestCase):
     def test_root_draft_retries_and_channel_publication(self):
         for repository, channel, expect_public in (
             (publisher.gate.DISTRIBUTION, 'stable', False),
-            (publisher.gate.DISTRIBUTION, 'alpha', True),
-            (publisher.gate.DISTRIBUTION, 'beta', True),
+            (publisher.gate.DISTRIBUTION, 'alpha', False),
+            (publisher.gate.DISTRIBUTION, 'beta', False),
             (publisher.gate.FEED, 'stable', True),
             ('carmanspb/k2-unlocked-config', 'stable', True),
             (publisher.gate.FEED, 'beta', False),
