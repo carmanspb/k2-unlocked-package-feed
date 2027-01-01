@@ -67,6 +67,19 @@ class FeedTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "k2-unlocked-hardware-bus"):
             FEED.resolve_dependencies(defaults, packages - {"k2-unlocked-hardware-bus"}, [], None, None, None)
 
+    def test_historical_smoke_allows_only_complete_bus_absence(self):
+        defaults = {"k2-unlocked-klipper": ["k2-application-settings", "k2-unlocked-config",
+                                            "k2-unlocked-hardware-bus"]}
+        historical = {"k2-unlocked-klipper": {}, "k2-application-settings": {},
+                      "k2-unlocked-config": {}}
+        selected = FEED.smoke_dependency_defaults(defaults, historical, test_only=True)
+        self.assertEqual(selected["k2-unlocked-klipper"],
+                         ["k2-application-settings", "k2-unlocked-config"])
+        self.assertIs(FEED.smoke_dependency_defaults(defaults, historical, test_only=False), defaults)
+        for name in ("k2-unlocked-hardware-bus", "k2-hardware-bus"):
+            self.assertIs(FEED.smoke_dependency_defaults(defaults, dict(historical, **{name:{}}),
+                                                        test_only=True), defaults)
+
     def test_camera_and_bridge_own_settings_without_direct_printer_config_dependency(self):
         import tomllib
         root = SCRIPT.parents[1]

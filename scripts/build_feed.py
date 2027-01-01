@@ -338,6 +338,21 @@ def docker(work, image, *args):
                "-v", f"{work}:/work", image, *args)
 
 
+def smoke_dependency_defaults(defaults, services, *, test_only):
+    """Published pre-transport smoke artifacts have neither bus package.
+
+    Production and a partially selected integrated pair use strict defaults.
+    """
+    pair = {"k2-hardware-bus", "k2-unlocked-hardware-bus"}
+    if not test_only or pair & services.keys():
+        return defaults
+    selected = dict(defaults)
+    selected["k2-unlocked-klipper"] = [
+        provider for provider in defaults.get("k2-unlocked-klipper", [])
+        if provider not in pair]
+    return selected
+
+
 def transport_activation_layouts(layouts, services):
     """Defer Config hot restart for integrated UART-owner selections.
 
@@ -940,12 +955,7 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
         unresolved_platform = [] if test_only else None
         platform_commit = (prepared["sources"]["platform"]["source_commit"] if candidate else
                            None if test_only else release_commit(platform_repo, platform["tag_name"]))
-        selected_defaults = defaults
-        if test_only and not {"k2-hardware-bus", "k2-unlocked-hardware-bus"} & services.keys():
-            selected_defaults = dict(defaults)
-            selected_defaults["k2-unlocked-klipper"] = [
-                provider for provider in defaults.get("k2-unlocked-klipper", [])
-                if provider != "k2-hardware-bus"]
+        selected_defaults = smoke_dependency_defaults(defaults, services, test_only=test_only)
         dependencies = candidate_dependencies if candidate else resolve_dependencies(selected_defaults, services, requirements,
                                             platform_commit, provider_versions, compare,
                                             unresolved_platform=unresolved_platform, projects=projects)
