@@ -79,8 +79,25 @@ restart_services = ["k2-system"]
 [packages.k2-unlocked-mainsail.directories]
 "dist" = "/var/www/mainsail"
 
+# The native UART owner and its lifecycle configuration are independent.
+# Defer first integrated transport/package changes to the same boot; never
+# restart one of the two wired components underneath a running peer.
+[packages.k2-unlocked-hardware-bus]
+reboot_required = true
+
+[packages.k2-unlocked-hardware-bus.files]
+"k2-hardware-bus" = "/usr/sbin/k2-hardware-bus"
+"LICENSE" = "/usr/share/licenses/k2-unlocked-hardware-bus/LICENSE"
+
+[packages.k2-hardware-bus]
+reboot_required = true
+
+[packages.k2-hardware-bus.files]
+"k2-hardware-bus.init" = "/etc/init.d/k2-hardware-bus"
+"recovery-v1.conf" = "/etc/k2-unlocked/hardware-bus/recovery-v1.conf"
+
 [packages.k2-unlocked-klipper]
-restart_services = ["k2-klipper"]
+reboot_required = true
 
 [packages.k2-unlocked-klipper.files]
 "k2-klipper.init" = "/etc/init.d/k2-klipper"

@@ -17,6 +17,91 @@ SPEC.loader.exec_module(FEED)
 
 
 class FeedTests(unittest.TestCase):
+    def test_hardware_bus_binary_and_service_packages_are_independent(self):
+        import tomllib
+        root = SCRIPT.parents[1]
+        projects = tomllib.loads((root / "config/projects.toml").read_text())["projects"]
+        layouts = tomllib.loads((root / "config/package-layouts.toml").read_text())["packages"]
+        defaults = tomllib.loads((root / "config/dependencies/defaults.toml").read_text())["requires"]
+        service = projects["k2-unlocked-platform-services"]
+        self.assertIn("k2-hardware-bus", service["services"])
+        self.assertEqual(service["service_architectures"]["k2-hardware-bus"], "noarch")
+        self.assertEqual(projects["k2-unlocked-hardware-bus"]["architecture"], "armv7")
+        self.assertEqual(layouts["k2-unlocked-hardware-bus"]["files"], {
+            "k2-hardware-bus": "/usr/sbin/k2-hardware-bus",
+            "LICENSE": "/usr/share/licenses/k2-unlocked-hardware-bus/LICENSE",
+        })
+        self.assertEqual(layouts["k2-hardware-bus"]["files"], {
+            "k2-hardware-bus.init": "/etc/init.d/k2-hardware-bus",
+            "recovery-v1.conf": "/etc/k2-unlocked/hardware-bus/recovery-v1.conf",
+        })
+        packages = {"k2-unlocked-hardware-bus", "k2-hardware-bus", "k2-unlocked-klipper",
+                    "k2-application-settings", "k2-system", "k2-data-layout", "k2-unlocked-config"}
+        resolved = FEED.resolve_dependencies(defaults, packages, [], None, None, None)
+        self.assertEqual(resolved["k2-hardware-bus"], ["k2-application-settings"])
+        self.assertEqual(resolved["k2-unlocked-hardware-bus"], ["k2-hardware-bus"])
+        self.assertEqual(resolved["k2-unlocked-klipper"], ["k2-application-settings", "k2-unlocked-config", "k2-unlocked-hardware-bus"])
+        self.assertEqual(FEED.dependency_groups(resolved), [])
+        for name in ("k2-unlocked-hardware-bus", "k2-hardware-bus", "k2-unlocked-klipper"):
+            self.assertTrue(layouts[name]["reboot_required"])
+            self.assertNotIn("restart_services", layouts[name])
+        pair = {"k2-unlocked-hardware-bus": {}, "k2-hardware-bus": {}, "k2-unlocked-config": {}}
+        first = FEED.transport_activation_layouts(layouts, pair)
+        self.assertTrue(first["k2-unlocked-config"]["reboot_required"])
+        self.assertNotIn("restart_services", first["k2-unlocked-config"])
+        self.assertEqual(first["k2-unlocked-config"]["settings_scope"], "printer")
+        self.assertEqual(layouts["k2-unlocked-config"]["restart_services"], ["k2-klipper"])
+        self.assertIs(FEED.transport_activation_layouts(layouts, {}), layouts)
+        self.assertIs(FEED.transport_activation_layouts(layouts, {"k2-unlocked-config": {}}), layouts)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            payload = root / "payload"
+            payload.mkdir()
+            settings = first["k2-unlocked-config"]
+            FEED.restart_hook(root, "k2-unlocked-config", "1.0.0-r0", payload,
+                              settings.get("restart_services", []),
+                              settings_scope=settings["settings_scope"])
+            hook = (root / "restart-hooks/k2-unlocked-config").read_text()
+            self.assertIn("k2-application-settings -scope printer || exit", hook)
+            self.assertNotIn("rc-service", hook)
+        with self.assertRaisesRegex(ValueError, "k2-unlocked-hardware-bus"):
+            FEED.resolve_dependencies(defaults, packages - {"k2-unlocked-hardware-bus"}, [], None, None, None)
+
+    def test_historical_smoke_allows_only_complete_bus_absence(self):
+        defaults = {"k2-unlocked-klipper": ["k2-application-settings", "k2-unlocked-config",
+                                            "k2-unlocked-hardware-bus"]}
+        historical = {"k2-unlocked-klipper": {}, "k2-application-settings": {},
+                      "k2-unlocked-config": {}}
+        selected = FEED.smoke_dependency_defaults(defaults, historical, test_only=True)
+        self.assertEqual(selected["k2-unlocked-klipper"],
+                         ["k2-application-settings", "k2-unlocked-config"])
+        self.assertIs(FEED.smoke_dependency_defaults(defaults, historical, test_only=False), defaults)
+        for name in ("k2-unlocked-hardware-bus", "k2-hardware-bus"):
+            self.assertIs(FEED.smoke_dependency_defaults(defaults, dict(historical, **{name:{}}),
+                                                        test_only=True), defaults)
+
+    def test_camera_and_bridge_own_settings_without_direct_printer_config_dependency(self):
+        import tomllib
+        root = SCRIPT.parents[1]
+        layouts = tomllib.loads((root / "config/package-layouts.toml").read_text())["packages"]
+        defaults = tomllib.loads((root / "config/dependencies/defaults.toml").read_text())["requires"]
+        packages = {"k2-unlocked-camera", "k2-unlocked-creality-bridge", "k2-unlocked-moonraker",
+                    "k2-unlocked-klipper", "k2-unlocked-hardware-bus", "k2-hardware-bus",
+                    "k2-unlocked-config", "k2-application-settings", "k2-system", "k2-data-layout"}
+        resolved = FEED.resolve_dependencies(defaults, packages, [], None, None, None)
+        self.assertEqual(resolved["k2-unlocked-camera"], ["k2-application-settings"])
+        self.assertEqual(resolved["k2-unlocked-creality-bridge"],
+                         ["k2-application-settings", "k2-unlocked-moonraker"])
+        self.assertIn("k2-unlocked-config", resolved["k2-unlocked-moonraker"])
+        for name, scope in (("k2-unlocked-camera", "camera"),
+                            ("k2-unlocked-creality-bridge", "creality-bridge")):
+            self.assertEqual(layouts[name]["settings_scope"], scope)
+            self.assertIn("k2-unlocked-config", layouts[name]["replaces"])
+        self.assertEqual(layouts["k2-unlocked-camera"]["settings_models"],
+                         {"camera/{model}.cfg": "k2-unlocked-services/camera.cfg"})
+        self.assertEqual(layouts["k2-unlocked-creality-bridge"]["settings_targets"],
+                         {"creality-bridge/creality-bridge.cfg": "k2-unlocked-services/creality-bridge.cfg"})
+
     def test_native_timelapse_service(self):
         import tomllib
         config = SCRIPT.parents[1] / 'config'
