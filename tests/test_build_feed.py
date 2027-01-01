@@ -67,6 +67,28 @@ class FeedTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "k2-unlocked-hardware-bus"):
             FEED.resolve_dependencies(defaults, packages - {"k2-unlocked-hardware-bus"}, [], None, None, None)
 
+    def test_camera_and_bridge_own_settings_without_direct_printer_config_dependency(self):
+        import tomllib
+        root = SCRIPT.parents[1]
+        layouts = tomllib.loads((root / "config/package-layouts.toml").read_text())["packages"]
+        defaults = tomllib.loads((root / "config/dependencies/defaults.toml").read_text())["requires"]
+        packages = {"k2-unlocked-camera", "k2-unlocked-creality-bridge", "k2-unlocked-moonraker",
+                    "k2-unlocked-klipper", "k2-unlocked-hardware-bus", "k2-hardware-bus",
+                    "k2-unlocked-config", "k2-application-settings", "k2-system", "k2-data-layout"}
+        resolved = FEED.resolve_dependencies(defaults, packages, [], None, None, None)
+        self.assertEqual(resolved["k2-unlocked-camera"], ["k2-application-settings"])
+        self.assertEqual(resolved["k2-unlocked-creality-bridge"],
+                         ["k2-application-settings", "k2-unlocked-moonraker"])
+        self.assertIn("k2-unlocked-config", resolved["k2-unlocked-moonraker"])
+        for name, scope in (("k2-unlocked-camera", "camera"),
+                            ("k2-unlocked-creality-bridge", "creality-bridge")):
+            self.assertEqual(layouts[name]["settings_scope"], scope)
+            self.assertIn("k2-unlocked-config", layouts[name]["replaces"])
+        self.assertEqual(layouts["k2-unlocked-camera"]["settings_models"],
+                         {"camera/{model}.cfg": "k2-unlocked-services/camera.cfg"})
+        self.assertEqual(layouts["k2-unlocked-creality-bridge"]["settings_targets"],
+                         {"creality-bridge/creality-bridge.cfg": "k2-unlocked-services/creality-bridge.cfg"})
+
     def test_native_timelapse_service(self):
         import tomllib
         config = SCRIPT.parents[1] / 'config'
