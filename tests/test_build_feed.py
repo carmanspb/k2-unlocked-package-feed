@@ -40,7 +40,7 @@ class FeedTests(unittest.TestCase):
         resolved = FEED.resolve_dependencies(defaults, packages, [], None, None, None)
         self.assertEqual(resolved["k2-hardware-bus"], ["k2-application-settings"])
         self.assertEqual(resolved["k2-unlocked-hardware-bus"], ["k2-hardware-bus"])
-        self.assertEqual(resolved["k2-unlocked-klipper"], ["k2-unlocked-config", "k2-unlocked-hardware-bus"])
+        self.assertEqual(resolved["k2-unlocked-klipper"], ["k2-application-settings", "k2-unlocked-config", "k2-unlocked-hardware-bus"])
         self.assertEqual(FEED.dependency_groups(resolved), [])
         for name in ("k2-unlocked-hardware-bus", "k2-hardware-bus", "k2-unlocked-klipper"):
             self.assertTrue(layouts[name]["reboot_required"])
