@@ -1,7 +1,9 @@
 {
   "carmanspb/k2-unlocked": [
+    ".github/tests/test_issue_status.py",
     ".github/workflows/develop-promotion.yml",
     ".github/workflows/finalize-release.yml",
+    ".github/workflows/issue-status.yml",
     ".github/workflows/main-candidate-ready.yml",
     ".github/workflows/pages.yml",
     ".github/workflows/scribbler-klipper.yml",
