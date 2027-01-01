@@ -51,6 +51,17 @@ class FeedTests(unittest.TestCase):
         self.assertEqual(layouts["k2-unlocked-config"]["restart_services"], ["k2-klipper"])
         self.assertIs(FEED.transport_activation_layouts(layouts, {}), layouts)
         self.assertIs(FEED.transport_activation_layouts(layouts, {"k2-unlocked-config": {}}), layouts)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            payload = root / "payload"
+            payload.mkdir()
+            settings = first["k2-unlocked-config"]
+            FEED.restart_hook(root, "k2-unlocked-config", "1.0.0-r0", payload,
+                              settings.get("restart_services", []),
+                              settings_scope=settings["settings_scope"])
+            hook = (root / "restart-hooks/k2-unlocked-config").read_text()
+            self.assertIn("k2-application-settings -scope printer || exit", hook)
+            self.assertNotIn("rc-service", hook)
         with self.assertRaisesRegex(ValueError, "k2-unlocked-hardware-bus"):
             FEED.resolve_dependencies(defaults, packages - {"k2-unlocked-hardware-bus"}, [], None, None, None)
 
