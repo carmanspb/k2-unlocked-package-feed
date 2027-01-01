@@ -43,6 +43,14 @@ class FeedTests(unittest.TestCase):
         for name in ("k2-unlocked-hardware-bus", "k2-hardware-bus", "k2-unlocked-klipper"):
             self.assertTrue(layouts[name]["reboot_required"])
             self.assertNotIn("restart_services", layouts[name])
+        pair = {"k2-unlocked-hardware-bus": {}, "k2-hardware-bus": {}, "k2-unlocked-config": {}}
+        first = FEED.transport_activation_layouts(layouts, pair)
+        self.assertTrue(first["k2-unlocked-config"]["reboot_required"])
+        self.assertNotIn("restart_services", first["k2-unlocked-config"])
+        self.assertEqual(first["k2-unlocked-config"]["settings_scope"], "printer")
+        self.assertEqual(layouts["k2-unlocked-config"]["restart_services"], ["k2-klipper"])
+        self.assertIs(FEED.transport_activation_layouts(layouts, {}), layouts)
+        self.assertIs(FEED.transport_activation_layouts(layouts, {"k2-unlocked-config": {}}), layouts)
         with self.assertRaisesRegex(ValueError, "k2-unlocked-hardware-bus"):
             FEED.resolve_dependencies(defaults, packages - {"k2-unlocked-hardware-bus"}, [], None, None, None)
 

@@ -338,6 +338,25 @@ def docker(work, image, *args):
                "-v", f"{work}:/work", image, *args)
 
 
+def transport_activation_layouts(layouts, services):
+    """Defer Config hot restart for integrated UART-owner selections.
+
+    Owners can skip feeds; prior feed inventory cannot prove installed state.
+    Non-integrated historical selections retain the ordinary Config layout.
+    The existing package scope still provisions settings. Integrated Config
+    updates remain reboot-required until coordinated triggers are verified.
+    """
+    pair = {"k2-unlocked-hardware-bus", "k2-hardware-bus"}
+    if not pair <= services.keys() or "k2-unlocked-config" not in services:
+        return layouts
+    selected = dict(layouts)
+    config = dict(selected["k2-unlocked-config"])
+    config.pop("restart_services", None)
+    config["reboot_required"] = True
+    selected["k2-unlocked-config"] = config
+    return selected
+
+
 def validate_update_policy(layouts):
     protected = {'networking', 'k2-network', 'k2-dev-wifi'}
     for name, layout in layouts.items():
@@ -1009,6 +1028,8 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
             for entry in prior_packages.values():
                 if Path(entry["asset"]).name != entry["asset"] or digest(prior_folder / entry["asset"]) != entry["sha256"]:
                     raise ValueError("Previous feed package checksum mismatch")
+        layouts = transport_activation_layouts(layouts, services)
+        validate_update_policy(layouts)
         (work / "payload").mkdir()
 
         def package(name, service, package_version, inputs):
