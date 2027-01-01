@@ -34,6 +34,7 @@ class FeedTests(unittest.TestCase):
         self.assertEqual(layouts["k2-hardware-bus"]["files"], {
             "k2-hardware-bus.init": "/etc/init.d/k2-hardware-bus",
             "recovery-v1.conf": "/etc/k2-unlocked/hardware-bus/recovery-v1.conf",
+            "readiness-v1.conf": "/etc/k2-unlocked/hardware-bus/readiness-v1.conf",
         })
         packages = {"k2-unlocked-hardware-bus", "k2-hardware-bus", "k2-unlocked-klipper",
                     "k2-application-settings", "k2-system", "k2-data-layout", "k2-unlocked-config"}
