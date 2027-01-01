@@ -52,6 +52,7 @@ class ReleaseBranchPolicyTests(unittest.TestCase):
     def test_testing_distribution_control_paths_are_explicit(self):
         paths = [
             '.github/workflows/pages.yml',
+            '.github/workflows/prepare-selected-release.yml',
             'docs/release-orchestration/setup/release-setup.md',
             'docs/release-orchestration/workflow-options.md',
             'packaging/apk_feed.py',
@@ -66,7 +67,8 @@ class ReleaseBranchPolicyTests(unittest.TestCase):
         self.responses['pulls/7']['changed_files'] = len(paths)
         self.responses['pulls/7/files?per_page=100&page=1'] = [{'filename': path} for path in paths]
         self.assertTrue(self.verify()[0])
-        for rejected in ('config/release-candidate.json', 'config/apk-feeds.json',
+        for rejected in ('.github/workflows/prepare-unrelated-release.yml',
+                         'config/release-candidate.json', 'config/apk-feeds.json',
                          'packaging/stage_trial_rootfs.py', 'packaging/runtime/k2-logs',
                          'installer/setup.py', 'site/build.py'):
             self.assertNotIn(rejected, ALLOW[REPO])

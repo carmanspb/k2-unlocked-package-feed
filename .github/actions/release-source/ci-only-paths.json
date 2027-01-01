@@ -6,6 +6,7 @@
     ".github/workflows/issue-status.yml",
     ".github/workflows/main-candidate-ready.yml",
     ".github/workflows/pages.yml",
+    ".github/workflows/prepare-selected-release.yml",
     ".github/workflows/scribbler-klipper.yml",
     "docs/development/scribbler-klipper.md",
     "docs/release-orchestration/candidate-releases.md",
