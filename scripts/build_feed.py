@@ -921,7 +921,13 @@ def build_feed(platform_version, service_tag, output, previous_bundle=None, *, t
         unresolved_platform = [] if test_only else None
         platform_commit = (prepared["sources"]["platform"]["source_commit"] if candidate else
                            None if test_only else release_commit(platform_repo, platform["tag_name"]))
-        dependencies = candidate_dependencies if candidate else resolve_dependencies(defaults, services, requirements,
+        selected_defaults = defaults
+        if test_only and not {"k2-hardware-bus", "k2-unlocked-hardware-bus"} & services.keys():
+            selected_defaults = dict(defaults)
+            selected_defaults["k2-unlocked-klipper"] = [
+                provider for provider in defaults.get("k2-unlocked-klipper", [])
+                if provider != "k2-hardware-bus"]
+        dependencies = candidate_dependencies if candidate else resolve_dependencies(selected_defaults, services, requirements,
                                             platform_commit, provider_versions, compare,
                                             unresolved_platform=unresolved_platform, projects=projects)
         if candidate and candidate_selection.get('previous_feed'):

@@ -132,6 +132,7 @@ jobs:
           repositories: |
             k2-unlocked-platform-services
             k2-unlocked-camera
+            k2-unlocked-hardware-bus
             k2-unlocked-config
             k2-unlocked-creality-bridge
             k2-unlocked-fluidd

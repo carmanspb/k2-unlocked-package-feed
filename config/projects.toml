@@ -5,14 +5,15 @@ services = [
   "k2-boot-cleanup",
   "k2-bootsplash",
   "k2-data-layout",
+  "k2-hardware-bus",
   "k2-network",
   "k2-print-watch",
   "k2-timelapse",
   "k2-unlocked-ngnix-config",
   "k2-system",
 ]
-service_architectures = { k2-unlocked-ngnix-config = "noarch" }
-historical_optional_services = ["k2-unlocked-ngnix-config", "k2-print-watch", "k2-timelapse"]
+service_architectures = { k2-unlocked-ngnix-config = "noarch", k2-hardware-bus = "noarch" }
+historical_optional_services = ["k2-unlocked-ngnix-config", "k2-print-watch", "k2-timelapse", "k2-hardware-bus"]
 
 [projects.k2-unlocked-fluidd]
 repository = "carmanspb/k2-unlocked-fluidd"
@@ -27,6 +28,13 @@ tag_prefix = "k2-v"
 package = "k2-unlocked-mainsail"
 architecture = "noarch"
 license = "GPL-3.0-only"
+
+[projects.k2-unlocked-hardware-bus]
+repository = "carmanspb/k2-unlocked-hardware-bus"
+package = "k2-unlocked-hardware-bus"
+architecture = "armv7"
+license = "GPL-3.0-or-later"
+historical_optional = true
 
 [projects.k2-unlocked-klipper]
 repository = "carmanspb/k2-unlocked-klipper"

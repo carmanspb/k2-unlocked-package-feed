@@ -17,6 +17,35 @@ SPEC.loader.exec_module(FEED)
 
 
 class FeedTests(unittest.TestCase):
+    def test_hardware_bus_binary_and_service_packages_are_independent(self):
+        import tomllib
+        root = SCRIPT.parents[1]
+        projects = tomllib.loads((root / "config/projects.toml").read_text())["projects"]
+        layouts = tomllib.loads((root / "config/package-layouts.toml").read_text())["packages"]
+        defaults = tomllib.loads((root / "config/dependencies/defaults.toml").read_text())["requires"]
+        service = projects["k2-unlocked-platform-services"]
+        self.assertIn("k2-hardware-bus", service["services"])
+        self.assertEqual(service["service_architectures"]["k2-hardware-bus"], "noarch")
+        self.assertEqual(projects["k2-unlocked-hardware-bus"]["architecture"], "armv7")
+        self.assertEqual(layouts["k2-unlocked-hardware-bus"]["files"], {
+            "k2-hardware-bus": "/usr/sbin/k2-hardware-bus",
+            "LICENSE": "/usr/share/licenses/k2-unlocked-hardware-bus/LICENSE",
+        })
+        self.assertEqual(layouts["k2-hardware-bus"]["files"], {
+            "k2-hardware-bus.init": "/etc/init.d/k2-hardware-bus",
+            "recovery-v1.conf": "/etc/k2-unlocked/hardware-bus/recovery-v1.conf",
+        })
+        packages = {"k2-unlocked-hardware-bus", "k2-hardware-bus", "k2-unlocked-klipper",
+                    "k2-application-settings", "k2-system", "k2-data-layout", "k2-unlocked-config"}
+        resolved = FEED.resolve_dependencies(defaults, packages, [], None, None, None)
+        self.assertIn("k2-unlocked-hardware-bus", resolved["k2-hardware-bus"])
+        self.assertIn("k2-hardware-bus", resolved["k2-unlocked-klipper"])
+        for name in ("k2-unlocked-hardware-bus", "k2-hardware-bus", "k2-unlocked-klipper"):
+            self.assertTrue(layouts[name]["reboot_required"])
+            self.assertNotIn("restart_services", layouts[name])
+        with self.assertRaisesRegex(ValueError, "k2-unlocked-hardware-bus"):
+            FEED.resolve_dependencies(defaults, packages - {"k2-unlocked-hardware-bus"}, [], None, None, None)
+
     def test_native_timelapse_service(self):
         import tomllib
         config = SCRIPT.parents[1] / 'config'
