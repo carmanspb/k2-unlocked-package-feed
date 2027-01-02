@@ -7,6 +7,8 @@ import tempfile
 from pathlib import Path
 import unittest
 
+from git_fixture_env import isolate_git_fixture
+
 ROOT = Path(__file__).resolve().parents[1]
 ACTION = ROOT / '.github/actions/release-branch-policy/verify.py'
 SPEC = importlib.util.spec_from_file_location('release_branch_policy', ACTION)
@@ -144,6 +146,7 @@ class ReleaseBranchPolicyTests(unittest.TestCase):
 
 class ActualGitHistoryTests(unittest.TestCase):
     def test_real_ci_only_merge_preserves_reviewed_tree_and_rejects_runtime_change(self):
+        isolate_git_fixture(self)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             def git(*args):

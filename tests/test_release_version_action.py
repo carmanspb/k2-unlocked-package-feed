@@ -8,6 +8,8 @@ import subprocess
 import tempfile
 import unittest
 
+from git_fixture_env import isolate_git_fixture
+
 
 UPSTREAM = os.environ.get("K2_SEMANTIC_VERSION_SOURCE")
 ACTION = Path(__file__).resolve().parents[1] / ".github/actions/release-version/action.yml"
@@ -16,6 +18,7 @@ ACTION = Path(__file__).resolve().parents[1] / ".github/actions/release-version/
 @unittest.skipUnless(UPSTREAM, "Set K2_SEMANTIC_VERSION_SOURCE to the pinned upstream checkout")
 class ReleaseVersionActionTests(unittest.TestCase):
     def setUp(self):
+        isolate_git_fixture(self)
         import yaml
 
         self.directory = tempfile.TemporaryDirectory()

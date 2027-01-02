@@ -9,12 +9,15 @@ import subprocess
 import tempfile
 import unittest
 
+from git_fixture_env import isolate_git_fixture
+
 BOOTSTRAP = runpy.run_path(str(Path(__file__).resolve().parents[1] / '.github/actions/release-version/bootstrap.py'))
 baseline = BOOTSTRAP['baseline']
 
 
 class BootstrapTests(unittest.TestCase):
     def setUp(self):
+        isolate_git_fixture(self)
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)

@@ -7,6 +7,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+
+from git_fixture_env import isolate_git_fixture
 from unittest.mock import patch
 import zipfile
 
@@ -18,6 +20,7 @@ spec.loader.exec_module(candidate)
 
 class CandidateTests(unittest.TestCase):
     def setUp(self):
+        isolate_git_fixture(self)
         self.work = tempfile.TemporaryDirectory()
         self.addCleanup(self.work.cleanup)
         self.root = Path(self.work.name)
