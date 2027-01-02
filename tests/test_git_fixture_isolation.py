@@ -58,6 +58,11 @@ class GitFixtureIsolationTests(unittest.TestCase):
                        "GIT_OBJECT_DIRECTORY": str(control / "objects"),
                        "GIT_CONFIG_GLOBAL": str(global_config), "GIT_CONFIG_COUNT": "1",
                        "GIT_CONFIG_KEY_0": "core.bare", "GIT_CONFIG_VALUE_0": "false"}
+            # The hosted calculator checkout is relative to the parent repo;
+            # preserve its identity when the child uses the tests directory.
+            if hostile.get("K2_SEMANTIC_VERSION_SOURCE"):
+                hostile["K2_SEMANTIC_VERSION_SOURCE"] = str(
+                    Path(hostile["K2_SEMANTIC_VERSION_SOURCE"]).resolve())
             # Only this disposable caller is exposed to deliberately hostile
             # selectors. Each child runs the real fixture/action entry point.
             cases = [
