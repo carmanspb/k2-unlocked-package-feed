@@ -11,6 +11,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
+from git_fixture_env import isolate_git_fixture
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -45,6 +47,7 @@ class CurrentRequirementsTests(unittest.TestCase):
         self.assertEqual(selected, records[1:])
 
     def setUp(self):
+        isolate_git_fixture(self)
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.checkout = Path(self.temporary.name)

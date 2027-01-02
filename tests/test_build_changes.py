@@ -6,6 +6,8 @@ import subprocess
 import tempfile
 import unittest
 
+from git_fixture_env import isolate_git_fixture
+
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
     'build_changes', ROOT / '.github/actions/build-changes/detect.py'
@@ -16,6 +18,7 @@ SPEC.loader.exec_module(build_changes)
 
 class BuildChangesTests(unittest.TestCase):
     def setUp(self):
+        isolate_git_fixture(self)
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
